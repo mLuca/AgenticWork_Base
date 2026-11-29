@@ -50,7 +50,7 @@ Use this skill when implementing a task from `tasks/`. Compose it with the globa
   taskmd worklog <id> --add "Worker (Round N/3): branch=task/<id>-<slug>, just check passed, handed off to Reviewer"
   ```
 * Include commit range, what changed and why, exact verification commands run, and review round (`Round 1/3`, `Round 2/3`, or `Round 3/3`).
-* Use the `herdr-orchestrate` skill to send a `[HANDOFF:REVIEW]` message to the Reviewer pane.
+* Use the `herdr-orchestrate` skill to send a `[HANDOFF:REVIEW]` message to `$REVIEWER_PANE_ID` (falling back to the pane labeled `reviewer` in `herdr pane list` if unset), passing `$HERDR_PANE_ID` as the reply-to pane.
 
 ### 5. Respond to Review Feedback
 * When the Reviewer returns `[REVIEW:CHANGES_REQUESTED]`, follow Superpowers **`receiving-code-review`**:

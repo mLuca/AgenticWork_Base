@@ -19,22 +19,33 @@ Every pane launched inside Herdr inherits:
 * `$HERDR_BIN_PATH` (path to `herdr` binary)
 * `$HERDR_SOCKET_PATH` (local Herdr socket)
 
+Panes started via `just herdr-start` also inherit peer pane IDs and standard labels:
+* `$WORKER_PANE_ID` (pane labeled `worker`)
+* `$REVIEWER_PANE_ID` (pane labeled `reviewer`)
+* `$MONITOR_PANE_ID` (pane labeled `monitor`)
+
+If a peer env var is not set (e.g., after a manual pane split), discover the target pane ID by label:
+```bash
+herdr pane list | jq -r '.result.panes[] | select(.label=="reviewer") | .pane_id'
+```
+
 ## Essential Herdr CLI Commands
 
 ```bash
 # 1. Discover panes and their IDs/labels/agent states
 herdr pane list
 
-# 2. Split a new pane in the current workspace
+# 2. Split and label a new pane in the current workspace
 herdr pane split "$HERDR_PANE_ID" --direction right --no-focus
+herdr pane rename <pane_id> "worker-2"
 
 # 3. Run a shell command in a pane (submits with Enter)
 herdr pane run <pane_id> "cd /workspaces/project && claude --dangerously-skip-permissions"
 
 # 4. Send a prompt/message to an already-running interactive agent pane
 #    Use send-text + explicit enter key for clean TUI submission:
-herdr pane send-text <pane_id> "<message>"
-herdr pane send-keys <pane_id> enter
+herdr pane send-text "${REVIEWER_PANE_ID}" "<message>"
+herdr pane send-keys "${REVIEWER_PANE_ID}" enter
 
 # 5. Read recent output from a sibling pane
 herdr pane read <pane_id> --source recent-unwrapped --lines 120

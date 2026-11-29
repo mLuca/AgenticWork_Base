@@ -53,10 +53,10 @@ Record your verdict via `taskmd worklog <id> --add "Reviewer (Round N/3): ..."` 
 
 * **Case A — Zero BLOCKING issues:**
   * Run `taskmd set <id> --status completed` (or leave in `in-review` with `[REVIEW:APPROVED]` noted if the human merges manually—follow the project's merge policy).
-  * Send `[REVIEW:APPROVED]` to the Worker/Captain pane via `herdr-orchestrate`.
+  * Send `[REVIEW:APPROVED]` to the sender pane (or `$WORKER_PANE_ID` / pane labeled `worker` in `herdr pane list`) via `herdr-orchestrate`.
 * **Case B — BLOCKING issues found AND Round < 3:**
   * Keep status `in-review` (or return to `in-progress` with `taskmd set <id> --status in-progress`).
-  * Send `[REVIEW:CHANGES_REQUESTED]` with the numbered BLOCKING list to the Worker pane via `herdr-orchestrate`.
+  * Send `[REVIEW:CHANGES_REQUESTED]` with the numbered BLOCKING list to the sender pane (or `$WORKER_PANE_ID` / pane labeled `worker`) via `herdr-orchestrate`.
 * **Case C — BLOCKING issues remain on Round 3:**
   * Run `taskmd set <id> --status blocked`.
   * Log a concise summary of the unresolved disagreement/failure via `taskmd worklog <id> --add "..."`.
