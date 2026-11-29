@@ -5,63 +5,72 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   template-checks:
     name: Template & Tooling Checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Lint shell scripts (shellcheck)
-        run: |
-          shellcheck \
-            base-image/agent-container-init.sh \
-            .devcontainer/post-create.sh \
-            scripts/build-base-image.sh \
-            scripts/herdr-start.sh \
-            .githooks/pre-push
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Lint base-image/Dockerfile (hadolint)
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
         with:
           dockerfile: base-image/Dockerfile
 
       - name: Lint .devcontainer/Dockerfile (hadolint)
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
         with:
           dockerfile: .devcontainer/Dockerfile
 
-      - name: Install pinned taskmd (v0.8.1) with SHA256 check
+      # Single source of truth: versions and SHA256 sums come from the ARG lines in base-image/Dockerfile.
+      - name: Install pinned just and taskmd (read from base-image/Dockerfile)
         run: |
-          TASKMD_VERSION="0.8.1"
-          TASKMD_SHA="4a626abe0e60d6ba2a0c4eddf52cd2de55047ea9850b07df6d3509634c80352f"
-          ARCHIVE="taskmd-v${TASKMD_VERSION}-linux-amd64.tar.gz"
-          curl -fsSL "https://github.com/driangle/taskmd/releases/download/v${TASKMD_VERSION}/${ARCHIVE}" -o "/tmp/${ARCHIVE}"
-          echo "${TASKMD_SHA}  /tmp/${ARCHIVE}" | sha256sum -c -
-          mkdir -p /tmp/taskmd
-          tar -xzf "/tmp/${ARCHIVE}" -C /tmp/taskmd
-          mapfile -t BINS < <(find /tmp/taskmd -maxdepth 2 -type f -perm /111 \( -name 'taskmd' -o -name 'taskmd-linux-*' \))
+          set -euo pipefail
+          arg() { sed -n "s/^ARG $1=//p" base-image/Dockerfile | head -n 1; }
+          JUST_VERSION="$(arg JUST_VERSION)";     JUST_SHA="$(arg JUST_SHA256_AMD64)"
+          TASKMD_VERSION="$(arg TASKMD_VERSION)"; TASKMD_SHA="$(arg TASKMD_SHA256_AMD64)"
+          test -n "${JUST_VERSION}" && test -n "${JUST_SHA}" && test -n "${TASKMD_VERSION}" && test -n "${TASKMD_SHA}"
+
+          TOOLS="$(mktemp -d)"
+          JUST_ARCHIVE="just-${JUST_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL "https://github.com/casey/just/releases/download/${JUST_VERSION}/${JUST_ARCHIVE}" -o "${TOOLS}/${JUST_ARCHIVE}"
+          echo "${JUST_SHA}  ${TOOLS}/${JUST_ARCHIVE}" | sha256sum -c -
+          mkdir -p "${TOOLS}/just"
+          tar -xzf "${TOOLS}/${JUST_ARCHIVE}" -C "${TOOLS}/just" just
+          sudo install -m 0755 "${TOOLS}/just/just" /usr/local/bin/just
+
+          TASKMD_ARCHIVE="taskmd-v${TASKMD_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL "https://github.com/driangle/taskmd/releases/download/v${TASKMD_VERSION}/${TASKMD_ARCHIVE}" -o "${TOOLS}/${TASKMD_ARCHIVE}"
+          echo "${TASKMD_SHA}  ${TOOLS}/${TASKMD_ARCHIVE}" | sha256sum -c -
+          mkdir -p "${TOOLS}/taskmd"
+          tar -xzf "${TOOLS}/${TASKMD_ARCHIVE}" -C "${TOOLS}/taskmd"
+          mapfile -t BINS < <(find "${TOOLS}/taskmd" -maxdepth 2 -type f -perm /111 \( -name 'taskmd' -o -name 'taskmd-linux-*' \))
           test "${#BINS[@]}" -eq 1
           sudo install -m 0755 "${BINS[0]}" /usr/local/bin/taskmd
-          rm -rf /tmp/taskmd "/tmp/${ARCHIVE}"
+          just --version
           taskmd --version
 
-      - name: Validate taskmd tasks
-        run: taskmd validate ./tasks
-
-      - name: Validate JSON config files
+      - name: Ensure shellcheck and jq are available
         run: |
-          jq empty .claude/settings.json
-          grep -Ev '^\s*//' .devcontainer/devcontainer.json | jq empty
+          if ! command -v shellcheck >/dev/null || ! command -v jq >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends shellcheck jq
+          fi
 
+      # shellcheck, task validation, JSON validation, and the base-image pin check all live in the justfile.
+      - name: Run template checks (just check-template)
+        run: just check-template
   # TODO (Task 001): Uncomment and configure this job for your project's stack so CI
   # independently enforces `just check` on every pull request.
   # project-checks:
   #   name: Project Verification Gate (just check)
   #   runs-on: ubuntu-latest
   #   steps:
-  #     - uses: actions/checkout@v4
+  #     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
   #     - name: Install project toolchain + just + taskmd
   #       run: echo "Install your toolchain here"
   #     - name: Run just check

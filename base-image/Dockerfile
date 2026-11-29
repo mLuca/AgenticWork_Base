@@ -19,6 +19,7 @@ FROM ubuntu:24.04
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 ARG DEBIAN_FRONTEND=noninteractive
+# hadolint ignore=DL3064
 ARG USERNAME=dev
 ARG USER_UID=1001
 ARG USER_GID=1001
@@ -95,6 +96,8 @@ RUN ARCH="$(dpkg --print-architecture)" \
     && /usr/local/bin/just --version
 
 # 4. Install pinned + SHA256-verified `taskmd` (driangle/taskmd incl. web dashboard)
+# `shell=/bin/bash` keeps hadolint's ShellCheck from flagging the bash arrays below as POSIX sh.
+# hadolint shell=/bin/bash
 RUN ARCH="$(dpkg --print-architecture)" \
     && case "$ARCH" in \
          amd64) TASKMD_SHA="${TASKMD_SHA256_AMD64}" ;; \

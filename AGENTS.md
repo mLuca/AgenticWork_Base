@@ -42,8 +42,8 @@ All non-trivial work follows a four-stage lifecycle with explicit human gates:
    * Populate `dependencies` and `touches` accurately so `taskmd tracks` can compute conflict-free parallel tracks.
    * **Human Gate:** Wait for human approval of the task list before autonomous execution.
 3. **Execute ↔ Review Loop (`work-task`, `review-task`, `herdr-orchestrate`)**
-   * **Worker** (`worker` pane) claims a `pending` unblocked task, sets status to `in-progress`, implements with strict TDD, passes `just check`, sets status to `in-review`, and notifies the **Reviewer** (`reviewer` pane, `$REVIEWER_PANE_ID`) via Herdr.
-   * **Reviewer** operates in a fresh context and its own isolated `.worktrees/reviewer` checkout (ideally a different model/CLI), verifies spec compliance, architecture/ADR alignment, test quality, and doc updates, and replies to `$WORKER_PANE_ID`. On approval, the Reviewer keeps status `in-review` and adds the `approved` tag (`taskmd set <id> --add-tag approved`)—never `completed`—so dependent tasks stay blocked until merge.
+   * **Worker** (`worker` pane) claims a `pending` unblocked task, sets status to `in-progress`, implements with strict TDD, passes `just check`, then sets status to `in-review`, logs the handoff, **commits `tasks/` (including `tasks/.worklogs/`)**, and notifies the **Reviewer** (`reviewer` pane, `$REVIEWER_PANE_ID`) via Herdr.
+   * **Reviewer** operates in a fresh context from its own container-local clone (`$REVIEW_CLONE`, committed state only; ideally a different model/CLI), verifies spec compliance, architecture/ADR alignment, test quality, and doc updates, and replies to `$WORKER_PANE_ID`. Task state lives in the Worker's tree, so the Reviewer always reads and writes it with `taskmd -d "<worker-tree>/tasks" ...` and the Worker commits each verdict. On approval, the Reviewer keeps status `in-review` and adds the `approved` tag (`taskmd -d "<worker-tree>/tasks" set <id> --add-tag approved`)—never `completed`—so dependent tasks stay blocked until merge.
    * **Circuit Breaker:** Maximum **3 review rounds** per task. If still unresolved after Round 3, set status to `blocked`, log the exact deadlock in the task worklog, and escalate to the human.
 4. **Merge (Human Gate)**
    * Once approved (`in-review` + tag `approved`), the human reviews and merges the branch to `main`, then marks the task `completed` (`taskmd set <id> --status completed`).
@@ -76,7 +76,8 @@ Common commands:
 * `taskmd list` / `taskmd list --status in-review` / `taskmd status` — inspect queue & active tasks
 * `taskmd tracks` — identify conflict-free parallel tracks based on `dependencies` & `touches`
 * `taskmd set <id> --status <status>` — update lifecycle state (`pending` → `in-progress` → `in-review` → `completed` | `blocked`)
-* `taskmd worklog <id> --add "<note>"` — append a timestamped entry to a task's worklog
+* `taskmd worklog <id> --add "<note>"` — append a timestamped entry to a task's worklog (stored in `tasks/.worklogs/<id>.md`; commit it together with the task file)
+* `taskmd -d <worker-tree>/tasks <command>` — operate on another checkout's task files (the Reviewer uses this for every status/tag/worklog change)
 * `taskmd verify <id>` — run task-level `verify:` checks (in addition to `just check`)
 * `taskmd validate` — validate all task frontmatter
 
@@ -86,7 +87,7 @@ Every feature task must link to its parent spec (`docs/specs/...`); small standa
 
 ## 6. Hard Guardrails
 
-* **Never push directly to `main`** and never force-push shared branches (enforced locally across all CLIs by `.githooks/pre-push` and remotely by GitHub branch protection).
+* **Never push directly to `main`** and never force-push shared branches. The tracked `.githooks/pre-push` guard (activated inside the devcontainer via `GIT_CONFIG_*` env) is a soft local check for all CLIs; GitHub branch protection is the hard boundary.
 * **Never merge PRs or delete repos** via `gh` — opening draft PRs and inspecting CI runs is fine (when a repo-scoped `GH_TOKEN` is configured), while merging to `main` is always a human gate.
 * **Never claim a task is done or ready for review** without freshly running `just check` and observing exit code 0 in the current session.
 * **Never bypass or weaken tests/linters** to make a check pass.

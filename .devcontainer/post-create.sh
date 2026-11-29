@@ -4,7 +4,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # 1. Wire global Superpowers skills, default CLI settings, Herdr integrations,
-#    Git hooks (.githooks), and workspace .claude/skills link.
+#    and the workspace .claude/skills link. (Git hooks come from GIT_CONFIG_* env in devcontainer.json.)
 if command -v agent-container-init >/dev/null 2>&1; then
   agent-container-init "${REPO_ROOT}"
 else

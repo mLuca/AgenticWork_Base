@@ -14,8 +14,19 @@ check: validate-tasks fmt-check lint typecheck test
     @echo "==> [just check] All verification checks passed."
 
 # Run checks on the template infrastructure itself (used by AgenticWork_Base)
-check-template: validate-tasks lint-shell validate-json
+check-template: validate-tasks lint-shell validate-json check-image-pin
     @echo "==> [just check-template] All template checks passed."
+
+# Ensure .devcontainer/Dockerfile pins the same base image version that base-image/VERSION builds
+check-image-pin:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    built="$(tr -d '[:space:]' < base-image/VERSION)"
+    pinned="$(sed -n 's/^ARG BASE_IMAGE_TAG=//p' .devcontainer/Dockerfile | head -n 1)"
+    if [ "${built}" != "${pinned}" ]; then
+        echo "ERROR: .devcontainer/Dockerfile pins BASE_IMAGE_TAG='${pinned}' but base-image/VERSION is '${built}'." >&2
+        exit 1
+    fi
 
 # Validate driangle/taskmd task frontmatter (fails loudly if taskmd is missing)
 validate-tasks:

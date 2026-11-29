@@ -41,20 +41,28 @@ Use this skill when implementing a task from `tasks/`. Compose it with the globa
   just check
   ```
 * Follow Superpowers **`verification-before-completion`**: do not trust memory or earlier runs—verify fresh output after your final edit.
-* Ensure `git status` is clean of stray debug files and commit your changes cleanly on the task branch.
+* Commit all code changes cleanly on the task branch (no stray debug files).
 
 ### 4. Hand Off to Reviewer via Herdr
-* Update task status to `in-review` and log the handoff:
+The Reviewer inspects a **separate clone that only sees committed state**, so the handoff metadata must be committed *before* you notify the Reviewer.
+* Record the handoff, then commit the task state (the worklog lives in `tasks/.worklogs/`, which is untracked until added):
   ```bash
   taskmd set <id> --status in-review
   taskmd worklog <id> --add "Worker (Round N/3): branch=task/<id>-<slug>, just check passed, handed off to Reviewer"
+  git add tasks/
+  git commit -m "chore(tasks): hand off task <id> for review (round N/3)"
+  git rev-parse HEAD   # commit SHA to send in the handoff
   ```
-* Include commit range, what changed and why, exact verification commands run, and review round (`Round 1/3`, `Round 2/3`, or `Round 3/3`).
-* Use the `herdr-orchestrate` skill to send a `[HANDOFF:REVIEW]` message to `$REVIEWER_PANE_ID` (falling back to the pane labeled `reviewer` in `herdr pane list` if unset), passing `$HERDR_PANE_ID` as the reply-to pane.
+* Use the `herdr-orchestrate` skill to send `[HANDOFF:REVIEW]` to `$REVIEWER_PANE_ID` (falling back to the pane labeled `reviewer` in `herdr pane list`). The message MUST include the task ID, branch, commit SHA, review round (`Round 1/3`, `Round 2/3`, or `Round 3/3`), and the **absolute path of your working tree** (`$PWD` at the repo root; `$WORKER_REPO_ROOT` for the default single-Worker setup, or `.worktrees/task-<id>` when running in parallel). Reviewers read and write task state in that tree.
 
 ### 5. Respond to Review Feedback
+The Reviewer writes its verdict (worklog entry, `approved`/`blocked` tag or status) into **your** working tree via `taskmd -d`. As soon as a verdict arrives, commit it so it is not lost:
+```bash
+git add tasks/
+git commit -m "chore(tasks): record review round N verdict for task <id>"
+```
 * When the Reviewer returns `[REVIEW:CHANGES_REQUESTED]`, follow Superpowers **`receiving-code-review`**:
   * Read every blocking item carefully; push back with technical evidence if a critique contradicts the spec or an ADR.
-  * Fix all valid blocking issues via TDD, re-run `just check`, commit, log the next round in `## Worklog`, and re-send `[HANDOFF:REVIEW]`.
-* When the Reviewer returns `[REVIEW:APPROVED]`, stop and report completion so the human can perform the final merge (or follow Superpowers `finishing-a-development-branch` if instructed).
-* If the Reviewer returns `[ESCALATE:BLOCKED]` (after Round 3), stop immediately—do not keep iterating without human input.
+  * Fix all valid blocking issues via TDD, re-run `just check`, commit, then repeat Step 4 for the next round (a new worklog entry and `[HANDOFF:REVIEW]`).
+* When the Reviewer returns `[REVIEW:APPROVED]`, commit the verdict as above, then stop and report completion so the human can perform the final merge (or follow Superpowers `finishing-a-development-branch` if instructed).
+* If the Reviewer returns `[ESCALATE:BLOCKED]` (after Round 3), commit the verdict as above and stop immediately—do not keep iterating without human input.

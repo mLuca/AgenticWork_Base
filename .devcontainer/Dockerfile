@@ -3,10 +3,12 @@
 #   .\scripts\build-base-image.ps1   (Windows)
 #   ./scripts/build-base-image.sh    (WSL / Linux / macOS)
 #
-# Pin BASE_IMAGE_TAG to a specific versioned tag (built by scripts/build-base-image.*)
-# so rebuilding :latest for other projects never surprises this repo.
+# Pin BASE_IMAGE_TAG to a specific versioned tag (built by scripts/build-base-image.*) so
+# rebuilding :latest for other projects never surprises this repo. Keep it equal to
+# base-image/VERSION (`just check-template` enforces this in the template; projects created
+# from the template should bump it deliberately when they adopt a newer base image).
 
-ARG BASE_IMAGE_TAG=2026.11.29
+ARG BASE_IMAGE_TAG=0.1.0
 FROM agentic-work-base:${BASE_IMAGE_TAG}
 
 # ==============================================================================

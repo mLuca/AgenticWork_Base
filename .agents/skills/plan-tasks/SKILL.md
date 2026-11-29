@@ -45,11 +45,11 @@ Turn an approved spec (`docs/specs/NNNN-<slug>.md`) into atomic, testable Markdo
      ---
      ```
    * Every task body MUST include:
-     * **Spec Reference:** link to `docs/specs/NNNN-<slug>.md` (and relevant ADRs)
+     * **Spec Reference:** link to `docs/specs/NNNN-<slug>.md` (and relevant ADRs). For a standalone chore or fix approved without a spec, use a `## Reference` section pointing to the ADR or issue instead.
      * **Context & Scope:** what is in scope and explicitly out of scope
      * **Acceptance Criteria:** concrete, testable checkboxes
-     * **Verification:** exact commands to run (`just check` + any targeted test command)
-     * **Worklog:** empty `## Worklog` section for Worker and Reviewer timestamped entries
+     * **Verification:** exact commands to run (`just check` + any targeted test command), ideally mirrored in a `verify:` frontmatter block so `taskmd verify <id>` can run them
+   * Do **not** add a `## Worklog` section: with `worklogs: true` in `.taskmd.yaml`, `taskmd worklog` stores Worker and Reviewer entries in `tasks/.worklogs/<id>.md`. Commit that directory together with the task file.
 4. **Validate & inspect tracks:**
    * Run `taskmd validate` and fix any schema errors.
    * Run `taskmd graph --format ascii` and `taskmd tracks` to verify the dependency graph and identify safe parallel tracks.

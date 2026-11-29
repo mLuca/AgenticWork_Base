@@ -29,7 +29,7 @@ verify:
 ## Context & Scope
 
 Customize this template repository for the new project before starting feature development:
-* Add the project's language toolchain (e.g., Python/uv, Rust, Go, .NET, Node packages) to `.devcontainer/Dockerfile` and pin `ARG BASE_IMAGE` to a versioned `agentic-work-base:<version>` tag.
+* Add the project's language toolchain (e.g., Python/uv, Rust, Go, .NET, Node packages) to `.devcontainer/Dockerfile` and keep `ARG BASE_IMAGE_TAG` pinned to a versioned `agentic-work-base:<version>` tag.
 * Replace the fail-loud placeholder recipes (`fmt-check`, `lint`, `typecheck`, `test`) in `justfile` with real commands so `just check` passes cleanly.
 * Enable the `project-checks` job in `.github/workflows/ci.yml` so GitHub Actions independently enforces `just check` on every PR.
 * Replace template placeholders in `AGENTS.md` and `docs/architecture.md`.
@@ -50,7 +50,3 @@ Out of scope:
 ```bash
 taskmd verify 001
 ```
-
-## Worklog
-
-<!-- Append timestamped Worker and Reviewer entries below -->

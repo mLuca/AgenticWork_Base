@@ -8,12 +8,12 @@ A reusable, agent-agnostic project template and DevContainer base for structured
 | :--- | :--- |
 | **1. Isolation** | Layered DevContainer (`base-image/Dockerfile` → `.devcontainer/Dockerfile`) with **per-project** CLI state volumes, no runtime `sudo`, and zero host-filesystem leakage |
 | **2. Engineering Discipline** | Commit-pinned, curated `obra/superpowers` craft skills installed globally in the base image (TDD, debugging, verification, brainstorming, worktrees) |
-| **3. Multi-Agent Orchestration** | [Herdr](https://herdr.dev) hosting independent Worker & Reviewer panes (with a dedicated Reviewer git worktree and a 3-round circuit breaker) |
+| **3. Multi-Agent Orchestration** | [Herdr](https://herdr.dev) hosting independent Worker & Reviewer panes (the Reviewer works in an isolated container-local clone; a 3-round circuit breaker bounds the loop) |
 | **4. Durable Design Memory** | Git-tracked `docs/architecture.md`, append-only `docs/adr/`, and feature `docs/specs/` |
 | **5. Task Planning & Parallel Tracks** | [`driangle/taskmd`](https://github.com/driangle/taskmd) (one Markdown file per task in `tasks/` with `dependencies`, `touches`, and `verify:`) |
 | **6. Agent-Agnostic Core & CI** | Canonical `AGENTS.md` + `.agents/skills/` + `.githooks/pre-push` + `.github/workflows/ci.yml`, with thin adapters for **`agy`**, **`claude`**, and **`codex`** |
 
-See [docs/adr/](./docs/adr/README.md) (`ADR-0001`, `ADR-0002`, `ADR-0003`) for the full design rationale and security boundaries.
+See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0004`) for the full design rationale and security boundaries.
 
 ---
 
@@ -31,7 +31,9 @@ On WSL / Linux / macOS:
 ./scripts/build-base-image.sh
 ```
 
-This builds both a versioned tag (`agentic-work-base:YYYY.MM.DD`) and `agentic-work-base:latest` containing pinned + SHA256-verified `just` and `taskmd`, pinned `@openai/codex`, commit-pinned `obra/superpowers` skills, `gh`, `shellcheck`, `herdr`, `agy`, and `claude` (with no runtime `sudo`). Pin `ARG BASE_IMAGE_TAG=YYYY.MM.DD` in each project's `.devcontainer/Dockerfile` for reproducible rebuilds.
+This builds `agentic-work-base:<version>` (the version in [base-image/VERSION](./base-image/VERSION)) plus `agentic-work-base:latest`, containing pinned + SHA256-verified `just` and `taskmd`, pinned `@openai/codex`, commit-pinned `obra/superpowers` skills, `gh`, `shellcheck`, `herdr`, `agy`, and `claude` (with no runtime `sudo`). The build refuses to overwrite an existing version tag: bump `base-image/VERSION` when the Dockerfile changes, or pass `--force` (`-Force` on PowerShell) to rebuild the same version, for example to pick up newer vendor installers.
+
+`.devcontainer/Dockerfile` pins `ARG BASE_IMAGE_TAG=<version>`; fresh clones build on any day because the tag comes from `base-image/VERSION`, not from the build date.
 
 ### 2. Create a New Project from This Template
 
@@ -39,9 +41,10 @@ This builds both a versioned tag (`agentic-work-base:YYYY.MM.DD`) and `agentic-w
    ```powershell
    gh repo create my-project --template mLuca/AgenticWork_Base --private --clone
    ```
-2. Add your language toolchain (Python, Rust, Go, .NET, etc.) to `.devcontainer/Dockerfile` and pin `BASE_IMAGE` to your current versioned tag.
+2. Add your language toolchain (Python, Rust, Go, .NET, etc.) to `.devcontainer/Dockerfile` and keep `ARG BASE_IMAGE_TAG` pinned to the base image version you built (bump it deliberately when you adopt a newer base image).
 3. Open the project in your IDE's **Reopen in Container** workflow (or DevContainer CLI).
-   * `.devcontainer/post-create.sh` automatically wires global Superpowers skills, Herdr integrations (`antigravity-cli`, `claude`, `codex`), container-safe autonomous defaults (with `agy` deny rules), `.githooks/pre-push` via `core.hooksPath`, and the `.claude/skills -> ../.agents/skills` symlink.
+   * `.devcontainer/post-create.sh` automatically wires global Superpowers skills, Herdr integrations (`antigravity-cli`, `claude`, `codex`), container-safe autonomous defaults (with best-effort `agy` deny rules), and the `.claude/skills -> ../.agents/skills` symlink.
+   * `.devcontainer/devcontainer.json` activates the tracked `.githooks/pre-push` guard through `GIT_CONFIG_*` environment variables, so it applies to every agent **inside the container only**. Your host `.git/config` is never modified and host pushes are unaffected. The hook is a soft guardrail (`git push --no-verify` bypasses it); the hard boundary is GitHub branch protection on `main` plus a repo-scoped PAT.
 
 ### 3. Authenticate Your Agent CLIs (Once per Project)
 
@@ -59,7 +62,7 @@ Auth state is stored in **per-project** named Docker volumes (`agenticwork-{agy,
 
 Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md) to replace the fail-loud placeholders in `justfile` (`just check`), enable the `project-checks` job in `.github/workflows/ci.yml`, and fill in `AGENTS.md` and `docs/architecture.md`.
 
-*(To validate the template infrastructure itself inside `AgenticWork_Base`, run `just check-template`.)*
+*(To validate the template infrastructure itself inside `AgenticWork_Base`, run `just check-template`; it also verifies that `.devcontainer/Dockerfile` pins the version in `base-image/VERSION`.)*
 
 ---
 
@@ -77,9 +80,9 @@ Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-projec
    # stop the persistent server anytime with:
    just herdr-stop
    ```
-   `just herdr-start` verifies it is running inside an AgenticWork container (`AGENTIC_WORK_CONTAINER=1`), creates an isolated detached git worktree at `.worktrees/reviewer` for the Reviewer, starts a headless `herdr server` if needed, labels the panes **`worker`**, **`reviewer`**, and **`monitor`**, and exports `WORKER_PANE_ID`, `REVIEWER_PANE_ID`, and `MONITOR_PANE_ID` into every pane. Once attached, tell the `worker` pane *"Run `work-task` on the next task"*.
-   * **Worker pane (`worker`)** follows `work-task` + Superpowers (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`) and must pass `just check` before handing off.
-   * **Reviewer pane (`reviewer`, in `.worktrees/reviewer`)** follows `review-task` (fresh context, Stage 1 spec check → Stage 2 architecture/test/doc check, hard cap of **3 rounds** before escalating to `blocked`). On approval, it keeps status `in-review` and tags the task `approved`.
+   `just herdr-start` verifies it is running inside an AgenticWork container (`AGENTIC_WORK_CONTAINER=1`), creates (or refreshes) a container-local clone for the Reviewer at `/tmp/herdr-review/<project>`, starts a headless `herdr server` if needed, labels the panes **`worker`**, **`reviewer`**, and **`monitor`**, and exports `WORKER_PANE_ID`, `REVIEWER_PANE_ID`, `MONITOR_PANE_ID`, `WORKER_REPO_ROOT`, and `REVIEW_CLONE` into every pane. Once attached, tell the `worker` pane *"Run `work-task` on the next task"*.
+   * **Worker pane (`worker`)** follows `work-task` + Superpowers (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`), must pass `just check`, and **commits the task state (`tasks/`, including `tasks/.worklogs/`) before every handoff**, because the Reviewer only sees committed code.
+   * **Reviewer pane (`reviewer`, in `$REVIEW_CLONE`)** follows `review-task` (fresh context, Stage 1 spec check → Stage 2 architecture/test/doc check, hard cap of **3 rounds** before escalating to `blocked`). It reads the code from its clone but reads and writes task state in the Worker's tree via `taskmd -d "$WORKER_REPO_ROOT/tasks"`; on approval it keeps status `in-review` and tags the task `approved`, and the Worker commits that verdict.
 4. **Merge (Human Gate):** Review the approved branch/PR, verify CI is green, merge to `main`, and mark the task `completed` (`taskmd set <id> --status completed`).
 
 ---

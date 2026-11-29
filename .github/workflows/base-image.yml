@@ -1,0 +1,44 @@
+name: Base Image Smoke Build
+
+# Builds base-image/Dockerfile end to end so drift in the unpinned vendor installers
+# (herdr, agy, claude) or an upstream release change is caught here instead of on a developer machine.
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "base-image/**"
+      - ".github/workflows/base-image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-build:
+    name: Build and verify agentic-work-base
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build base image
+        run: docker build -t agentic-work-base:ci base-image
+
+      - name: Verify toolchain and container invariants
+        run: |
+          docker run --rm agentic-work-base:ci bash -euo pipefail -c '
+            [ "$(id -un)" = "dev" ]
+            [ "${AGENTIC_WORK_CONTAINER}" = "1" ]
+            ! command -v sudo
+            just --version
+            taskmd --version
+            codex --version
+            gh --version | head -n 1
+            shellcheck --version | head -n 2
+            for bin in herdr agy claude; do command -v "${bin}"; done
+            test -n "$(ls /opt/agent-skills)"
+          '
+
+      - name: Run template checks inside the image
+        run: docker run --rm -v "$PWD:/work:ro" -w /work agentic-work-base:ci just check-template

@@ -5,7 +5,8 @@
 #   so CLI auth survives container rebuilds while staying isolated between projects.
 #   Mounting volumes masks files written into those directories at image build time,
 #   so this script wires global skill symlinks, default container-safe settings,
-#   Herdr integrations, and Git hooks at container startup.
+#   and Herdr integrations at container startup.
+# (Git hooks are activated via GIT_CONFIG_* env in .devcontainer/devcontainer.json, not here.)
 set -euo pipefail
 
 WORKSPACE_DIR="${1:-$(pwd)}"
@@ -30,7 +31,9 @@ fi
 
 echo "==> [agent-container-init] Ensuring container-safe default agent configs..."
 # 1. Antigravity CLI (agy): disable nested Linux sandbox inside Docker; allow autonomous runs
-#    with defense-in-depth deny rules matching Claude Code.
+#    with best-effort deny rules mirroring .claude/settings.json. `command(...)` rules match by
+#    literal token prefix, so these are soft defense-in-depth (the pre-push hook and GitHub
+#    branch protection are the real guards). Only seeds a fresh settings.json.
 AGY_SETTINGS="${HOME}/.gemini/antigravity-cli/settings.json"
 if [ ! -f "${AGY_SETTINGS}" ]; then
   cat > "${AGY_SETTINGS}" <<'EOF'
@@ -42,6 +45,8 @@ if [ ! -f "${AGY_SETTINGS}" ]; then
     "deny": [
       "command(git push --force)",
       "command(git push -f)",
+      "command(git push origin main)",
+      "command(git push origin master)",
       "command(gh repo delete)",
       "command(gh pr merge)",
       "command(rm -rf /)"
@@ -81,9 +86,9 @@ fi
 
 # Allow git operations cleanly inside mounted workspaces (uses -e to support both repos and git worktrees)
 if [ -e "${WORKSPACE_DIR}/.git" ]; then
-  git config --global --add safe.directory "${WORKSPACE_DIR}" 2>/dev/null || true
-  if [ -d "${WORKSPACE_DIR}/.githooks" ]; then
-    git -C "${WORKSPACE_DIR}" config core.hooksPath .githooks
+  known_safe_dirs="$(git config --global --get-all safe.directory || true)"
+  if ! grep -Fxq -- "${WORKSPACE_DIR}" <<<"${known_safe_dirs}"; then
+    git config --global --add safe.directory "${WORKSPACE_DIR}"
   fi
 fi
 

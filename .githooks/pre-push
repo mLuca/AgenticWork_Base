@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
-# Tracked Git pre-push guardrail (activated via `git config core.hooksPath .githooks`).
-# Applies uniformly across all coding agents (agy, claude, codex) and git worktrees:
+# Soft local guardrail applied uniformly to every coding agent (agy, claude, codex) inside the
+# devcontainer, including the Reviewer clone and git worktrees. It is activated per-container by
+# GIT_CONFIG_* env vars in .devcontainer/devcontainer.json (the host's .git/config is untouched):
 #   1. Blocks direct pushes or deletions targeting main/master.
 #   2. Blocks force / non-fast-forward pushes to any remote branch.
 #
-# Humans pushing from the host may override with ALLOW_PROTECTED_PUSH=1,
-# but overrides are always rejected inside AgenticWork containers.
+# This is NOT a security boundary: `git push --no-verify` or unsetting GIT_CONFIG_* bypasses it.
+# The hard boundary is GitHub branch rulesets on `main` plus a repo-scoped, fine-grained PAT.
 set -euo pipefail
 
 ZERO_SHA="0000000000000000000000000000000000000000"
-
-if [ "${ALLOW_PROTECTED_PUSH:-0}" = "1" ] && [ "${AGENTIC_WORK_CONTAINER:-0}" != "1" ]; then
-  exit 0
-fi
 
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "${local_ref:-}" ] && continue

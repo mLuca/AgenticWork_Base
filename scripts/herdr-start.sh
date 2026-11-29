@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Launches a 3-pane Herdr workspace inside the AgenticWork devcontainer:
-#   - Left pane (`worker`):          Worker agent (runs in REPO_ROOT)
-#   - Top-right pane (`reviewer`):   Reviewer agent (runs in isolated .worktrees/reviewer)
+#   - Left pane (`worker`):          Worker agent (runs in REPO_ROOT; owns task state)
+#   - Top-right pane (`reviewer`):   Reviewer agent (runs in a container-local clone that only
+#                                    sees committed state; reads/writes task state in REPO_ROOT
+#                                    via `taskmd -d`)
 #   - Bottom-right pane (`monitor`): Shell monitor (shows pane IDs and taskmd status)
 #
-# All three panes receive WORKER_PANE_ID, REVIEWER_PANE_ID, and MONITOR_PANE_ID
-# in their environment so agents can coordinate without manual pane-ID copy/paste.
+# All three panes receive WORKER_PANE_ID, REVIEWER_PANE_ID, MONITOR_PANE_ID, WORKER_REPO_ROOT,
+# and REVIEW_CLONE in their environment so agents can coordinate without manual copy/paste.
 #
 # Safety: refuses to run outside an AgenticWork container (AGENTIC_WORK_CONTAINER=1)
 # so autonomous flags like `--dangerously-skip-permissions` never execute on a host.
@@ -48,23 +50,28 @@ agent_cmd() {
 WORKER_CMD="$(agent_cmd "${WORKER_AGENT}")"
 REVIEWER_CMD="$(agent_cmd "${REVIEWER_AGENT}")"
 
-# Prepare an isolated detached git worktree for the Reviewer so Reviewer checkouts
-# and `just check` runs never collide with Worker edits in REPO_ROOT.
+# Prepare a container-local clone for the Reviewer. Unlike a git worktree, it writes nothing
+# into the bind-mounted .git (no container-absolute paths leaking to host Git), lives outside
+# the repo (no nested copy for test/lint tools to scan), and only ever sees committed state.
+REVIEW_CLONE="${REVIEW_CLONE:-/tmp/herdr-review/${PROJECT_NAME}}"
 REVIEWER_CWD="${REPO_ROOT}"
 if [ -e "${REPO_ROOT}/.git" ] && git -C "${REPO_ROOT}" rev-parse --verify HEAD >/dev/null 2>&1; then
-  REVIEWER_WT="${REPO_ROOT}/.worktrees/reviewer"
-  if [ ! -e "${REVIEWER_WT}/.git" ]; then
-    mkdir -p "${REPO_ROOT}/.worktrees"
-    echo "==> Creating isolated Reviewer worktree at ${REVIEWER_WT}..."
-    git -C "${REPO_ROOT}" worktree add --detach "${REVIEWER_WT}" HEAD >/dev/null
+  if [ -d "${REVIEW_CLONE}/.git" ]; then
+    git -C "${REVIEW_CLONE}" fetch --prune -q origin
+  else
+    echo "==> Creating container-local Reviewer clone at ${REVIEW_CLONE}..."
+    mkdir -p "$(dirname "${REVIEW_CLONE}")"
+    git clone -q "${REPO_ROOT}" "${REVIEW_CLONE}"
   fi
-  # Ensure Reviewer worktree also has the workspace .claude/skills link
-  if [ -d "${REVIEWER_WT}/.agents/skills" ]; then
-    mkdir -p "${REVIEWER_WT}/.claude"
-    ln -sfn "../.agents/skills" "${REVIEWER_WT}/.claude/skills"
+  # .claude/skills is gitignored, so a fresh clone needs its own link
+  if [ -d "${REVIEW_CLONE}/.agents/skills" ]; then
+    mkdir -p "${REVIEW_CLONE}/.claude"
+    ln -sfn "../.agents/skills" "${REVIEW_CLONE}/.claude/skills"
   fi
-  git config --global --add safe.directory "${REVIEWER_WT}" 2>/dev/null || true
-  REVIEWER_CWD="${REVIEWER_WT}"
+  REVIEWER_CWD="${REVIEW_CLONE}"
+else
+  echo "WARNING: ${REPO_ROOT} has no commits yet; the Reviewer will share the Worker's working tree." >&2
+  echo "         Commit once and re-run to get an isolated Reviewer clone." >&2
 fi
 
 # Ensure the persistent Herdr server is running before issuing socket API calls.
@@ -100,7 +107,7 @@ herdr pane rename "${WORKER_PANE}" "worker" >/dev/null
 herdr pane rename "${REVIEWER_PANE}" "reviewer" >/dev/null
 herdr pane rename "${SHELL_PANE}" "monitor" >/dev/null
 
-PEER_ENV="export WORKER_PANE_ID='${WORKER_PANE}' REVIEWER_PANE_ID='${REVIEWER_PANE}' MONITOR_PANE_ID='${SHELL_PANE}'"
+PEER_ENV="export WORKER_PANE_ID='${WORKER_PANE}' REVIEWER_PANE_ID='${REVIEWER_PANE}' MONITOR_PANE_ID='${SHELL_PANE}' WORKER_REPO_ROOT='${REPO_ROOT}' REVIEW_CLONE='${REVIEWER_CWD}'"
 
 herdr pane run "${WORKER_PANE}" "${PEER_ENV} && echo '=== WORKER (${WORKER_AGENT}) | Pane ${WORKER_PANE} | Reviewer=${REVIEWER_PANE} ===' && ${WORKER_CMD}"
 herdr pane run "${REVIEWER_PANE}" "${PEER_ENV} && echo '=== REVIEWER (${REVIEWER_AGENT}) | Pane ${REVIEWER_PANE} | Worker=${WORKER_PANE} | CWD=${REVIEWER_CWD} ===' && ${REVIEWER_CMD}"

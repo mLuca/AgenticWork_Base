@@ -1,6 +1,6 @@
 # ADR-0001: Agent-Agnostic DevContainer Workflow with Herdr, Superpowers, and `taskmd`
 
-* **Status:** Accepted
+* **Status:** Accepted (partially superseded by ADR-0003 and ADR-0004)
 * **Date:** 2026-11-29
 
 ---
