@@ -8,30 +8,53 @@ default:
 # Deterministic Verification Gate (MUST pass before any task moves to in-review)
 # ==============================================================================
 
-# Run the complete deterministic verification gate
+# Run the complete project deterministic verification gate
+# Fails loudly until Task 001 replaces the placeholder recipes below.
 check: validate-tasks fmt-check lint typecheck test
     @echo "==> [just check] All verification checks passed."
 
-# Validate driangle/taskmd task frontmatter
-validate-tasks:
-    @if command -v taskmd >/dev/null 2>&1; then \
-        taskmd validate ./tasks; \
-    else \
-        echo "NOTE: taskmd not installed in this shell (run inside devcontainer)."; \
-    fi
+# Run checks on the template infrastructure itself (used by AgenticWork_Base)
+check-template: validate-tasks lint-shell validate-json
+    @echo "==> [just check-template] All template checks passed."
 
-# TODO (Task 001): Replace placeholders below with your project's real checks
+# Validate driangle/taskmd task frontmatter (fails loudly if taskmd is missing)
+validate-tasks:
+    @command -v taskmd >/dev/null 2>&1 || { echo "ERROR: taskmd not found in PATH (run inside devcontainer)." >&2; exit 1; }
+    taskmd validate ./tasks
+
+# Lint all shell scripts and Git hooks with shellcheck
+lint-shell:
+    @command -v shellcheck >/dev/null 2>&1 || { echo "ERROR: shellcheck not found in PATH." >&2; exit 1; }
+    shellcheck \
+        base-image/agent-container-init.sh \
+        .devcontainer/post-create.sh \
+        scripts/build-base-image.sh \
+        scripts/herdr-start.sh \
+        .githooks/pre-push
+
+# Validate JSON/JSONC configuration files
+validate-json:
+    @command -v jq >/dev/null 2>&1 || { echo "ERROR: jq not found in PATH." >&2; exit 1; }
+    jq empty .claude/settings.json
+    grep -Ev '^\s*//' .devcontainer/devcontainer.json | jq empty
+
+# TODO (Task 001): Replace placeholders below with your project's real checks.
+# These intentionally fail loudly so `just check` can never report a false green.
 fmt-check:
-    @echo "[placeholder] fmt-check: wire your formatter check (e.g., ruff format --check, prettier --check, cargo fmt --check)"
+    @echo "ERROR: fmt-check is not configured yet. Complete tasks/001-configure-project-toolchain.md first." >&2
+    @exit 1
 
 lint:
-    @echo "[placeholder] lint: wire your linter (e.g., ruff check, eslint, cargo clippy)"
+    @echo "ERROR: lint is not configured yet. Complete tasks/001-configure-project-toolchain.md first." >&2
+    @exit 1
 
 typecheck:
-    @echo "[placeholder] typecheck: wire your type checker (e.g., mypy/pyright, tsc --noEmit, cargo check)"
+    @echo "ERROR: typecheck is not configured yet. Complete tasks/001-configure-project-toolchain.md first." >&2
+    @exit 1
 
 test:
-    @echo "[placeholder] test: wire your unit test suite (e.g., pytest, vitest run, cargo test, go test ./...)"
+    @echo "ERROR: test is not configured yet. Complete tasks/001-configure-project-toolchain.md first." >&2
+    @exit 1
 
 # ==============================================================================
 # taskmd Convenience Recipes
@@ -61,11 +84,15 @@ board:
 # Herdr Multi-Agent Workspace Helpers
 # ==============================================================================
 
-# Launch a Herdr Worker + Reviewer + Shell workspace
+# Launch a Herdr Worker + Reviewer + Monitor workspace (container-only)
 # Example: just herdr-start claude codex
 #          just herdr-start agy claude
 herdr-start worker="claude" reviewer="codex":
     WORKER_AGENT={{worker}} REVIEWER_AGENT={{reviewer}} bash ./scripts/herdr-start.sh
+
+# Stop the persistent headless Herdr server
+herdr-stop:
+    herdr server stop
 
 # Inspect Herdr panes and integration status
 herdr-status:

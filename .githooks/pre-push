@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Tracked Git pre-push guardrail (activated via `git config core.hooksPath .githooks`).
+# Applies uniformly across all coding agents (agy, claude, codex) and git worktrees:
+#   1. Blocks direct pushes or deletions targeting main/master.
+#   2. Blocks force / non-fast-forward pushes to any remote branch.
+#
+# Humans pushing from the host may override with ALLOW_PROTECTED_PUSH=1,
+# but overrides are always rejected inside AgenticWork containers.
+set -euo pipefail
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+
+if [ "${ALLOW_PROTECTED_PUSH:-0}" = "1" ] && [ "${AGENTIC_WORK_CONTAINER:-0}" != "1" ]; then
+  exit 0
+fi
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_ref:-}" ] && continue
+
+  # 1. Block direct push or deletion on protected main/master branches
+  if [ "${remote_ref}" = "refs/heads/main" ] || [ "${remote_ref}" = "refs/heads/master" ]; then
+    echo "ERROR [pre-push]: Direct push/delete to ${remote_ref} is blocked." >&2
+    echo "      Push a task/<id>-<slug> branch and merge via human-reviewed PR instead." >&2
+    exit 1
+  fi
+
+  # 2. Block non-fast-forward / force pushes to existing remote branches
+  if [ "${local_sha}" != "${ZERO_SHA}" ] && [ "${remote_sha}" != "${ZERO_SHA}" ]; then
+    if ! git merge-base --is-ancestor "${remote_sha}" "${local_sha}" 2>/dev/null; then
+      echo "ERROR [pre-push]: Non-fast-forward (force) push to ${remote_ref} is blocked." >&2
+      exit 1
+    fi
+  fi
+done

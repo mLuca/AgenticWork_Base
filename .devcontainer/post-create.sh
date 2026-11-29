@@ -3,17 +3,23 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# 1. Wire global Superpowers skills, default CLI settings, Herdr integrations, and .claude/skills link
+# 1. Wire global Superpowers skills, default CLI settings, Herdr integrations,
+#    Git hooks (.githooks), and workspace .claude/skills link.
 if command -v agent-container-init >/dev/null 2>&1; then
   agent-container-init "${REPO_ROOT}"
 else
-  echo "WARNING: agent-container-init not found in PATH." >&2
+  echo "ERROR: agent-container-init not found in PATH." >&2
+  exit 1
 fi
 
-# 2. Validate taskmd task files if present
-if command -v taskmd >/dev/null 2>&1 && [ -d "${REPO_ROOT}/tasks" ]; then
+# 2. Validate taskmd task files strictly (fail loudly on broken frontmatter)
+if [ -d "${REPO_ROOT}/tasks" ]; then
+  if ! command -v taskmd >/dev/null 2>&1; then
+    echo "ERROR: taskmd not found in PATH." >&2
+    exit 1
+  fi
   echo "==> Validating taskmd tasks..."
-  taskmd validate "${REPO_ROOT}/tasks" || true
+  taskmd validate "${REPO_ROOT}/tasks"
 fi
 
 # 3. Print quick environment readiness summary
@@ -21,17 +27,17 @@ echo ""
 echo "============================================================"
 echo " AgenticWork DevContainer Ready"
 echo "============================================================"
-for bin in git gh just herdr taskmd agy claude codex; do
+for bin in git gh just shellcheck herdr taskmd agy claude codex; do
   if command -v "${bin}" >/dev/null 2>&1; then
-    printf "  [ok] %-8s -> %s\n" "${bin}" "$(command -v "${bin}")"
+    printf "  [ok] %-10s -> %s\n" "${bin}" "$(command -v "${bin}")"
   else
-    printf "  [--] %-8s (not installed)\n" "${bin}"
+    printf "  [--] %-10s (not installed)\n" "${bin}"
   fi
 done
 echo ""
 echo "Quick start:"
-echo "  1. Authenticate any CLI once (persisted in Docker volumes): agy | claude | codex"
-echo "  2. Launch Worker + Reviewer panes in Herdr:                 just herdr-start"
-echo "  3. Inspect tasks / parallel tracks:                         just tasks | just tracks"
-echo "  4. Run deterministic verification gate:                     just check"
+echo "  1. Authenticate any CLI once for this project: agy | claude | codex"
+echo "  2. Launch Worker + Reviewer panes in Herdr:    just herdr-start"
+echo "  3. Inspect tasks / parallel tracks:            just tasks | just tracks"
+echo "  4. Run deterministic verification gate:        just check"
 echo "============================================================"

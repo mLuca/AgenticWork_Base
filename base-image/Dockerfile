@@ -1,25 +1,43 @@
 # Shared base image for isolated agentic software development.
 # Build once and reuse across projects:
-#   docker build -t agentic-work-base:latest ./base-image
+#   .\scripts\build-base-image.ps1   (Windows)
+#   ./scripts/build-base-image.sh    (WSL / Linux / macOS)
 #
 # Includes:
-#   - Core CLI tools: git, curl, jq, ripgrep, fd, just, tmux
-#   - Node.js 22 LTS (required for @openai/codex and common JS tooling)
-#   - Herdr (multi-agent terminal runtime & orchestration)
-#   - taskmd (driangle/taskmd local-first markdown task CLI + web dashboard)
-#   - Coding agent CLIs: agy (Antigravity CLI), claude (Claude Code), codex (OpenAI Codex)
-#   - Curated obra/superpowers skills in /opt/agent-skills
+#   - Core CLI tools: git, gh, curl, jq, ripgrep, fd, just, shellcheck, tmux
+#   - Node.js 22 LTS + pinned @openai/codex
+#   - Pinned + SHA256-verified `just` and `driangle/taskmd`
+#   - Herdr, Antigravity CLI (agy), and Claude Code (installed via official vendor installers)
+#   - Commit-pinned curated `obra/superpowers` craft skills in /opt/agent-skills
+#
+# Security notes:
+#   - Non-root `dev` user with NO runtime sudo.
+#   - Sets AGENTIC_WORK_CONTAINER=1 so autonomous launch scripts refuse to run on a host.
 
 FROM ubuntu:24.04
+
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG USERNAME=dev
 ARG USER_UID=1001
 ARG USER_GID=1001
 ARG NODE_MAJOR=22
-ARG SUPERPOWERS_REF=main
 
-# 1. Core OS packages & developer utilities
+# Pinned tool versions & checksums (direct release URLs avoid GitHub API rate limits)
+ARG JUST_VERSION=1.59.0
+ARG JUST_SHA256_AMD64=409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e
+ARG JUST_SHA256_ARM64=23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d
+
+ARG TASKMD_VERSION=0.8.1
+ARG TASKMD_SHA256_AMD64=4a626abe0e60d6ba2a0c4eddf52cd2de55047ea9850b07df6d3509634c80352f
+ARG TASKMD_SHA256_ARM64=bfaf036ed46276873589b38a03983f7ec5abc8e26453a90ae8e35cddf088276a
+
+ARG CODEX_VERSION=0.172.0
+ARG SUPERPOWERS_REF=22f0b463e7a5e579904dd6211a520321035526f7
+
+# 1. Core OS packages & developer utilities (intentionally no sudo at runtime)
+# hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash-completion \
     ca-certificates \
@@ -33,7 +51,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-client \
     procps \
     ripgrep \
-    sudo \
+    shellcheck \
     tar \
     tmux \
     unzip \
@@ -46,6 +64,7 @@ ENV LANG=en_US.UTF-8
 ENV LC_ALL=en_US.UTF-8
 
 # 2. Node.js LTS (for @openai/codex and JS-based dev tools) + GitHub CLI (`gh`)
+# hadolint ignore=DL3008
 RUN mkdir -p /etc/apt/keyrings \
     && curl -fsSL "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key" \
        | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
@@ -60,47 +79,55 @@ RUN mkdir -p /etc/apt/keyrings \
     && apt-get install -y --no-install-recommends nodejs gh \
     && rm -rf /var/lib/apt/lists/*
 
-# 3. Install `just` (deterministic verification command runner)
+# 3. Install pinned + SHA256-verified `just`
 RUN ARCH="$(dpkg --print-architecture)" \
     && case "$ARCH" in \
-         amd64) JUST_TARGET="x86_64-unknown-linux-musl" ;; \
-         arm64) JUST_TARGET="aarch64-unknown-linux-musl" ;; \
+         amd64) JUST_TARGET="x86_64-unknown-linux-musl"; JUST_SHA="${JUST_SHA256_AMD64}" ;; \
+         arm64) JUST_TARGET="aarch64-unknown-linux-musl"; JUST_SHA="${JUST_SHA256_ARM64}" ;; \
          *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;; \
        esac \
-    && JUST_URL="$(curl -fsSL https://api.github.com/repos/casey/just/releases/latest \
-       | jq -r --arg t "$JUST_TARGET" '.assets[] | select(.name | contains($t) and endswith(".tar.gz")) | .browser_download_url' \
-       | head -n 1)" \
-    && test -n "$JUST_URL" \
-    && curl -fsSL "$JUST_URL" | tar -xz -C /usr/local/bin just \
-    && chmod +x /usr/local/bin/just
+    && JUST_ARCHIVE="just-${JUST_VERSION}-${JUST_TARGET}.tar.gz" \
+    && curl -fsSL "https://github.com/casey/just/releases/download/${JUST_VERSION}/${JUST_ARCHIVE}" -o "/tmp/${JUST_ARCHIVE}" \
+    && echo "${JUST_SHA}  /tmp/${JUST_ARCHIVE}" | sha256sum -c - \
+    && tar -xzf "/tmp/${JUST_ARCHIVE}" -C /usr/local/bin just \
+    && chmod 0755 /usr/local/bin/just \
+    && rm -f "/tmp/${JUST_ARCHIVE}" \
+    && /usr/local/bin/just --version
 
-# 4. Install `taskmd` (driangle/taskmd — prebuilt release binary incl. web dashboard)
+# 4. Install pinned + SHA256-verified `taskmd` (driangle/taskmd incl. web dashboard)
 RUN ARCH="$(dpkg --print-architecture)" \
     && case "$ARCH" in \
-         amd64|arm64) ;; \
+         amd64) TASKMD_SHA="${TASKMD_SHA256_AMD64}" ;; \
+         arm64) TASKMD_SHA="${TASKMD_SHA256_ARM64}" ;; \
          *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;; \
        esac \
-    && TASKMD_URL="$(curl -fsSL https://api.github.com/repos/driangle/taskmd/releases/latest \
-       | jq -r --arg arch "$ARCH" '.assets[] | select(.name | endswith("-linux-" + $arch + ".tar.gz")) | .browser_download_url' \
-       | head -n 1)" \
-    && test -n "$TASKMD_URL" \
+    && TASKMD_ARCHIVE="taskmd-v${TASKMD_VERSION}-linux-${ARCH}.tar.gz" \
+    && curl -fsSL "https://github.com/driangle/taskmd/releases/download/v${TASKMD_VERSION}/${TASKMD_ARCHIVE}" -o "/tmp/${TASKMD_ARCHIVE}" \
+    && echo "${TASKMD_SHA}  /tmp/${TASKMD_ARCHIVE}" | sha256sum -c - \
     && mkdir -p /tmp/taskmd \
-    && curl -fsSL "$TASKMD_URL" | tar -xz -C /tmp/taskmd \
-    && TASKMD_BIN="$(find /tmp/taskmd -type f -name 'taskmd*' | head -n 1)" \
-    && test -n "$TASKMD_BIN" \
-    && install -m 0755 "$TASKMD_BIN" /usr/local/bin/taskmd \
-    && rm -rf /tmp/taskmd
+    && tar -xzf "/tmp/${TASKMD_ARCHIVE}" -C /tmp/taskmd \
+    && mapfile -t TASKMD_CANDIDATES < <(find /tmp/taskmd -maxdepth 2 -type f -perm /111 \( -name 'taskmd' -o -name 'taskmd-linux-*' \)) \
+    && if [ "${#TASKMD_CANDIDATES[@]}" -ne 1 ]; then \
+         echo "ERROR: Expected exactly 1 taskmd executable, found ${#TASKMD_CANDIDATES[@]}:" >&2; \
+         ls -laR /tmp/taskmd >&2; \
+         exit 1; \
+       fi \
+    && install -m 0755 "${TASKMD_CANDIDATES[0]}" /usr/local/bin/taskmd \
+    && rm -rf /tmp/taskmd "/tmp/${TASKMD_ARCHIVE}" \
+    && /usr/local/bin/taskmd --version
 
-# 5. Install OpenAI Codex CLI globally
-RUN npm install -g @openai/codex \
-    && npm cache clean --force
+# 5. Install pinned OpenAI Codex CLI globally
+RUN npm install -g "@openai/codex@${CODEX_VERSION}" \
+    && npm cache clean --force \
+    && codex --version
 
-# 6. Install curated obra/superpowers skills into /opt/agent-skills
-#    We keep the engineering craft skills and exclude the planning/subagent/review skills
-#    that are intentionally replaced by repo-level taskmd + Herdr skills.
-RUN git clone --depth 1 --branch "${SUPERPOWERS_REF}" \
-        https://github.com/obra/superpowers.git /opt/superpowers \
-    && mkdir -p /opt/agent-skills \
+# 6. Install commit-pinned curated obra/superpowers skills into /opt/agent-skills
+#    Fails the build immediately if any expected skill directory is missing.
+RUN mkdir -p /opt/superpowers /opt/agent-skills \
+    && git -C /opt/superpowers init -q \
+    && git -C /opt/superpowers remote add origin https://github.com/obra/superpowers.git \
+    && git -C /opt/superpowers fetch --depth 1 origin "${SUPERPOWERS_REF}" \
+    && git -C /opt/superpowers checkout -q FETCH_HEAD \
     && for skill in \
          using-superpowers \
          brainstorming \
@@ -114,35 +141,38 @@ RUN git clone --depth 1 --branch "${SUPERPOWERS_REF}" \
          if [ -d "/opt/superpowers/skills/${skill}" ]; then \
            ln -sfn "/opt/superpowers/skills/${skill}" "/opt/agent-skills/${skill}"; \
          else \
-           echo "WARNING: expected superpowers skill not found: ${skill}" >&2; \
+           echo "ERROR: expected superpowers skill not found: ${skill}" >&2; \
+           exit 1; \
          fi; \
        done
 
-# 7. Create non-root developer user
+# 7. Create non-root developer user (no sudo at runtime)
 RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
-    && useradd --uid "${USER_UID}" --gid "${USER_GID}" -m -s /bin/bash "${USERNAME}" \
-    && echo "${USERNAME} ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/${USERNAME}" \
-    && chmod 0440 "/etc/sudoers.d/${USERNAME}"
+    && useradd --uid "${USER_UID}" --gid "${USER_GID}" -m -s /bin/bash "${USERNAME}"
 
 # 8. Install container runtime initializer (runs on postCreate to populate mounted volumes)
 COPY agent-container-init.sh /usr/local/bin/agent-container-init
-RUN chmod +x /usr/local/bin/agent-container-init
+RUN chmod 0755 /usr/local/bin/agent-container-init
 
 USER "${USERNAME}"
 WORKDIR "/home/${USERNAME}"
 
 ENV PATH="/home/${USERNAME}/.local/bin:${PATH}"
-# Keep all Claude Code config/auth inside the single mounted ~/.claude volume
+# Keep all Claude Code config/auth inside the single per-project ~/.claude volume
 ENV CLAUDE_CONFIG_DIR="/home/${USERNAME}/.claude"
+# Portable marker checked by autonomous launch scripts (works across Docker, Podman, etc.)
+ENV AGENTIC_WORK_CONTAINER=1
 
-# 9. Install user-scoped agent CLIs and Herdr (all install into ~/.local/bin)
+# 9. Install user-scoped agent CLIs and Herdr via official vendor installers
+#    Tradeoff: these vendor bootstrap scripts are not hash-pinned; `agy` verifies its own
+#    downloaded package checksum internally. Rebuild and tag a new image version to upgrade.
 RUN curl -fsSL https://herdr.dev/install.sh | sh \
     && curl -fsSL https://antigravity.google/cli/install.sh | bash \
     && curl -fsSL https://claude.ai/install.sh | bash
 
 # Verify all core binaries are resolvable on PATH during image build
 RUN command -v gh && command -v herdr && command -v taskmd && command -v just \
-    && command -v agy && command -v claude && command -v codex
+    && command -v shellcheck && command -v agy && command -v claude && command -v codex
 
 # Pre-create mountpoint directories owned by dev so named Docker volumes inherit dev ownership
 RUN mkdir -p \

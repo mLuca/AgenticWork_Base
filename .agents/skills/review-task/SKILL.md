@@ -14,20 +14,22 @@ Use this skill when reviewing a completed task branch handed off by a Worker age
 <HARD-GATE>
 1. Maximum **3 review rounds** per task. If blocking issues remain after Round 3, mark the task `blocked`, document the deadlock in `## Worklog`, and escalate to the human.
 2. Only block on **real defects** (spec violations, bugs, security issues, missing/weak tests, ADR contradictions, failing `just check`, or doc drift). Never block on formatting or subjective style nits.
-3. Do NOT edit production code yourself; send concrete, actionable feedback back to the Worker.
+3. Do NOT edit production code yourself, and do NOT mark a task `completed`—keep status `in-review` with tag `approved` so dependent tasks remain blocked until the human merges to `main`.
 </HARD-GATE>
 
 ## Procedure
 
-### 1. Gather Independent Evidence
+### 1. Gather Independent Evidence (Isolated Worktree)
 * Read the task file in `tasks/` (including `## Worklog` to confirm the current review round `1..3`).
-* Read the linked spec in `docs/specs/`, `docs/architecture.md`, and relevant ADRs in `docs/adr/`.
-* Inspect the actual git diff against `main` (or the task's base commit):
+* Read the linked spec in `docs/specs/` (or referenced ADR for standalone chores), `docs/architecture.md`, and relevant ADRs in `docs/adr/`.
+* Inspect the task branch from the Reviewer's isolated `.worktrees/reviewer` checkout (set up by `just herdr-start`) so you never disturb the Worker's working tree:
   ```bash
+  git fetch --all --prune 2>/dev/null || true
+  git checkout --detach <task-branch>
   git diff main...<task-branch>
   git log --oneline main..<task-branch>
   ```
-* Independently verify `just check` passes on the task branch (or confirm fresh passing CI/test output if reviewing from a read-only checkout).
+* Independently run `just check` (and `taskmd verify <id>` if defined) inside the Reviewer worktree to confirm fresh passing output.
 
 ### 2. Stage 1 — Spec & Acceptance Criteria Compliance
 Check every item strictly:
@@ -52,8 +54,12 @@ Separate every comment into exactly two buckets:
 Record your verdict via `taskmd worklog <id> --add "Reviewer (Round N/3): ..."` (or directly under `## Worklog` for multi-line blocking lists), then act:
 
 * **Case A — Zero BLOCKING issues:**
-  * Run `taskmd set <id> --status completed` (or leave in `in-review` with `[REVIEW:APPROVED]` noted if the human merges manually—follow the project's merge policy).
+  * Keep status `in-review` (do **not** set `completed` before human merge) and tag the task as approved:
+    ```bash
+    taskmd set <id> --add-tag approved
+    ```
   * Send `[REVIEW:APPROVED]` to the sender pane (or `$WORKER_PANE_ID` / pane labeled `worker` in `herdr pane list`) via `herdr-orchestrate`.
+  * The human sets `taskmd set <id> --status completed` once the branch is merged to `main`.
 * **Case B — BLOCKING issues found AND Round < 3:**
   * Keep status `in-review` (or return to `in-progress` with `taskmd set <id> --status in-progress`).
   * Send `[REVIEW:CHANGES_REQUESTED]` with the numbered BLOCKING list to the sender pane (or `$WORKER_PANE_ID` / pane labeled `worker`) via `herdr-orchestrate`.

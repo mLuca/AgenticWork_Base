@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Idempotent runtime initializer for AgenticWork devcontainers.
 # Why this runs at container creation (not only in Dockerfile):
-#   ~/.gemini, ~/.claude, and ~/.codex are mounted as persistent Docker volumes
-#   so CLI auth survives container rebuilds. Mounting volumes masks files written
-#   into those directories at image build time, so this script wires global skill
-#   symlinks, default container-safe settings, and Herdr integrations at startup.
+#   ~/.gemini, ~/.claude, and ~/.codex are mounted as per-project Docker volumes
+#   so CLI auth survives container rebuilds while staying isolated between projects.
+#   Mounting volumes masks files written into those directories at image build time,
+#   so this script wires global skill symlinks, default container-safe settings,
+#   Herdr integrations, and Git hooks at container startup.
 set -euo pipefail
 
 WORKSPACE_DIR="${1:-$(pwd)}"
@@ -28,14 +29,24 @@ if [ -d /opt/agent-skills ]; then
 fi
 
 echo "==> [agent-container-init] Ensuring container-safe default agent configs..."
-# 1. Antigravity CLI (agy): disable nested Linux sandbox inside Docker; allow autonomous runs.
+# 1. Antigravity CLI (agy): disable nested Linux sandbox inside Docker; allow autonomous runs
+#    with defense-in-depth deny rules matching Claude Code.
 AGY_SETTINGS="${HOME}/.gemini/antigravity-cli/settings.json"
 if [ ! -f "${AGY_SETTINGS}" ]; then
   cat > "${AGY_SETTINGS}" <<'EOF'
 {
   "agentMode": "auto",
   "enableTerminalSandbox": false,
-  "toolPermission": "always-proceed"
+  "toolPermission": "always-proceed",
+  "permissions": {
+    "deny": [
+      "command(git push --force)",
+      "command(git push -f)",
+      "command(gh repo delete)",
+      "command(gh pr merge)",
+      "command(rm -rf /)"
+    ]
+  }
 }
 EOF
 fi
@@ -68,12 +79,15 @@ if [ -d "${WORKSPACE_DIR}/.agents/skills" ]; then
   ln -sfn "../.agents/skills" "${WORKSPACE_DIR}/.claude/skills"
 fi
 
-# Allow git operations cleanly inside mounted workspace directories
-if [ -d "${WORKSPACE_DIR}/.git" ]; then
+# Allow git operations cleanly inside mounted workspaces (uses -e to support both repos and git worktrees)
+if [ -e "${WORKSPACE_DIR}/.git" ]; then
   git config --global --add safe.directory "${WORKSPACE_DIR}" 2>/dev/null || true
+  if [ -d "${WORKSPACE_DIR}/.githooks" ]; then
+    git -C "${WORKSPACE_DIR}" config core.hooksPath .githooks
+  fi
 fi
 
-# Persist bash history in the dedicated history volume if available
+# Persist bash history in the dedicated per-project history volume if available
 if [ -d "${HOME}/.local/share/bash-history" ] && ! grep -q "HISTFILE=.*/bash-history" "${HOME}/.bashrc" 2>/dev/null; then
   cat >> "${HOME}/.bashrc" <<'EOF'
 

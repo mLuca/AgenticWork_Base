@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  template-checks:
+    name: Template & Tooling Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Lint shell scripts (shellcheck)
+        run: |
+          shellcheck \
+            base-image/agent-container-init.sh \
+            .devcontainer/post-create.sh \
+            scripts/build-base-image.sh \
+            scripts/herdr-start.sh \
+            .githooks/pre-push
+
+      - name: Lint base-image/Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: base-image/Dockerfile
+
+      - name: Lint .devcontainer/Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: .devcontainer/Dockerfile
+
+      - name: Install pinned taskmd (v0.8.1) with SHA256 check
+        run: |
+          TASKMD_VERSION="0.8.1"
+          TASKMD_SHA="4a626abe0e60d6ba2a0c4eddf52cd2de55047ea9850b07df6d3509634c80352f"
+          ARCHIVE="taskmd-v${TASKMD_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL "https://github.com/driangle/taskmd/releases/download/v${TASKMD_VERSION}/${ARCHIVE}" -o "/tmp/${ARCHIVE}"
+          echo "${TASKMD_SHA}  /tmp/${ARCHIVE}" | sha256sum -c -
+          mkdir -p /tmp/taskmd
+          tar -xzf "/tmp/${ARCHIVE}" -C /tmp/taskmd
+          mapfile -t BINS < <(find /tmp/taskmd -maxdepth 2 -type f -perm /111 \( -name 'taskmd' -o -name 'taskmd-linux-*' \))
+          test "${#BINS[@]}" -eq 1
+          sudo install -m 0755 "${BINS[0]}" /usr/local/bin/taskmd
+          rm -rf /tmp/taskmd "/tmp/${ARCHIVE}"
+          taskmd --version
+
+      - name: Validate taskmd tasks
+        run: taskmd validate ./tasks
+
+      - name: Validate JSON config files
+        run: |
+          jq empty .claude/settings.json
+          grep -Ev '^\s*//' .devcontainer/devcontainer.json | jq empty
+
+  # TODO (Task 001): Uncomment and configure this job for your project's stack so CI
+  # independently enforces `just check` on every pull request.
+  # project-checks:
+  #   name: Project Verification Gate (just check)
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - name: Install project toolchain + just + taskmd
+  #       run: echo "Install your toolchain here"
+  #     - name: Run just check
+  #       run: just check

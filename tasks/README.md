@@ -20,4 +20,4 @@ taskmd web start                          # Launch local Kanban/graph UI on http
 
 ## Status Lifecycle
 
-`pending` → `in-progress` (Worker claimed) → `in-review` (Worker passed `just check` & handed off) → `completed` (Reviewer approved) or `blocked` (3-round circuit breaker tripped or external blocker).
+`pending` → `in-progress` (Worker claimed) → `in-review` (Worker passed `just check` & handed off) → `in-review` + tag `approved` (Reviewer approved, awaiting human merge) → `completed` (marked after human merges to `main`), or `blocked` (3-round circuit breaker tripped or external blocker).

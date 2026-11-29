@@ -43,10 +43,10 @@ All non-trivial work follows a four-stage lifecycle with explicit human gates:
    * **Human Gate:** Wait for human approval of the task list before autonomous execution.
 3. **Execute ↔ Review Loop (`work-task`, `review-task`, `herdr-orchestrate`)**
    * **Worker** (`worker` pane) claims a `pending` unblocked task, sets status to `in-progress`, implements with strict TDD, passes `just check`, sets status to `in-review`, and notifies the **Reviewer** (`reviewer` pane, `$REVIEWER_PANE_ID`) via Herdr.
-   * **Reviewer** operates in a fresh context (ideally a different model/CLI), verifies spec compliance, architecture/ADR alignment, test quality, and doc updates, and replies to `$WORKER_PANE_ID`.
+   * **Reviewer** operates in a fresh context and its own isolated `.worktrees/reviewer` checkout (ideally a different model/CLI), verifies spec compliance, architecture/ADR alignment, test quality, and doc updates, and replies to `$WORKER_PANE_ID`. On approval, the Reviewer keeps status `in-review` and adds the `approved` tag (`taskmd set <id> --add-tag approved`)—never `completed`—so dependent tasks stay blocked until merge.
    * **Circuit Breaker:** Maximum **3 review rounds** per task. If still unresolved after Round 3, set status to `blocked`, log the exact deadlock in the task worklog, and escalate to the human.
 4. **Merge (Human Gate)**
-   * Once approved, the task branch is left clean and ready for human review and merge to `main`.
+   * Once approved (`in-review` + tag `approved`), the human reviews and merges the branch to `main`, then marks the task `completed` (`taskmd set <id> --status completed`).
 
 ---
 
@@ -80,13 +80,13 @@ Common commands:
 * `taskmd verify <id>` — run task-level `verify:` checks (in addition to `just check`)
 * `taskmd validate` — validate all task frontmatter
 
-Every task file must link to its parent spec (`docs/specs/...`), list accurate `touches:` paths, define testable Acceptance Criteria, and specify concrete Verification commands.
+Every feature task must link to its parent spec (`docs/specs/...`); small standalone chores or bug fixes may reference an ADR or issue context directly. Every task file must list accurate `touches:` paths, define testable Acceptance Criteria, and specify concrete Verification commands (ideally in a `verify:` frontmatter block).
 
 ---
 
 ## 6. Hard Guardrails
 
-* **Never push directly to `main`** and never force-push shared branches.
+* **Never push directly to `main`** and never force-push shared branches (enforced locally across all CLIs by `.githooks/pre-push` and remotely by GitHub branch protection).
 * **Never merge PRs or delete repos** via `gh` — opening draft PRs and inspecting CI runs is fine (when a repo-scoped `GH_TOKEN` is configured), while merging to `main` is always a human gate.
 * **Never claim a task is done or ready for review** without freshly running `just check` and observing exit code 0 in the current session.
 * **Never bypass or weaken tests/linters** to make a check pass.

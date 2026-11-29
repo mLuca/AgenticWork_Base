@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-    Builds the shared AgenticWork base Docker image once on Windows.
+    Builds the shared AgenticWork base Docker image on Windows with both a versioned tag and :latest.
 .EXAMPLE
     .\scripts\build-base-image.ps1
-    .\scripts\build-base-image.ps1 -NoCache
+    .\scripts\build-base-image.ps1 -Version "2026.11.29" -NoCache
 #>
 param(
-    [string]$Tag = "agentic-work-base:latest",
+    [string]$ImageName = "agentic-work-base",
+    [string]$Version = (Get-Date -Format "yyyy.MM.dd"),
     [switch]$NoCache
 )
 
@@ -14,17 +15,20 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $BaseDir = Join-Path $RepoRoot "base-image"
 
-$DockerArgs = @("build", "-t", $Tag)
+$VersionTag = "${ImageName}:${Version}"
+$LatestTag = "${ImageName}:latest"
+
+$DockerArgs = @("build", "-t", $VersionTag, "-t", $LatestTag)
 if ($NoCache) {
     $DockerArgs += "--no-cache"
 }
 $DockerArgs += $BaseDir
 
-Write-Host "==> Building $Tag from $BaseDir ..." -ForegroundColor Cyan
+Write-Host "==> Building $VersionTag (and $LatestTag) from $BaseDir ..." -ForegroundColor Cyan
 & docker @DockerArgs
 if ($LASTEXITCODE -ne 0) {
     throw "docker build failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "==> Built $Tag successfully." -ForegroundColor Green
-Write-Host "    You can now reopen any project based on this template in a DevContainer."
+Write-Host "==> Built $VersionTag and $LatestTag successfully." -ForegroundColor Green
+Write-Host "    Pin a project to this build via: ARG BASE_IMAGE=$VersionTag"
