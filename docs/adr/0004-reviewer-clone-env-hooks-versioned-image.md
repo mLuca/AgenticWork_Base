@@ -1,6 +1,6 @@
 # ADR-0004: Reviewer Clone, Env-Scoped Git Hooks, Versioned Base Image, and CI Hardening
 
-* **Status:** Accepted
+* **Status:** Accepted (the "hard boundary" wording is clarified by ADR-0005)
 * **Date:** 2026-11-29
 * **Supersedes (in part):** ADR-0003 §2 (hook wiring via `core.hooksPath`), §3 (date-tagged image, duplicated CI pins), and §4 (Reviewer git worktree)
 

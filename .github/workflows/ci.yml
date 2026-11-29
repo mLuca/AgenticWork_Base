@@ -61,9 +61,18 @@ jobs:
             sudo apt-get install -y --no-install-recommends shellcheck jq
           fi
 
+      - name: Require a base-image/VERSION bump when the image changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "${BASE_REF}"
+          just check-image-version-bump FETCH_HEAD
+
       # shellcheck, task validation, JSON validation, and the base-image pin check all live in the justfile.
       - name: Run template checks (just check-template)
         run: just check-template
+
   # TODO (Task 001): Uncomment and configure this job for your project's stack so CI
   # independently enforces `just check` on every pull request.
   # project-checks:

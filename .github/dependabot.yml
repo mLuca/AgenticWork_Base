@@ -1,0 +1,22 @@
+version: 2
+
+# Proposes SHA/digest bumps for the pinned GitHub Actions and the pinned Ubuntu base image.
+# Not covered (still manual): the ARG pins in base-image/Dockerfile for just, taskmd, codex, and superpowers.
+# A Dependabot PR that changes anything under base-image/ must also bump base-image/VERSION and the
+# BASE_IMAGE_TAG in .devcontainer/Dockerfile; CI fails the PR until that is done.
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(ci)"
+
+  # Only /base-image: .devcontainer/Dockerfile builds FROM the local agentic-work-base image,
+  # which Dependabot would try (and fail) to resolve from Docker Hub.
+  - package-ecosystem: "docker"
+    directory: "/base-image"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(base-image)"

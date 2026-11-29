@@ -28,6 +28,21 @@ check-image-pin:
         exit 1
     fi
 
+# Fail if anything under base-image/ (other than VERSION) changed since <base> without a VERSION bump.
+# CI passes the PR's base tip; locally the default compares against the merge-base with origin/main.
+check-image-version-bump base="origin/main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ref="$(git merge-base "{{base}}" HEAD 2>/dev/null || echo "{{base}}")"
+    changed="$(git diff --name-only "${ref}" HEAD -- base-image)"
+    image_files="$(grep -vx 'base-image/VERSION' <<<"${changed}" || true)"
+    if [ -n "${image_files}" ] && ! grep -qx 'base-image/VERSION' <<<"${changed}"; then
+        echo "ERROR: base-image/ changed without a base-image/VERSION bump:" >&2
+        echo "${image_files}" | sed 's/^/  /' >&2
+        echo "Bump base-image/VERSION and BASE_IMAGE_TAG in .devcontainer/Dockerfile (see ADR-0004)." >&2
+        exit 1
+    fi
+
 # Validate driangle/taskmd task frontmatter (fails loudly if taskmd is missing)
 validate-tasks:
     @command -v taskmd >/dev/null 2>&1 || { echo "ERROR: taskmd not found in PATH (run inside devcontainer)." >&2; exit 1; }

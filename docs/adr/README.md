@@ -17,6 +17,7 @@ Create an ADR (using `0000-template.md`) whenever you:
 ## Index
 
 * [0001-agentic-development-workflow.md](./0001-agentic-development-workflow.md) — Accepted (partially superseded by ADR-0003 and ADR-0004)
-* [0002-github-cli-isolation.md](./0002-github-cli-isolation.md) — Accepted
-* [0003-strict-isolation-and-hardening.md](./0003-strict-isolation-and-hardening.md) — Accepted (partially superseded by ADR-0004)
-* [0004-reviewer-clone-env-hooks-versioned-image.md](./0004-reviewer-clone-env-hooks-versioned-image.md) — Accepted
+* [0002-github-cli-isolation.md](./0002-github-cli-isolation.md) — Accepted (`GH_TOKEN` guidance partially superseded by ADR-0005)
+* [0003-strict-isolation-and-hardening.md](./0003-strict-isolation-and-hardening.md) — Accepted (partially superseded by ADR-0004 and ADR-0005)
+* [0004-reviewer-clone-env-hooks-versioned-image.md](./0004-reviewer-clone-env-hooks-versioned-image.md) — Accepted (hard-boundary wording clarified by ADR-0005)
+* [0005-github-token-tiers-and-pin-automation.md](./0005-github-token-tiers-and-pin-automation.md) — Accepted
