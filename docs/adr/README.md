@@ -17,3 +17,4 @@ Create an ADR (using `0000-template.md`) whenever you:
 ## Index
 
 * [0001-agentic-development-workflow.md](./0001-agentic-development-workflow.md) — Accepted
+* [0002-github-cli-isolation.md](./0002-github-cli-isolation.md) — Accepted

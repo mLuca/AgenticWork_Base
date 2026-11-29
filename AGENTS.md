@@ -42,8 +42,8 @@ All non-trivial work follows a four-stage lifecycle with explicit human gates:
    * Populate `dependencies` and `touches` accurately so `taskmd tracks` can compute conflict-free parallel tracks.
    * **Human Gate:** Wait for human approval of the task list before autonomous execution.
 3. **Execute ↔ Review Loop (`work-task`, `review-task`, `herdr-orchestrate`)**
-   * **Worker** claims a `pending` unblocked task, sets status to `in-progress`, implements with strict TDD, passes `just check`, sets status to `in-review`, and notifies the **Reviewer** pane via Herdr.
-   * **Reviewer** operates in a fresh context (ideally a different model/CLI), verifies spec compliance, architecture/ADR alignment, test quality, and doc updates.
+   * **Worker** (`worker` pane) claims a `pending` unblocked task, sets status to `in-progress`, implements with strict TDD, passes `just check`, sets status to `in-review`, and notifies the **Reviewer** (`reviewer` pane, `$REVIEWER_PANE_ID`) via Herdr.
+   * **Reviewer** operates in a fresh context (ideally a different model/CLI), verifies spec compliance, architecture/ADR alignment, test quality, and doc updates, and replies to `$WORKER_PANE_ID`.
    * **Circuit Breaker:** Maximum **3 review rounds** per task. If still unresolved after Round 3, set status to `blocked`, log the exact deadlock in the task worklog, and escalate to the human.
 4. **Merge (Human Gate)**
    * Once approved, the task branch is left clean and ready for human review and merge to `main`.

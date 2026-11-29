@@ -35,9 +35,9 @@ This builds `agentic-work-base:latest` containing `gh`, `herdr`, `taskmd`, `just
 
 ### 2. Create a New Project from This Template
 
-1. Create a new repo from this template on GitHub (after marking this repo as a **Template repository** in GitHub Settings → General):
+1. Create a new repo from this GitHub template:
    ```powershell
-   gh repo create my-project --template <your-github-user>/AgenticWork_Base --private --clone
+   gh repo create my-project --template mLuca/AgenticWork_Base --private --clone
    ```
 2. Add your language toolchain (Python, Rust, Go, .NET, etc.) to `.devcontainer/Dockerfile`.
 3. Open the project in your IDE's **Reopen in Container** workflow (or DevContainer CLI).
@@ -73,8 +73,9 @@ Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-projec
    # then attach:
    herdr
    ```
-   * **Worker pane** follows `work-task` + Superpowers (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`) and must pass `just check` before handing off.
-   * **Reviewer pane** follows `review-task` (fresh context, Stage 1 spec check → Stage 2 architecture/test/doc check, hard cap of **3 rounds** before escalating to `blocked`).
+   `just herdr-start` automatically starts a headless `herdr server` if needed, labels the panes **`worker`**, **`reviewer`**, and **`monitor`**, and exports `WORKER_PANE_ID`, `REVIEWER_PANE_ID`, and `MONITOR_PANE_ID` into every pane. Once attached, just tell the `worker` pane *"Run `work-task` on the next task"* — no manual pane-ID copy/paste needed.
+   * **Worker pane (`worker`)** follows `work-task` + Superpowers (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`) and must pass `just check` before handing off.
+   * **Reviewer pane (`reviewer`)** follows `review-task` (fresh context, Stage 1 spec check → Stage 2 architecture/test/doc check, hard cap of **3 rounds** before escalating to `blocked`).
 4. **Merge (Human):** Review the clean approved branch/PR and merge to `main` (recommended: push/merge from the host or via a repo-scoped token with branch protection on `main`).
 
 ---
