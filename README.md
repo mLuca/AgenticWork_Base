@@ -31,7 +31,7 @@ On WSL / Linux / macOS:
 ./scripts/build-base-image.sh
 ```
 
-This builds both a versioned tag (`agentic-work-base:YYYY.MM.DD`) and `agentic-work-base:latest` containing pinned + SHA256-verified `just` and `taskmd`, pinned `@openai/codex`, commit-pinned `obra/superpowers` skills, `gh`, `shellcheck`, `herdr`, `agy`, and `claude` (with no runtime `sudo`). Pin `ARG BASE_IMAGE=agentic-work-base:YYYY.MM.DD` in each project's `.devcontainer/Dockerfile` for reproducible rebuilds.
+This builds both a versioned tag (`agentic-work-base:YYYY.MM.DD`) and `agentic-work-base:latest` containing pinned + SHA256-verified `just` and `taskmd`, pinned `@openai/codex`, commit-pinned `obra/superpowers` skills, `gh`, `shellcheck`, `herdr`, `agy`, and `claude` (with no runtime `sudo`). Pin `ARG BASE_IMAGE_TAG=YYYY.MM.DD` in each project's `.devcontainer/Dockerfile` for reproducible rebuilds.
 
 ### 2. Create a New Project from This Template
 

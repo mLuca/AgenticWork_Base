@@ -3,11 +3,11 @@
 #   .\scripts\build-base-image.ps1   (Windows)
 #   ./scripts/build-base-image.sh    (WSL / Linux / macOS)
 #
-# Tip: pin BASE_IMAGE to a specific version tag (e.g., agentic-work-base:2026.11.29)
-# once a project is underway so rebuilding :latest for other projects never surprises this repo.
+# Pin BASE_IMAGE_TAG to a specific versioned tag (built by scripts/build-base-image.*)
+# so rebuilding :latest for other projects never surprises this repo.
 
-ARG BASE_IMAGE=agentic-work-base:latest
-FROM ${BASE_IMAGE}
+ARG BASE_IMAGE_TAG=2026.11.29
+FROM agentic-work-base:${BASE_IMAGE_TAG}
 
 # ==============================================================================
 # Add your project's language toolchain below (keep agent tooling in base-image)

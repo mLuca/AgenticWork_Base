@@ -31,4 +31,4 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "==> Built $VersionTag and $LatestTag successfully." -ForegroundColor Green
-Write-Host "    Pin a project to this build via: ARG BASE_IMAGE=$VersionTag"
+Write-Host "    Pin a project to this build via: ARG BASE_IMAGE_TAG=$Version"
