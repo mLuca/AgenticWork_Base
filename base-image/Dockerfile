@@ -14,7 +14,9 @@
 #   - Non-root `dev` user with NO runtime sudo.
 #   - Sets AGENTIC_WORK_CONTAINER=1 so autonomous launch scripts refuse to run on a host.
 
-FROM ubuntu:24.04
+# Pinned by OCI index digest (covers linux/amd64 and linux/arm64). Dependabot's `docker` ecosystem
+# proposes digest bumps; bump base-image/VERSION in the same PR (CI enforces this).
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 

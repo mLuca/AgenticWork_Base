@@ -6,7 +6,8 @@
 #   2. Blocks force / non-fast-forward pushes to any remote branch.
 #
 # This is NOT a security boundary: `git push --no-verify` or unsetting GIT_CONFIG_* bypasses it.
-# The hard boundary is GitHub branch rulesets on `main` plus a repo-scoped, fine-grained PAT.
+# The hard boundary is credentials: keep `Contents: write` tokens out of the container unless
+# `main` has server-side protection (see docs/adr/0005-github-token-tiers-and-pin-automation.md).
 set -euo pipefail
 
 ZERO_SHA="0000000000000000000000000000000000000000"

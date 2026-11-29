@@ -1,6 +1,6 @@
 # ADR-0003: Hardened Per-Project Isolation, Supply-Chain Pinning, and Merge-Gate Enforcement
 
-* **Status:** Accepted (partially superseded by ADR-0004: hook wiring, image tagging, CI pins, and the Reviewer checkout)
+* **Status:** Accepted (partially superseded by ADR-0004: hook wiring, image tagging, CI pins, and the Reviewer checkout; and by ADR-0005: the "hard remote boundary" wording)
 * **Date:** 2026-11-29
 * **Supersedes (in part):** ADR-0001 (shared CLI auth volumes, runtime `sudo`, and unpinned base image downloads) and clarifies ADR-0002 (soft vs. hard guardrails)
 

@@ -1,6 +1,6 @@
 # ADR-0002: GitHub CLI (`gh`) Installation and Per-Project Credential Isolation
 
-* **Status:** Accepted
+* **Status:** Accepted (`GH_TOKEN` guidance partially superseded by ADR-0005)
 * **Date:** 2026-11-29
 
 ---

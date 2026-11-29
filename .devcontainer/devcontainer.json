@@ -16,8 +16,8 @@
     "GIT_CONFIG_KEY_0": "core.hooksPath",
     "GIT_CONFIG_VALUE_0": ".githooks"
   },
-  // Optional: uncomment after creating a project-local `.env` (see `.env.example`)
-  // to pass a single-repo Fine-Grained PAT (`GH_TOKEN`) into this container only.
+  // Optional: uncomment after creating a project-local `.env` (see `.env.example` for the token tiers)
+  // to pass a single-repo Fine-Grained PAT (`GH_TOKEN`) into this container only. Default: no token.
   // "runArgs": ["--env-file", "${localWorkspaceFolder}/.env"],
   "mounts": [
     // Per-project auth/state volumes (${devcontainerId}): logins survive rebuilds
