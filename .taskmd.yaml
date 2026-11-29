@@ -1,0 +1,7 @@
+# driangle/taskmd project configuration
+dir: ./tasks
+worklogs: true
+
+web:
+  port: 8080
+  auto_open_browser: false

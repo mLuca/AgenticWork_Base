@@ -1,0 +1,39 @@
+{
+  "name": "AgenticWork DevContainer",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "remoteUser": "dev",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/dev/.claude",
+    "HERDR_WORKSPACE": "/workspaces/${localWorkspaceFolderBasename}"
+  },
+  // Optional: uncomment after creating a project-local `.env` (see `.env.example`)
+  // to pass a single-repo Fine-Grained PAT (`GH_TOKEN`) into this container only.
+  // "runArgs": ["--env-file", "${localWorkspaceFolder}/.env"],
+  "mounts": [
+    // Shared auth/state volumes so CLI logins survive container rebuilds
+    // without exposing host filesystems or other projects' code.
+    "source=agenticwork-agy-state,target=/home/dev/.gemini,type=volume",
+    "source=agenticwork-claude-state,target=/home/dev/.claude,type=volume",
+    "source=agenticwork-codex-state,target=/home/dev/.codex,type=volume",
+    "source=agenticwork-bash-history-${devcontainerId},target=/home/dev/.local/share/bash-history,type=volume"
+  ],
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": {
+      "label": "taskmd web board",
+      "onAutoForward": "silent"
+    }
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  }
+}

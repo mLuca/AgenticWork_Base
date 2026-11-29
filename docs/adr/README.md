@@ -1,0 +1,19 @@
+# Architecture Decision Records (ADRs)
+
+ADRs capture **why** significant technical and architectural choices were made. They are **append-only**: never edit an accepted ADR to rewrite history—create a new ADR that supersedes it.
+
+## When to Write an ADR
+
+Create an ADR (using `0000-template.md`) whenever you:
+* Choose or replace a major framework, language, database, or infrastructure dependency
+* Define a cross-cutting pattern (auth, error handling, state management, concurrency, IPC)
+* Make a deliberate tradeoff that a future agent might otherwise "helpfully" refactor away
+
+## Naming & Status Lifecycle
+
+* Filename: `NNNN-kebab-case-title.md` (e.g., `0002-use-sqlite-for-local-cache.md`)
+* Statuses: `Proposed` → `Accepted` → `Deprecated` | `Superseded by NNNN`
+
+## Index
+
+* [0001-agentic-development-workflow.md](./0001-agentic-development-workflow.md) — Accepted

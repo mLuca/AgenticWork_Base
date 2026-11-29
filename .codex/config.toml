@@ -1,0 +1,9 @@
+# Project-level Codex CLI overrides (optional).
+# Container-level defaults (approval_policy = "never", sandbox_mode = "danger-full-access")
+# are initialized automatically in ~/.codex/config.toml by agent-container-init.
+#
+# Codex natively reads root AGENTS.md and .agents/skills/*/SKILL.md.
+# Add project-specific model or reasoning overrides below if needed:
+#
+# model = "gpt-5.3-codex"
+# model_reasoning_effort = "high"
