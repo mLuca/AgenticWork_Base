@@ -1,0 +1,1396 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgenticWork Base – How the agent orchestration works</title>
+<meta name="description" content="Interactive, self-contained explainer for the AgenticWork Base template: parts, connections, project setup, the Worker/Reviewer workflow, and maintenance.">
+<script>
+(function(){try{
+  var t=localStorage.getItem('aw-theme');
+  if(!t){t=(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}
+  document.documentElement.setAttribute('data-theme',t);
+  if(localStorage.getItem('aw-motion')==='off'||(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)){document.documentElement.classList.add('no-motion');}
+}catch(e){}})();
+</script>
+<style>
+:root{
+  --bg:#f4f6fb; --surface:#ffffff; --surface2:#eef1f8; --text:#182033; --muted:#566079; --border:#d9dfec;
+  --accent:#4f46e5; --accent2:#0891b2; --ok:#059669; --warn:#d97706; --bad:#dc2626;
+  --edge:#7a869f; --shadow:0 1px 2px rgba(20,28,50,.06),0 10px 30px rgba(20,28,50,.07);
+  --code-bg:#0f172a; --code-text:#e5e9f5; --code-dim:#8b96b4; --hero-a:#e0e7ff; --hero-b:#cffafe;
+}
+[data-theme=dark]{
+  --bg:#0a0f1e; --surface:#121a2f; --surface2:#19223d; --text:#e7ebf7; --muted:#9ba6c3; --border:#27314f;
+  --accent:#8b93ff; --accent2:#22d3ee; --ok:#34d399; --warn:#fbbf24; --bad:#f87171;
+  --edge:#7f8bab; --shadow:0 1px 2px rgba(0,0,0,.45),0 12px 34px rgba(0,0,0,.4);
+  --code-bg:#070b16; --code-text:#e5e9f5; --code-dim:#7d89aa; --hero-a:#1b2150; --hero-b:#0c3b4a;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+code,kbd,pre,samp{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+code{font-size:.88em;background:var(--surface2);border:1px solid var(--border);padding:.08em .38em;border-radius:6px;white-space:nowrap}
+h1,h2,h3,h4{line-height:1.2;margin:0 0 .5em}
+h2{font-size:clamp(1.6rem,2.2vw,2.15rem);letter-spacing:-.01em}
+h3{font-size:1.3rem} h4{font-size:1.02rem}
+p{margin:.5em 0 1em}
+ul,ol{padding-left:1.25em;margin:.4em 0 1em}
+li{margin:.25em 0}
+.muted{color:var(--muted)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* top bar */
+.topbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:14px;padding:10px clamp(14px,2vw,32px);background:var(--bg);background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.brand{font-weight:800;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
+.brand i{font-style:normal;display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-size:16px}
+.topbar .sp{flex:1}
+.btn{appearance:none;border:1px solid var(--border);background:var(--surface);color:var(--text);padding:7px 12px;border-radius:10px;font:inherit;font-size:.88rem;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{border-color:var(--accent)} .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn[aria-pressed=true]{background:var(--surface2);border-color:var(--accent)}
+.progress{position:absolute;left:0;bottom:-1px;height:3px;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0}
+
+/* layout: wide */
+.shell{display:grid;grid-template-columns:200px minmax(0,1fr);gap:0 clamp(18px,2vw,40px);width:min(98vw,2200px);margin:0 auto;padding:0 clamp(6px,1vw,20px)}
+nav.toc{position:sticky;top:64px;align-self:start;max-height:calc(100vh - 78px);overflow:auto;padding:22px 4px 30px 0;font-size:.9rem}
+nav.toc ol{list-style:none;margin:0;padding:0}
+nav.toc li{margin:0}
+nav.toc a{display:block;padding:5px 10px;border-left:2px solid var(--border);color:var(--muted)}
+nav.toc a:hover{text-decoration:none;color:var(--text);border-color:var(--accent)}
+nav.toc a.active{color:var(--accent);border-color:var(--accent);font-weight:700;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 10%,transparent),transparent)}
+nav.toc .sub a{padding-left:24px;font-size:.84rem}
+nav.toc .grp{font-size:.7rem;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);padding:14px 10px 4px;font-weight:700}
+main{min-width:0;padding-bottom:120px}
+section.chapter{padding:54px 0 10px}
+section.chapter>header{margin-bottom:18px}
+.kicker{font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:800;margin-bottom:6px}
+.lede{font-size:1.08rem;color:var(--muted);max-width:110ch}
+.crumb{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.82rem;color:var(--muted);margin-bottom:8px}
+.crumb b{color:var(--text)} .crumb span.sep{opacity:.5}
+.sub-sec{padding-top:46px}
+@media (max-width:1000px){
+  .shell{grid-template-columns:1fr}
+  nav.toc{position:static;max-height:none;display:flex;flex-wrap:wrap;gap:4px;padding:10px 0}
+  nav.toc ol{display:flex;flex-wrap:wrap;gap:4px}
+  nav.toc a{border:1px solid var(--border);border-radius:99px;padding:3px 10px}
+  nav.toc .grp{display:none}
+  nav.toc .sub a{padding-left:10px}
+}
+
+/* hero */
+.hero{border:1px solid var(--border);border-radius:22px;padding:clamp(22px,3vw,44px);background:linear-gradient(135deg,var(--hero-a),var(--hero-b));box-shadow:var(--shadow);margin-top:26px}
+.hero h1{font-size:clamp(2rem,3.6vw,3.2rem);letter-spacing:-.02em;margin-bottom:.35em}
+.hero p{font-size:1.12rem;max-width:105ch}
+.hero .cta{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+
+/* generic blocks */
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr))}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px 18px;box-shadow:var(--shadow)}
+.card h4{margin-bottom:.3em}
+.card p:last-child,.card ul:last-child{margin-bottom:0}
+.card.tone{border-top:4px solid rgb(var(--tone))}
+.callout{border-radius:14px;padding:12px 16px;border:1px solid var(--border);border-left-width:5px;background:var(--surface);margin:16px 0}
+.callout.info{border-left-color:var(--accent2)} .callout.warn{border-left-color:var(--warn)} .callout.ok{border-left-color:var(--ok)} .callout.bad{border-left-color:var(--bad)}
+.callout b.t{display:block;margin-bottom:2px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid rgba(var(--tone,120,130,150),.6);background:rgba(var(--tone,120,130,150),.13);border-radius:99px;padding:2px 10px;font-size:.8rem;font-weight:600;white-space:nowrap}
+.chip::before{content:"";width:8px;height:8px;border-radius:50%;background:rgb(var(--tone,120,130,150))}
+.keyrow{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0}
+table{width:100%;border-collapse:collapse;font-size:.93rem;background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--border)}
+th{background:var(--surface2);font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+tr:last-child td{border-bottom:0}
+.tablewrap{overflow-x:auto;border-radius:14px}
+pre.code{position:relative;margin:10px 0 16px;background:var(--code-bg);color:var(--code-text);padding:14px 16px;border-radius:14px;overflow:auto;font-size:.86rem;line-height:1.55;border:1px solid rgba(255,255,255,.06)}
+pre.code .c{color:var(--code-dim)} pre.code .k{color:#7dd3fc} pre.code .s{color:#86efac} pre.code .n{color:#fca5a5} pre.code .h{color:#fcd34d}
+pre.code .copy{position:absolute;right:8px;top:8px;opacity:0;transition:.15s;font-size:.72rem;padding:3px 8px}
+pre.code:hover .copy{opacity:1}
+.annot{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px;align-items:start}
+@media (max-width:1100px){.annot{grid-template-columns:1fr}}
+.ol-steps{counter-reset:s;list-style:none;padding:0}
+.ol-steps li{counter-increment:s;position:relative;padding-left:38px;margin:.6em 0}
+.ol-steps li::before{content:counter(s);position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:.8rem;font-weight:700}
+
+/* tones */
+.t-human{--tone:245,158,11}.t-host{--tone:100,116,139}.t-gh{--tone:71,85,105}.t-ctr{--tone:59,130,246}
+.t-agent{--tone:139,92,246}.t-skill{--tone:99,102,241}.t-repo{--tone:16,185,129}.t-docs{--tone:14,165,233}
+.t-task{--tone:236,72,153}.t-auto{--tone:20,184,166}.t-safe{--tone:239,68,68}
+[data-theme=dark] .t-gh{--tone:148,163,184}[data-theme=dark] .t-host{--tone:148,163,184}
+
+/* diagrams */
+.dgm{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start;margin:14px 0 8px}
+.dgm-canvas{background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow);padding:8px;overflow-x:auto}
+.dgm-svg{display:block;width:100%;height:auto;min-width:680px}
+.dgm-panel{position:sticky;bottom:12px;z-index:6;background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:0 -6px 30px rgba(10,15,40,.22),var(--shadow);padding:14px 18px 12px;min-height:84px;font-size:.93rem;overflow:hidden}
+.dgm-panel .ip-grid{display:grid;grid-template-columns:minmax(240px,1.15fr) minmax(200px,.9fr) minmax(260px,1.2fr);gap:6px 30px}
+@media (max-width:1000px){.dgm-panel .ip-grid{grid-template-columns:1fr}.dgm-panel{position:static}}
+.dgm-panel .ip-title{display:flex;gap:8px;align-items:flex-start;margin:0 0 4px;font-size:1.08rem;font-weight:800}
+.dgm-panel .ip-bar{height:5px;background:rgb(var(--tone,120,130,150));margin:-14px -18px 10px}
+.dgm-panel h5{margin:0 0 4px;font-size:.72rem;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.dgm-panel p{margin:.2em 0 .4em}
+.dgm-panel ul{margin:0 0 .4em;padding-left:1.1em}
+.dgm-panel li{margin:.16em 0}
+.dgm-panel .files code{display:inline-block;margin:2px 3px 2px 0}
+.dgm-panel .hint{color:var(--muted)}
+.dgm-panel .hint p{margin:.2em 0}
+.dgm-panel a.dive{display:inline-flex;margin-top:4px;font-weight:700}
+@media (max-height:760px){.dgm-panel{position:static}}
+.dgm-legend{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px;margin-top:2px}
+.leg{border:1px solid var(--border);border-left:5px solid rgb(var(--tone));background:var(--surface);border-radius:12px;padding:9px 12px;cursor:pointer;transition:.12s}
+.leg:hover,.leg.sel{border-color:rgb(var(--tone));background:rgba(var(--tone),.1)}
+.leg b{display:block;font-size:.92rem}
+.leg span{display:block;font-size:.84rem;color:var(--muted);line-height:1.4}
+.dgm-svg text{font-family:inherit}
+.dgm-svg .node{cursor:pointer;outline:none;transition:opacity .15s}
+.dgm-svg .node rect{fill:rgba(var(--tone),.13);stroke:rgba(var(--tone),.85);stroke-width:1.4;transition:.15s}
+[data-theme=dark] .dgm-svg .node rect{fill:rgba(var(--tone),.2)}
+.dgm-svg .node:hover rect,.dgm-svg .node:focus-visible rect,.dgm-svg .node.sel rect{stroke-width:2.8;filter:drop-shadow(0 5px 12px rgba(var(--tone),.5))}
+.dgm-svg .nt{font-size:14.5px;font-weight:700;fill:var(--text)}
+.dgm-svg .ns{font-size:12px;fill:var(--muted)}
+.dgm-svg .ni{font-size:17px}
+.dgm-svg .go{font-size:13px;font-weight:800;fill:rgb(var(--tone))}
+.dgm-svg .grp rect{fill:rgba(var(--tone),.05);stroke:rgba(var(--tone),.6);stroke-width:1.3;stroke-dasharray:7 5}
+.dgm-svg .grp text{font-size:12.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;fill:rgb(var(--tone))}
+.dgm-svg .edge{transition:opacity .15s}
+.dgm-svg .edge .line{fill:none;stroke:var(--edge);stroke-width:1.7}
+.dgm-svg .edge.dash .line{stroke-dasharray:6 5}
+.dgm-svg .edge .flow{fill:none;stroke:var(--accent);stroke-width:2.6;stroke-linecap:round;stroke-dasharray:.1 13;animation:flow 1.2s linear infinite}
+.dgm-svg .edge .ah{fill:var(--edge)}
+.dgm-svg .edge .pill rect{fill:var(--surface);stroke:var(--border)}
+.dgm-svg .edge .pill text{font-size:10.5px;fill:var(--muted);text-anchor:middle}
+.dgm-svg .edge.on .line{stroke:var(--accent);stroke-width:2.8}
+.dgm-svg .edge.on .ah{fill:var(--accent)}
+.dgm-svg .edge.on .pill rect{stroke:var(--accent)} .dgm-svg .edge.on .pill text{fill:var(--text)}
+.dgm-svg.has-sel .node:not(.sel):not(.nb){opacity:.38}
+.dgm-svg.has-sel .edge:not(.on){opacity:.16}
+@keyframes flow{to{stroke-dashoffset:-13.1}}
+
+/* stepper */
+.stepper{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:18px;margin:14px 0}
+@media (max-width:1000px){.stepper{grid-template-columns:1fr}}
+.stepper .list{display:flex;flex-direction:column;gap:6px}
+.stepper .li{display:flex;gap:10px;align-items:flex-start;text-align:left;border:1px solid var(--border);background:var(--surface);border-radius:12px;padding:9px 12px;cursor:pointer;font:inherit;color:var(--text);transition:.15s}
+.stepper .li:hover{border-color:var(--accent)}
+.stepper .li .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--surface2);border:1px solid var(--border);display:grid;place-items:center;font-size:.8rem;font-weight:800}
+.stepper .li.done .n{background:var(--ok);border-color:var(--ok);color:#fff}
+.stepper .li.act{border-color:var(--accent);background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 12%,var(--surface)),var(--surface));box-shadow:var(--shadow)}
+.stepper .li.act .n{background:var(--accent);border-color:var(--accent);color:#fff}
+.stepper .li small{display:block;color:var(--muted);font-size:.78rem}
+.stepper .stage{background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow);padding:16px 18px;min-width:0}
+.locs{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.locs .loc{display:flex;align-items:center;gap:8px;border:1.5px solid var(--border);border-radius:12px;padding:7px 12px;font-weight:700;font-size:.9rem;background:var(--surface2);opacity:.6;transition:.25s}
+.locs .loc.act{opacity:1;border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--surface));transform:translateY(-2px);box-shadow:0 8px 20px color-mix(in srgb,var(--accent) 25%,transparent)}
+.locs .ar{color:var(--muted);font-weight:800}
+.locs .ar.go{color:var(--accent);animation:nudge 1s ease-in-out infinite}
+@keyframes nudge{50%{transform:translateX(5px)}}
+.term{background:var(--code-bg);color:var(--code-text);border-radius:12px;padding:12px 14px;font:.86rem/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-height:130px;max-height:340px;overflow:auto;border:1px solid rgba(255,255,255,.07)}
+.term .ln{white-space:pre-wrap;word-break:break-word}
+.term .ps{color:#7dd3fc}.term .cm{color:var(--code-dim)}.term .ok{color:#86efac}.term .er{color:#fca5a5}
+.term .caret{display:inline-block;width:8px;height:1em;background:#e5e9f5;vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.stage h4{margin:14px 0 4px}
+.ctrl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0 0}
+.ctrl .sp{flex:1}
+.dots{display:flex;gap:5px}.dots i{width:9px;height:9px;border-radius:50%;background:var(--border);cursor:pointer}.dots i.on{background:var(--accent);transform:scale(1.25)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 12px}
+.tab{border:1px solid var(--border);background:var(--surface);border-radius:99px;padding:6px 14px;font:inherit;font-size:.9rem;cursor:pointer;color:var(--text)}
+.tab[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+
+/* pipeline */
+.pipe{display:flex;align-items:stretch;gap:0;margin:14px 0;flex-wrap:wrap}
+.pipe .st{flex:1 1 150px;position:relative;border:1.5px solid var(--border);background:var(--surface);padding:14px 16px 12px;border-radius:14px;cursor:pointer;text-align:left;font:inherit;color:var(--text);transition:.2s;min-width:150px}
+.pipe .st:hover{border-color:var(--accent)}
+.pipe .st .no{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:800}
+.pipe .st b{display:block;font-size:1.05rem}
+.pipe .st small{display:block;color:var(--muted);line-height:1.35;margin-top:3px}
+.pipe .st.act{border-color:rgb(var(--tone));background:linear-gradient(180deg,rgba(var(--tone),.16),var(--surface));box-shadow:0 12px 28px rgba(var(--tone),.28);transform:translateY(-3px)}
+.pipe .gate{flex:0 0 74px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:.7rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--warn);position:relative}
+.pipe .gate::before{content:"";position:absolute;left:0;right:0;top:50%;height:3px;background:repeating-linear-gradient(90deg,var(--border) 0 8px,transparent 8px 14px)}
+.pipe .gate.lit::before{background:repeating-linear-gradient(90deg,var(--accent) 0 8px,transparent 8px 14px);animation:march .8s linear infinite}
+.pipe .gate span{position:relative;background:var(--bg);padding:0 6px;display:block;text-align:center;line-height:1.15}
+.pipe .gate.auto{color:var(--muted)}
+@keyframes march{to{background-position-x:14px}}
+@media (max-width:900px){.pipe .gate{flex:1 1 100%;height:34px}.pipe .gate::before{display:none}}
+.stagecard{border:1px solid var(--border);border-top:5px solid rgb(var(--tone));background:var(--surface);border-radius:16px;padding:18px 20px;box-shadow:var(--shadow);display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:8px 28px}
+@media (max-width:1100px){.stagecard{grid-template-columns:1fr}}
+.stagecard h3{grid-column:1/-1;margin:0}
+.stagecard .meta{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.stagecard h5{margin:10px 0 4px;font-size:.74rem;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+
+/* sequence */
+.seq{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start;margin:14px 0}
+.seq-main{background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
+.seq-scroll{overflow:auto;max-height:min(54vh,540px);scroll-behavior:smooth}
+.seq-svg{display:block;min-width:900px;width:100%;height:auto}
+.seq-side{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:stretch}
+.seq-side .term{max-height:260px;min-height:120px}
+@media (max-width:1100px){.seq-side{grid-template-columns:1fr}}
+.seq-svg .lane{stroke:var(--border);stroke-width:1.4;stroke-dasharray:4 6}
+.seq-svg .lane.on{stroke:rgb(var(--tone));stroke-dasharray:none;stroke-width:2.6;opacity:.8}
+.seq-svg .lh rect{fill:rgba(var(--tone),.14);stroke:rgba(var(--tone),.8);stroke-width:1.4;transition:.2s}
+.seq-svg .lh.on rect{fill:rgba(var(--tone),.4);stroke-width:2.6;filter:drop-shadow(0 6px 12px rgba(var(--tone),.5))}
+.seq-svg .lh text{fill:var(--text);text-anchor:middle}
+.seq-svg .lh .l1{font-size:13.5px;font-weight:800}.seq-svg .lh .l2{font-size:10.5px;fill:var(--muted)}
+.seq-svg .stp{opacity:.3;transition:opacity .3s;cursor:pointer}
+.seq-svg .stp.done{opacity:.8}
+.seq-svg .stp.cur{opacity:1}
+.seq-svg .stp .ln{stroke:var(--edge);stroke-width:2;fill:none}
+.seq-svg .stp .hd{fill:var(--edge)}
+.seq-svg .stp.cur .ln{stroke:var(--accent);stroke-width:3}.seq-svg .stp.cur .hd{fill:var(--accent)}
+.seq-svg .stp text{font-size:11.5px;fill:var(--text);text-anchor:middle}
+.seq-svg .stp .bg{fill:var(--surface);stroke:none}
+.seq-svg .stp .act rect{fill:rgba(var(--tone),.2);stroke:rgba(var(--tone),.85);stroke-width:1.4}
+.seq-svg .stp.cur .act rect{fill:rgba(var(--tone),.45);stroke-width:2.4}
+.seq-svg .stp .via{fill:var(--surface);stroke:var(--edge);stroke-width:2}
+.seq-svg .stp .num{font-size:10px;fill:var(--muted);text-anchor:start}
+.seq-svg .stp.cur .draw{stroke-dasharray:var(--len);stroke-dashoffset:var(--len);animation:draw .7s ease forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+.seq-svg .packet{fill:var(--accent);filter:drop-shadow(0 0 6px var(--accent))}
+.cap{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:14px 16px;box-shadow:var(--shadow)}
+.cap h4{margin:0 0 4px}.cap .who{font-size:.76rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:800}
+.cap p{margin:.3em 0 0;font-size:.93rem}
+.taskcard{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:12px 16px;box-shadow:var(--shadow);font-size:.9rem}
+.taskcard .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0}
+.taskcard .lbl{font-size:.7rem;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:800;min-width:74px}
+.badge{display:inline-block;border-radius:8px;padding:1px 9px;font-weight:800;font-size:.82rem;color:#fff;background:#64748b;transition:.3s}
+.badge.pending{background:#64748b}.badge.in-progress{background:#2563eb}.badge.in-review{background:#d97706}.badge.completed{background:#059669}.badge.blocked{background:#dc2626}
+.tg{border:1px solid var(--ok);color:var(--ok);border-radius:99px;padding:0 9px;font-size:.78rem;font-weight:700}
+.pips{display:flex;gap:5px}.pips i{width:22px;height:8px;border-radius:5px;background:var(--border);transition:.3s}.pips i.on{background:var(--warn)}.pips i.bad{background:var(--bad)}.pips i.ok{background:var(--ok)}
+.taskcard ul{list-style:none;padding:0;margin:2px 0;max-height:112px;overflow:auto}
+.taskcard li{font-size:.8rem;margin:2px 0;padding-left:14px;position:relative;line-height:1.35}
+.taskcard li::before{content:"▸";position:absolute;left:0;color:var(--accent)}
+.taskcard li.new{animation:pop .6s ease}
+@keyframes pop{from{background:color-mix(in srgb,var(--accent) 30%,transparent)}to{background:transparent}}
+.warnpill{display:inline-block;border-radius:8px;background:color-mix(in srgb,var(--warn) 20%,transparent);border:1px solid var(--warn);color:var(--text);padding:2px 9px;font-size:.78rem;font-weight:700}
+
+.reveal{opacity:0;transform:translateY(14px);transition:opacity .6s ease,transform .6s ease}
+.reveal.in{opacity:1;transform:none}
+.no-motion .reveal{opacity:1;transform:none;transition:none}
+.no-motion .dgm-svg .edge .flow,.no-motion .locs .ar.go,.no-motion .pipe .gate.lit::before,.no-motion .term .caret{animation:none}
+.no-motion html{scroll-behavior:auto}
+.no-motion .seq-svg .stp.cur .draw{animation:none;stroke-dashoffset:0}
+footer{margin:60px 0 0;padding:20px 0;border-top:1px solid var(--border);color:var(--muted);font-size:.85rem}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><i>⚙</i><span>AgenticWork Base <span class="muted" style="font-weight:500">· explainer</span></span></div>
+  <div class="sp"></div>
+  <button class="btn" id="btn-motion" aria-pressed="false" title="Turn animations on or off">✨ Animations</button>
+  <button class="btn" id="btn-theme" title="Switch light / dark theme">🌓 Theme</button>
+  <div class="progress" id="progress"></div>
+</header>
+
+<div class="shell">
+<nav class="toc" aria-label="Table of contents">
+  <ol id="toc-list">
+    <li><a href="#start">Start here</a></li>
+    <li><a href="#overview">Bird’s-eye view</a></li>
+    <li class="grp">The parts, one by one</li>
+    <li class="sub"><a href="#base-image">Base image</a></li>
+    <li class="sub"><a href="#devcontainer">Dev container</a></li>
+    <li class="sub"><a href="#safety">Safety layers</a></li>
+    <li class="sub"><a href="#repo">The repo</a></li>
+    <li class="sub"><a href="#skills">· Skills</a></li>
+    <li class="sub"><a href="#docs">· Docs memory</a></li>
+    <li class="sub"><a href="#tasks">· Tasks</a></li>
+    <li class="sub"><a href="#herdr">Herdr &amp; the two checkouts</a></li>
+    <li class="sub"><a href="#gates">Checks &amp; CI</a></li>
+    <li class="grp">Using it</li>
+    <li><a href="#new-project">Create a new project</a></li>
+    <li><a href="#workflow">The workflow</a></li>
+    <li class="sub"><a href="#pipeline">· Stage by stage</a></li>
+    <li class="sub"><a href="#loop">· Worker ↔ Reviewer loop</a></li>
+    <li class="grp">Keeping it healthy</li>
+    <li><a href="#maintenance">Maintain &amp; upgrade</a></li>
+    <li><a href="#reference">Cheat sheet &amp; glossary</a></li>
+  </ol>
+</nav>
+
+<main id="main">
+<!-- ============ START ============ -->
+<section id="start" class="chapter">
+  <div class="hero reveal">
+    <div class="kicker">Explainer</div>
+    <h1>How the agent orchestration in AgenticWork Base works</h1>
+    <p>This repo is a <b>template</b> for building software with several AI coding agents at the same time — safely. One <b>Worker</b> agent writes the code, a different <b>Reviewer</b> agent checks it, and <b>you</b> stay in control at three gates. Everything runs inside an isolated container, and everything the agents need to remember is written down in Git.</p>
+    <div class="cta">
+      <a class="btn primary" href="#overview">Start with the bird’s-eye view ↓</a>
+      <a class="btn" href="#new-project">How do I create a project?</a>
+      <a class="btn" href="#workflow">Show me the workflow</a>
+    </div>
+  </div>
+
+  <div class="grid g4" style="margin-top:18px">
+    <div class="card tone t-ctr reveal"><h4>📦 A sandbox</h4><p>Each project gets its own <b>dev container</b>. The agent CLIs run there with prompts turned off — the container <i>is</i> the safety boundary.</p></div>
+    <div class="card tone t-docs reveal"><h4>🧠 Written memory</h4><p>Rules, designs, decisions and tasks live as <b>files in Git</b> (<code>AGENTS.md</code>, <code>docs/</code>, <code>tasks/</code>), so any agent can pick up where another stopped.</p></div>
+    <div class="card tone t-agent reveal"><h4>🤝 Two agents, one loop</h4><p>A <b>Worker</b> and a <b>Reviewer</b> run side by side in <b>Herdr</b> panes and hand work over with short tagged messages — at most 3 review rounds.</p></div>
+    <div class="card tone t-human reveal"><h4>🚦 Human gates</h4><p>Nothing starts without an approved <b>spec</b>, nothing runs without an approved <b>task list</b>, and nothing lands on <code>main</code> without <b>your merge</b>.</p></div>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="callout info reveal"><b class="t">How to read this page</b>
+      Every diagram is interactive: <b>hover, tap or Tab to a box</b> to see its job, its files and what it connects to. The cards under each diagram list every part with a one-line job. Boxes marked <b>↓</b> open a deeper section. Moving dots on arrows show the direction of flow.</div>
+    <div class="callout info reveal"><b class="t">Colour key</b>
+      Colours mean the same thing everywhere:
+      <div class="keyrow">
+        <span class="chip t-human">You</span><span class="chip t-host">Your machine</span><span class="chip t-gh">GitHub</span><span class="chip t-ctr">Container</span>
+        <span class="chip t-agent">Agents</span><span class="chip t-skill">Skills</span><span class="chip t-docs">Docs</span><span class="chip t-task">Tasks</span><span class="chip t-auto">Automation</span><span class="chip t-safe">Safety</span><span class="chip t-repo">Repo files</span>
+      </div></div>
+  </div>
+</section>
+
+<!-- ============ OVERVIEW ============ -->
+<section id="overview" class="chapter">
+  <header class="reveal">
+    <div class="kicker">1 · The big picture</div>
+    <h2>Bird’s-eye view</h2>
+    <p class="lede">Four places matter: <b>GitHub</b> (where the repos and CI live), <b>your machine</b> (where Docker and your IDE run), the <b>dev container</b> (the sandbox where the agents work) and <b>you</b>. Click any box to see its job; the boxes marked ↓ are opened up in the next chapter.</p>
+  </header>
+  <div class="dgm reveal" data-diagram="overview"></div>
+
+  <h3 style="margin-top:26px">Read the picture in one minute</h3>
+  <div class="grid g3">
+    <div class="card reveal"><h4>① Create</h4><p>You create a project repo <b>from the template</b> on GitHub. The base image is built once on your machine from the template’s <code>base-image/</code> folder.</p></div>
+    <div class="card reveal"><h4>② Enter the sandbox</h4><p>Docker + your IDE start a <b>dev container</b> (<code>FROM</code> the base image + your language toolchain) and <b>bind-mount your clone</b> into it. Logins are kept in per-project volumes.</p></div>
+    <div class="card reveal"><h4>③ Let agents work</h4><p><b>Herdr</b> runs the agent CLIs in panes. They read the project’s rules, skills, docs and tasks, change code, and must pass the <b>verification gate</b> (<code>just check</code>).</p></div>
+    <div class="card reveal"><h4>④ Stay safe</h4><p>Hard limits (container, credentials) plus soft guards (rules, deny lists, a pre-push hook) keep autonomous agents away from <code>main</code> and from other projects.</p></div>
+    <div class="card reveal"><h4>⑤ Review &amp; merge</h4><p>A second agent reviews every task; you merge. <b>CI</b> on GitHub re-runs the checks independently, and <b>Dependabot</b> keeps pinned versions fresh.</p></div>
+    <div class="card reveal"><h4>⑥ Repeat</h4><p>Spec → tasks → Worker/Reviewer loop → merge. The next chapters take every part apart, then walk through the whole flow with animations.</p></div>
+  </div>
+</section>
+
+<!-- ============ PARTS ============ -->
+<section id="parts" class="chapter">
+  <header class="reveal">
+    <div class="kicker">2 · Inside each part</div>
+    <h2>The parts, one by one</h2>
+    <p class="lede">Each box from the bird’s-eye view is opened up here: first the infrastructure (image → container → safety), then the repository contents (instructions, skills, docs, tasks), then the runtime that makes two agents cooperate (Herdr), and finally the checks that keep everything honest.</p>
+  </header>
+</section>
+
+<section id="base-image" class="sub-sec">
+  <div class="crumb reveal"><span>Overview</span><span class="sep">›</span><span>Your machine</span><span class="sep">›</span><b>Base image</b></div>
+  <h3 class="reveal">2.1 · The base image — the shared toolbox</h3>
+  <p class="lede reveal">Built <b>once per machine</b> from <code>base-image/</code> and shared by every project. It contains all agent tooling, so a project’s own Dockerfile only adds its <i>language</i> toolchain. Read it as a build recipe from top-left, following the arrows (the rows snake back and forth).</p>
+  <div class="dgm reveal" data-diagram="base"></div>
+  <div class="grid g3">
+    <div class="callout ok reveal"><b class="t">Reproducible on purpose</b>Ubuntu, <code>just</code>, <code>taskmd</code>, <code>codex</code> and the Superpowers skills are pinned (versions, SHA256 sums or commit SHAs). A moved upstream tag cannot silently change your tools.</div>
+    <div class="callout warn reveal"><b class="t">The honest exception</b><code>herdr</code>, <code>agy</code> and <code>claude</code> come from the vendors’ own installer scripts and are <b>not</b> hash-pinned. A weekly smoke build in CI exists to notice when they drift.</div>
+    <div class="callout info reveal"><b class="t">Immutable versions</b>The image is tagged <code>agentic-work-base:&lt;VERSION&gt;</code> and <code>:latest</code>. A version tag is never overwritten (the build script refuses) — change <code>base-image/</code> ⇒ bump <code>base-image/VERSION</code>.</div>
+  </div>
+</section>
+
+<section id="devcontainer" class="sub-sec">
+  <div class="crumb reveal"><span>Overview</span><span class="sep">›</span><span>Dev container</span><span class="sep">›</span><b>Project dev container</b></div>
+  <h3 class="reveal">2.2 · The project dev container — one sandbox per project</h3>
+  <p class="lede reveal"><code>.devcontainer/devcontainer.json</code> is the control file your IDE (or the <code>devcontainer</code> CLI) reads. It decides which image to build, which volumes and environment variables to attach, and what to run once after creation.</p>
+  <div class="dgm reveal" data-diagram="devc"></div>
+  <div class="grid g3">
+    <div class="callout info reveal"><b class="t">Per-project login volumes</b>Volume names end in <code>${devcontainerId}</code>. Your <code>claude</code>/<code>codex</code>/<code>agy</code> logins survive rebuilds of <i>this</i> project and are never shared with another project’s container.</div>
+    <div class="callout info reveal"><b class="t">Hooks via environment</b><code>GIT_CONFIG_*</code> variables switch on the <code>.githooks/pre-push</code> guard for every git process <i>inside</i> the container. Your host’s <code>.git/config</code> is never touched, so your own pushes are unaffected.</div>
+    <div class="callout warn reveal"><b class="t">What <code>post-create</code> fails on</b>No <code>agent-container-init</code>, or no <code>taskmd</code>, or an invalid <code>tasks/</code> file ⇒ the container creation reports an error instead of silently continuing.</div>
+  </div>
+</section>
+
+<section id="safety" class="sub-sec">
+  <div class="crumb reveal"><span>Overview</span><span class="sep">›</span><span>Dev container</span><span class="sep">›</span><b>Safety layers</b></div>
+  <h3 class="reveal">2.3 · Safety layers — what is a wall and what is a sign</h3>
+  <p class="lede reveal">Inside the sandbox the agents run <b>autonomously</b>: Codex with <code>approval_policy="never"</code>, Claude with <code>--dangerously-skip-permissions</code>, <code>agy</code> with <code>always-proceed</code>. That is only acceptable because the layers below limit the blast radius. The left column are <b>walls</b> (enforced outside the agent); the right column are <b>signs</b> (an agent <i>could</i> ignore or bypass them).</p>
+  <div class="dgm reveal" data-diagram="safety"></div>
+  <div class="tablewrap reveal"><table>
+    <thead><tr><th>Guard</th><th>Applies to</th><th>What it stops</th><th>How it can be bypassed</th></tr></thead>
+    <tbody>
+      <tr><td><b>Container boundary</b></td><td>Everything</td><td>Access to your host files, other projects, root privileges (no <code>sudo</code>)</td><td>Container escape — out of scope for this template</td></tr>
+      <tr><td><b>Credentials</b></td><td>git / <code>gh</code></td><td>Anything that needs write access you did not hand over</td><td>Not bypassable — but <b>only a wall if you keep write tokens out</b></td></tr>
+      <tr><td><code>.githooks/pre-push</code></td><td>All CLIs, in the container</td><td>Pushes to <code>main</code>/<code>master</code>, force or non-fast-forward pushes</td><td><code>git push --no-verify</code>, unsetting <code>GIT_CONFIG_*</code></td></tr>
+      <tr><td><code>.claude/settings.json</code></td><td>Claude Code</td><td><code>git push --force*</code>, <code>git push origin main*</code>, <code>gh pr merge*</code>, <code>gh repo delete*</code>, <code>rm -rf /*</code></td><td>Other spellings of the same commands</td></tr>
+      <tr><td><code>agy</code> deny rules</td><td>Antigravity CLI</td><td>Same list, matched by literal token prefix</td><td>Other spellings; only the file’s <i>schema</i> is validated, not the rule text</td></tr>
+      <tr><td><code>AGENTS.md</code> guardrails &amp; skill HARD-GATEs</td><td>All agents</td><td>Pushing to <code>main</code>, skipping <code>just check</code>, silent scope creep, a 4th review round</td><td>An agent can simply ignore instructions</td></tr>
+      <tr><td><code>AGENTIC_WORK_CONTAINER=1</code> check</td><td><code>herdr-start.sh</code></td><td>Launching autonomous agents on a host machine by mistake</td><td>Editing the script</td></tr>
+    </tbody></table></div>
+  <div class="callout bad reveal"><b class="t">GitHub Free private repos have no server-side branch protection</b>
+    The rulesets API answers <code>HTTP 403</code> there. So the real boundary is <b>credentials</b>: by default the container gets <b>no token</b> (Tier 0, you push from the host). A read-only token (Tier 1) lets agents inspect CI. Only give a <code>Contents: write</code> token (Tier 2) when <code>main</code> is protected on the server — see <code>.env.example</code> and ADR-0005.</div>
+</section>
+
+<section id="repo" class="sub-sec">
+  <div class="crumb reveal"><span>Overview</span><span class="sep">›</span><span>Dev container</span><span class="sep">›</span><b>Project files</b></div>
+  <h3 class="reveal">2.4 · The repo — what is inside the template</h3>
+  <p class="lede reveal">The project files are what the agents actually read and change. They fall into <b>instructions</b> (what the rules are), <b>procedures</b> (skills), <b>memory</b> (docs and tasks) and <b>automation</b> (scripts, hooks, CI, container setup). Boxes with ↓ open further below.</p>
+  <div class="dgm reveal" data-diagram="repo"></div>
+</section>
+
+<section id="skills" class="sub-sec">
+  <div class="crumb reveal"><span>Project files</span><span class="sep">›</span><b>Skills</b></div>
+  <h3 class="reveal">2.4.1 · Skills — runbooks the agents follow</h3>
+  <p class="lede reveal">A <b>skill</b> is a Markdown runbook (<code>SKILL.md</code>) that an agent loads when its description matches the job. There are <b>two tiers</b>: nine general engineering-craft skills from <code>obra/superpowers</code> baked into the image, and five <b>repo skills</b> that speak this repo’s language (<code>docs/</code>, <code>taskmd</code>, Herdr). Repo skills take precedence and deliberately <i>replace</i> five overlapping Superpowers skills.</p>
+  <div class="dgm reveal" data-diagram="skills"></div>
+  <div class="tablewrap reveal"><table>
+    <thead><tr><th>Workflow stage</th><th>Repo skill</th><th>Composes with (Superpowers)</th><th>Produces</th></tr></thead>
+    <tbody>
+      <tr><td><b>Design</b></td><td><code>brainstorm-spec</code></td><td><code>brainstorming</code></td><td><code>docs/specs/NNNN-slug.md</code> (+ ADR draft)</td></tr>
+      <tr><td><b>Plan</b></td><td><code>plan-tasks</code></td><td>— (replaces <i>writing-plans</i>)</td><td>Task files in <code>tasks/</code></td></tr>
+      <tr><td><b>Execute</b> (Worker)</td><td><code>work-task</code></td><td><code>test-driven-development</code>, <code>systematic-debugging</code>, <code>verification-before-completion</code>, <code>receiving-code-review</code>, <code>using-git-worktrees</code></td><td>Code, commits, handoff message</td></tr>
+      <tr><td><b>Review</b> (Reviewer)</td><td><code>review-task</code></td><td>— (replaces <i>requesting-code-review</i>)</td><td>Verdict in the worklog, <code>approved</code> tag</td></tr>
+      <tr><td><b>Messaging</b></td><td><code>herdr-orchestrate</code></td><td>— (replaces <i>subagent-driven-development</i>, <i>dispatching-parallel-agents</i>)</td><td>Handoff envelopes, parallel worktrees</td></tr>
+      <tr><td><b>Merge</b> (human)</td><td>—</td><td><code>finishing-a-development-branch</code> (when asked)</td><td>Merged branch</td></tr>
+      <tr><td>Meta</td><td>—</td><td><code>using-superpowers</code>, <code>writing-skills</code></td><td>How skills are found and written</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="docs" class="sub-sec">
+  <div class="crumb reveal"><span>Project files</span><span class="sep">›</span><b>Docs memory</b></div>
+  <h3 class="reveal">2.4.2 · Docs — the project’s long-term memory</h3>
+  <p class="lede reveal">Agents forget between sessions; the repo does not. Three kinds of document answer three different questions, so each stays small and trustworthy.</p>
+  <div class="dgm reveal" data-diagram="docs"></div>
+  <div class="grid g2">
+    <div class="card reveal"><h4>Spec lifecycle</h4>
+      <p><span class="chip t-docs">Draft</span> → <span class="chip t-human">human approves</span> → <span class="chip t-docs">Approved</span> → <span class="chip t-docs">Implemented</span> → <span class="chip t-docs">Superseded</span></p>
+      <p class="muted">A spec has eight sections: Problem, Goals, Non-Goals, Proposed Design, Edge Cases, Architecture/ADR impact, Acceptance Criteria, Verification Plan. Every task must point back to it.</p></div>
+    <div class="card reveal"><h4>ADRs are append-only</h4>
+      <p>Never rewrite an accepted ADR and never contradict one silently: write a <b>new ADR that supersedes</b> it, then only update the old one’s status line. This template’s own history:</p>
+      <ul>
+        <li><code>0001</code> Workflow — <i>partly superseded by 0003, 0004</i></li>
+        <li><code>0002</code> GitHub CLI isolation — <i>token guidance superseded by 0005</i></li>
+        <li><code>0003</code> Strict isolation &amp; hardening — <i>partly superseded by 0004, 0005</i></li>
+        <li><code>0004</code> Reviewer clone, env hooks, versioned image</li>
+        <li><code>0005</code> Token tiers &amp; pin automation</li>
+      </ul></div>
+  </div>
+</section>
+
+<section id="tasks" class="sub-sec">
+  <div class="crumb reveal"><span>Project files</span><span class="sep">›</span><b>Tasks</b></div>
+  <h3 class="reveal">2.4.3 · Tasks — one Markdown file per unit of work</h3>
+  <p class="lede reveal">Tasks are managed by the <code>taskmd</code> CLI (<code>driangle/taskmd</code>). One file per task means parallel Workers rarely edit the same file, history stays diffable in Git, and no SaaS tracker or token is needed.</p>
+  <div class="annot reveal">
+<pre class="code"><span class="c"># tasks/002-add-token-parser.md</span>
+---
+id: <span class="s">"002"</span>
+title: <span class="s">"Add token parser"</span>
+status: <span class="h">pending</span>
+priority: high
+dependencies: [<span class="s">"001"</span>]
+touches: [<span class="s">"src/parser/"</span>, <span class="s">"tests/parser/"</span>]
+tags: [<span class="s">"parser"</span>]
+verify:
+  - type: bash
+    run: <span class="s">"just check"</span>
+  - type: assert
+    check: <span class="s">"Errors report line and column"</span>
+---
+# Add token parser
+## Spec Reference     <span class="c"># → docs/specs/0007-parser.md</span>
+## Context &amp; Scope
+## Acceptance Criteria
+- [ ] ...
+## Verification       <span class="c"># taskmd verify 002</span></pre>
+    <div>
+      <h4>Reading the file</h4>
+      <ul>
+        <li><b><code>status</code></b> follows the lifecycle below and is changed only with <code>taskmd set</code>.</li>
+        <li><b><code>dependencies</code></b>: the task stays blocked until those tasks are <i>completed</i> — and “completed” only happens after <b>your merge</b>.</li>
+        <li><b><code>touches</code></b>: files and folders the task edits. <code>taskmd tracks</code> uses overlaps to decide which tasks can safely run in parallel.</li>
+        <li><b><code>verify</code></b>: <code>taskmd verify 002</code> runs the <code>bash</code> steps; <code>assert</code> steps are for an agent to judge.</li>
+        <li><b>Worklog</b> entries are <i>not</i> in this file: they go to <code>tasks/.worklogs/002.md</code> (untracked until <code>git add tasks/</code> — commit the whole folder).</li>
+      </ul>
+    </div>
+  </div>
+  <h4 style="margin-top:18px" class="reveal">Status lifecycle</h4>
+  <div class="dgm reveal" data-diagram="tasklife"></div>
+  <h4 style="margin-top:18px" class="reveal">Dependencies and <code>touches</code> become parallel tracks</h4>
+  <div class="dgm reveal" data-diagram="tracks"></div>
+</section>
+
+<section id="herdr" class="sub-sec">
+  <div class="crumb reveal"><span>Dev container</span><span class="sep">›</span><b>Herdr &amp; the two checkouts</b></div>
+  <h3 class="reveal">2.5 · Herdr — how two agents cooperate</h3>
+  <p class="lede reveal"><b>Herdr</b> is a terminal multiplexer built for agents. A background <b>server</b> keeps the panes alive when you detach; the <code>herdr</code> TUI attaches to it. <code>just herdr-start claude codex</code> creates a workspace with three panes and — importantly — gives the Worker and the Reviewer <b>different checkouts</b> of the repo.</p>
+  <div class="dgm reveal" data-diagram="herdr"></div>
+  <div class="grid g2">
+    <div class="card reveal"><h4>Why two checkouts?</h4>
+      <p>The <b>Worker tree</b> is your real working directory: it owns the <b>branch</b> and the <b>task state</b> (<code>tasks/</code>). The <b>Reviewer clone</b> (<code>/tmp/herdr-review/&lt;project&gt;</code>) is a plain <code>git clone</code> of it, so the Reviewer only ever sees <b>committed</b> code and can run <code>just check</code> without disturbing the Worker.</p>
+      <p class="muted">The Reviewer reads and writes <i>task state</i> in the Worker tree with <code>taskmd -d "$WORKER_REPO_ROOT/tasks" …</code>. Writing it in its own clone would silently change a throw-away copy.</p></div>
+    <div class="card reveal"><h4>Handy commands</h4>
+<pre class="code"><span class="k">just</span> herdr-start claude codex   <span class="c"># worker=claude, reviewer=codex</span>
+herdr                           <span class="c"># attach (detach: ctrl+b q)</span>
+<span class="k">just</span> herdr-status             <span class="c"># integrations + pane list</span>
+<span class="k">just</span> herdr-stop               <span class="c"># stop the background server</span></pre>
+      <p class="muted" style="margin:0">Any pair of <code>agy</code>, <code>claude</code>, <code>codex</code> works. A different model for the Reviewer is recommended: fresh eyes.</p></div>
+  </div>
+  <h4 style="margin-top:18px" class="reveal">The four handoff messages</h4>
+  <div class="tablewrap reveal"><table>
+    <thead><tr><th>Tag</th><th>From → to</th><th>Meaning</th><th>What the sender already did</th></tr></thead>
+    <tbody>
+      <tr><td><code>[HANDOFF:REVIEW]</code></td><td>Worker → Reviewer</td><td>Task is ready; includes task id, branch, <b>commit SHA</b>, round <code>N/3</code> and the <b>Worker tree path</b></td><td>Passed <code>just check</code>, set <code>in-review</code>, committed <code>tasks/</code></td></tr>
+      <tr><td><code>[REVIEW:APPROVED]</code></td><td>Reviewer → Worker</td><td>Zero blocking issues</td><td>Wrote the verdict and the <code>approved</code> tag into the Worker tree</td></tr>
+      <tr><td><code>[REVIEW:CHANGES_REQUESTED]</code></td><td>Reviewer → Worker</td><td>Blocking items (round &lt; 3) are in the worklog</td><td>Wrote one worklog entry for this round</td></tr>
+      <tr><td><code>[ESCALATE:BLOCKED]</code></td><td>Reviewer → Worker <i>and</i> you</td><td>Round 3 still has blocking issues; Worker commits and stops</td><td>Set the task <code>blocked</code> with a deadlock summary</td></tr>
+    </tbody></table></div>
+  <p class="muted reveal">Messages are sent with <code>herdr agent wait … --until idle</code> followed by <code>herdr agent prompt …</code>, which handles pasting and refuses to type into an agent that is waiting on an approval dialog (<code>agent_blocked</code>).</p>
+</section>
+
+<section id="gates" class="sub-sec">
+  <div class="crumb reveal"><span>Project files</span><span class="sep">›</span><b>Checks &amp; CI</b></div>
+  <h3 class="reveal">2.6 · Checks &amp; CI — the same questions, asked independently</h3>
+  <p class="lede reveal">Agents may <i>claim</i> a task is done; the <code>justfile</code> proves it. <code>just check</code> is the single deterministic gate for a project; <code>just check-template</code> validates the template infrastructure itself. GitHub Actions asks the same questions again, outside any agent’s control.</p>
+  <div class="dgm reveal" data-diagram="gates"></div>
+  <div class="grid g2">
+    <div class="callout warn reveal"><b class="t"><code>just check</code> is red on purpose</b>Until onboarding task <code>001</code> wires in your real formatter, linter, type-checker and tests, the four placeholder recipes <b>exit 1</b> with a pointer to that task. A fresh project can never report a false green.</div>
+    <div class="callout info reveal"><b class="t">Two version guards</b><code>check-image-pin</code> keeps <code>.devcontainer/Dockerfile</code> pinned to <code>base-image/VERSION</code>. On pull requests, <code>check-image-version-bump</code> fails if anything under <code>base-image/</code> changed without a <code>VERSION</code> bump.</div>
+  </div>
+</section>
+
+<!-- ============ NEW PROJECT ============ -->
+<section id="new-project" class="chapter">
+  <header class="reveal">
+    <div class="kicker">3 · Setting up</div>
+    <h2>Create a new project</h2>
+    <p class="lede">Eight steps from “nothing” to “ready for the first feature”. Press <b>Play</b> to watch the commands run and see <i>where</i> each step happens (GitHub, your machine, or the dev container), or click any step.</p>
+  </header>
+  <div class="stepper reveal" data-stepper="newproject"></div>
+  <div class="grid g3">
+    <div class="callout ok reveal"><b class="t">You end up with</b>A private repo of your own, a dev container with <code>agy</code>/<code>claude</code>/<code>codex</code>, Herdr, <code>taskmd</code> and <code>just</code> ready, per-project logins, the pre-push guard active and a real <code>just check</code>.</div>
+    <div class="callout info reveal"><b class="t">Once per machine vs once per project</b>Building the base image is once per <i>machine</i> (and per version). Everything else — repo, toolchain, logins, onboarding task — is once per <i>project</i>.</div>
+    <div class="callout warn reveal"><b class="t">Nothing is wired to the template afterwards</b>GitHub copies the files once. Later template improvements do not flow into your project by themselves — see <a href="#maintenance">Maintain &amp; upgrade</a>.</div>
+  </div>
+</section>
+
+<!-- ============ WORKFLOW ============ -->
+<section id="workflow" class="chapter">
+  <header class="reveal">
+    <div class="kicker">4 · The workflow</div>
+    <h2>From an idea to a merged feature</h2>
+    <p class="lede">Every non-trivial change follows the same four-stage lifecycle with three human gates. First the stages one by one, then the heart of it — the Worker ↔ Reviewer loop — as an animated sequence you can step through.</p>
+  </header>
+
+  <div id="pipeline" class="sub-sec" style="padding-top:8px">
+    <h3 class="reveal">4.1 · Stage by stage</h3>
+    <p class="muted reveal">Click a stage (it auto-advances until you do). Dashed <span class="chip t-human" style="--tone:217,119,6">gate</span> links are where <b>you</b> must approve before anything moves on.</p>
+    <div data-pipeline class="reveal"></div>
+  </div>
+
+  <div id="loop" class="sub-sec">
+    <h3 class="reveal">4.2 · The Worker ↔ Reviewer loop, step by step</h3>
+    <p class="lede reveal">Six lanes: <b>you</b>, the <b>Worker agent</b>, the <b>Worker tree</b> (branch + task state), the <b>Herdr</b> message bus, the <b>Reviewer agent</b>, and the <b>Reviewer clone</b> (committed code only). Pick a scenario, press <b>Play</b>, or click any row to jump. Below the diagram, the caption explains the step, the terminal shows the commands, and the task card shows what changes in the task file.</p>
+    <div data-seq class="reveal"></div>
+    <div class="grid g3" style="margin-top:6px">
+      <div class="card tone t-task reveal"><h4>Commit before you hand off</h4><p>The Reviewer works from a clone, which sees only <b>commits</b>. So the Worker sets <code>in-review</code>, logs the handoff <i>and commits <code>tasks/</code></i> before sending the message — and commits each verdict the moment it arrives.</p></div>
+      <div class="card tone t-agent reveal"><h4>Task state has one home</h4><p>Status, tags and worklog live in the <b>Worker tree</b>. The Reviewer reaches them through <code>taskmd -d</code> — also to read the round number, so the 3-round breaker can’t miscount.</p></div>
+      <div class="card tone t-safe reveal"><h4>A circuit breaker, not a loop</h4><p>Round 3 with blocking issues ⇒ <code>blocked</code>, <code>[ESCALATE:BLOCKED]</code> to the Worker <i>and</i> you, and everybody stops. A human decides what to change.</p></div>
+    </div>
+  </div>
+
+  <div id="parallel" class="sub-sec">
+    <h3 class="reveal">4.3 · Going parallel, and when things go wrong</h3>
+    <div class="grid g2">
+      <div class="card reveal"><h4>Parallel Workers (optional)</h4>
+        <p><code>taskmd tracks</code> finds tasks with no dependency or <code>touches</code> overlap. Give each its own git worktree <code>.worktrees/task-&lt;id&gt;</code> and its own Worker pane; keep <b>one</b> Reviewer pane working through <code>in-review</code> tasks. Handoffs carry the right <code>worktree=</code> path, so the Reviewer always edits the correct Worker’s task state.</p>
+        <p class="muted" style="margin:0">Create and prune these worktrees from <i>inside</i> the container: git records container-absolute paths that your host cannot resolve.</p></div>
+      <div class="tablewrap reveal"><table>
+        <thead><tr><th>Symptom</th><th>Usual cause → fix</th></tr></thead>
+        <tbody>
+          <tr><td><code>just check</code>: “not configured yet”</td><td>Task <code>001</code> isn’t finished → wire the four placeholder recipes</td></tr>
+          <tr><td>Reviewer: “No worklog found”</td><td>Reading state from its clone, or Worker didn’t commit <code>tasks/</code> → use <code>taskmd -d</code>; commit</td></tr>
+          <tr><td><code>agent_blocked</code> when prompting</td><td>Peer sits at an approval dialog → <code>herdr agent read</code>, answer it yourself</td></tr>
+          <tr><td>Push to <code>main</code> rejected</td><td>The pre-push guard, by design → push <code>task/*</code> and merge via PR</td></tr>
+          <tr><td><code>herdr-start.sh</code> refuses to run</td><td>Not inside the container (<code>AGENTIC_WORK_CONTAINER</code> unset)</td></tr>
+          <tr><td>Task <code>blocked</code> after round 3</td><td>Deadlock summary is in the worklog → you decide: change the spec, split the task, or overrule</td></tr>
+        </tbody></table></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MAINTENANCE ============ -->
+<section id="maintenance" class="chapter">
+  <header class="reveal">
+    <div class="kicker">5 · Keeping it healthy</div>
+    <h2>Maintain &amp; upgrade</h2>
+    <p class="lede">There are two kinds of repo with different lifetimes: the <b>template</b> (where the image, skills, hooks and workflows evolve) and your <b>projects</b> (copies made at one moment in time). Most upgrades are small and guarded by CI; the one thing that is <i>not</i> automated is carrying template improvements into existing projects.</p>
+  </header>
+  <div class="dgm reveal" data-diagram="maint"></div>
+
+  <h3 class="reveal" style="margin-top:26px">Who owns what after a project is created</h3>
+  <div class="tablewrap reveal"><table>
+    <thead><tr><th>Paths</th><th>Owner</th><th>How it changes</th></tr></thead>
+    <tbody>
+      <tr><td><code>base-image/</code>, <code>scripts/build-base-image.*</code></td><td><span class="chip t-host">Template</span></td><td>Edited in the template; each machine builds the shared image from <i>one</i> checkout. A project’s copy is just a snapshot.</td></tr>
+      <tr><td><code>.agents/skills/</code>, <code>.githooks/</code>, <code>scripts/herdr-start.sh</code>, <code>.github/workflows/base-image.yml</code>, <code>.github/dependabot.yml</code></td><td><span class="chip t-host">Template</span></td><td>Improve in the template, then sync into projects <b>manually</b> (flow D below). Customise in a project only knowingly.</td></tr>
+      <tr><td><code>.devcontainer/</code>, <code>justfile</code>, <code>.github/workflows/ci.yml</code></td><td><span class="chip t-ctr">Shared</span></td><td>The project adds its toolchain, real checks and the <code>project-checks</code> job; workflow recipes (<code>herdr-*</code>, <code>check-image-*</code>) still come from the template.</td></tr>
+      <tr><td><code>AGENTS.md</code> overview, <code>docs/architecture.md</code>, <code>docs/specs/</code>, project ADRs, <code>tasks/</code></td><td><span class="chip t-human">Project</span></td><td>Written and owned by the project. Never overwrite them from the template.</td></tr>
+    </tbody></table></div>
+  <p class="muted reveal">This split is a recommended convention; the template does not enforce it.</p>
+
+  <h3 class="reveal" style="margin-top:26px">Four maintenance flows</h3>
+  <div class="tabs reveal" role="tablist" id="maint-tabs"></div>
+  <div class="stepper reveal" data-stepper="maint"></div>
+
+  <h3 class="reveal" style="margin-top:26px">What gets updated, how, and how often</h3>
+  <div class="tablewrap reveal"><table>
+    <thead><tr><th>Item</th><th>Mechanism</th><th>When</th><th>Watch out for</th></tr></thead>
+    <tbody>
+      <tr><td>GitHub Actions (SHA-pinned)</td><td>Dependabot <code>github-actions</code></td><td>Weekly PR</td><td>Merge after CI is green; no image change</td></tr>
+      <tr><td>Ubuntu base digest</td><td>Dependabot <code>docker</code> on <code>/base-image</code> only</td><td>Weekly PR</td><td>CI fails until you bump <code>VERSION</code> and <code>BASE_IMAGE_TAG</code></td></tr>
+      <tr><td><code>just</code>, <code>taskmd</code>, <code>codex</code>, Superpowers commit</td><td>Manual: edit the <code>ARG</code> pins (+ SHA256 for tools)</td><td>When you need a new version or a fix</td><td>Verify checksums yourself; bump <code>VERSION</code></td></tr>
+      <tr><td><code>herdr</code>, <code>agy</code>, <code>claude</code></td><td>Vendor installers (not pinned); weekly smoke build in CI</td><td>Rebuild with a new <code>VERSION</code> (or <code>--force</code>) to pick up newer vendor releases</td><td>A red smoke build means an installer changed</td></tr>
+      <tr><td>Base image version</td><td><code>base-image/VERSION</code> ↔ <code>BASE_IMAGE_TAG</code></td><td>Every change under <code>base-image/</code></td><td>Both guards (<code>check-image-pin</code>, <code>check-image-version-bump</code>) enforce it</td></tr>
+      <tr><td>Design decisions</td><td>New ADR that supersedes the old one</td><td>When a durable choice changes</td><td>Edit only the old ADR’s status line</td></tr>
+      <tr><td>Skills, <code>AGENTS.md</code>, hooks</td><td>Edit, then update README / ADR / architecture</td><td>When the workflow changes</td><td>Keep the four message envelopes consistent across skills</td></tr>
+      <tr><td>GitHub token tier</td><td><code>.env</code> / <code>.env.example</code></td><td>When repo plan or visibility changes</td><td>Tier 2 only with server-side protection of <code>main</code></td></tr>
+    </tbody></table></div>
+</section>
+
+<!-- ============ REFERENCE ============ -->
+<section id="reference" class="chapter">
+  <header class="reveal">
+    <div class="kicker">6 · Reference</div>
+    <h2>Cheat sheet, glossary and honest limits</h2>
+  </header>
+  <div class="grid g2">
+    <div class="tablewrap reveal"><table>
+      <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>just check</code></td><td>The project gate: validate tasks, format, lint, typecheck, test</td></tr>
+        <tr><td><code>just check-template</code></td><td>Template infrastructure: tasks, shellcheck, JSON, image pin</td></tr>
+        <tr><td><code>just check-image-version-bump [base]</code></td><td>Fail if <code>base-image/</code> changed without a <code>VERSION</code> bump</td></tr>
+        <tr><td><code>just tasks | next | tracks | graph | board</code></td><td>List, recommend, parallelise, graph tasks; open the web board (:8080)</td></tr>
+        <tr><td><code>just herdr-start [worker] [reviewer]</code></td><td>Create the three-pane workspace (worker, reviewer, monitor)</td></tr>
+        <tr><td><code>just herdr-stop | herdr-status</code></td><td>Stop the Herdr server / show integrations and panes</td></tr>
+        <tr><td><code>./scripts/build-base-image.sh [VER] [--force]</code></td><td>Build <code>agentic-work-base:&lt;VER&gt;</code> + <code>:latest</code> (PowerShell: <code>.\scripts\build-base-image.ps1 [-Version] [-Force] [-NoCache]</code>)</td></tr>
+      </tbody></table></div>
+    <div class="tablewrap reveal"><table>
+      <thead><tr><th>taskmd / herdr</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>taskmd next | next-id | list | status</code></td><td>Pick, number and inspect tasks</td></tr>
+        <tr><td><code>taskmd set &lt;id&gt; --status … | --add-tag …</code></td><td>Change lifecycle state or tags</td></tr>
+        <tr><td><code>taskmd worklog &lt;id&gt; --add "…"</code></td><td>Append a worklog entry (<code>tasks/.worklogs/</code>)</td></tr>
+        <tr><td><code>taskmd -d &lt;tree&gt;/tasks …</code></td><td>Operate on another checkout’s tasks (the Reviewer’s tool)</td></tr>
+        <tr><td><code>taskmd verify | validate | tracks | graph</code></td><td>Run verify steps, check frontmatter, find parallel tracks, draw the DAG</td></tr>
+        <tr><td><code>herdr agent wait | prompt | read</code></td><td>Wait for, message and read a peer agent</td></tr>
+        <tr><td><code>herdr pane list</code></td><td>Pane ids, labels and agent states</td></tr>
+      </tbody></table></div>
+  </div>
+
+  <h3 class="reveal" style="margin-top:26px">Glossary</h3>
+  <div class="grid g3" id="glossary"></div>
+
+  <h3 class="reveal" style="margin-top:26px">Honest limits</h3>
+  <div class="grid g2">
+    <div class="callout warn reveal"><b class="t">Soft guards are soft</b>Rules, deny lists and the pre-push hook can be bypassed by a determined or confused agent. The real walls are the container and the credentials you hand over.</div>
+    <div class="callout warn reveal"><b class="t">No server-side protection on Free private repos</b>Keep write tokens out of the container there (Tier 0 or 1) and push from the host.</div>
+    <div class="callout warn reveal"><b class="t">No automatic template sync</b>Template improvements reach existing projects only through a manual, reviewed copy (flow D).</div>
+    <div class="callout warn reveal"><b class="t">Vendor installers are unpinned</b><code>herdr</code>, <code>agy</code> and <code>claude</code> can change under you; the weekly smoke build is the early warning.</div>
+    <div class="callout info reveal"><b class="t">Loop validated with scripted panes</b>The Worker ↔ Reviewer protocol was tested end to end with scripted panes and <code>taskmd -d</code>. The first real-agent run is your acceptance test; expect small skill tweaks.</div>
+    <div class="callout info reveal"><b class="t">Where to read more</b><code>README.md</code>, <code>AGENTS.md</code>, and the five ADRs in <code>docs/adr/</code> explain the <i>why</i> behind every choice shown here.</div>
+  </div>
+  <footer>Self-contained page (no external files, fonts or scripts). Source: <code>explainer/index.html</code>. It may be deleted from projects created from the template.</footer>
+</section>
+
+</main>
+</div>
+
+<script>
+(function(){
+'use strict';
+/* ---------- helpers ---------- */
+const $=(s,r)=>(r||document).querySelector(s), $$=(s,r)=>Array.from((r||document).querySelectorAll(s));
+const NS='http://www.w3.org/2000/svg', root=document.documentElement;
+const motionOff=()=>root.classList.contains('no-motion');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const md=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>');
+function el(tag,attrs,parent,text){const n=document.createElementNS(NS,tag);for(const k in (attrs||{}))n.setAttribute(k,attrs[k]);if(text!=null)n.textContent=text;if(parent)parent.appendChild(n);return n;}
+function h(tag,attrs){const n=document.createElement(tag);for(const k in (attrs||{})){if(k==='class')n.className=attrs[k];else if(k==='html')n.innerHTML=attrs[k];else if(k==='text')n.textContent=attrs[k];else n.setAttribute(k,attrs[k]);}for(let i=2;i<arguments.length;i++){const c=arguments[i];if(c==null)continue;if(Array.isArray(c))c.forEach(x=>n.append(x));else n.append(c);}return n;}
+const vsub=(a,b)=>[a[0]-b[0],a[1]-b[1]], vlen=a=>Math.hypot(a[0],a[1]), vunit=a=>{const l=vlen(a)||1;return[a[0]/l,a[1]/l];};
+
+/* ---------- theme, motion, progress, nav ---------- */
+$('#btn-theme').addEventListener('click',()=>{const t=root.getAttribute('data-theme')==='dark'?'light':'dark';root.setAttribute('data-theme',t);try{localStorage.setItem('aw-theme',t);}catch(e){}});
+const mBtn=$('#btn-motion');
+function syncMotionBtn(){mBtn.setAttribute('aria-pressed',String(!motionOff()));}
+syncMotionBtn();
+mBtn.addEventListener('click',()=>{root.classList.toggle('no-motion');try{localStorage.setItem('aw-motion',motionOff()?'off':'on');}catch(e){}syncMotionBtn();document.dispatchEvent(new CustomEvent('motionchange'));$$('.reveal').forEach(e=>e.classList.add('in'));});
+const prog=$('#progress');
+const links=$$('#toc-list a');
+const targets=links.map(a=>document.getElementById(a.getAttribute('href').slice(1))).filter(Boolean);
+let ticking=false;
+function onScroll(){
+  if(ticking)return;ticking=true;
+  requestAnimationFrame(()=>{
+    ticking=false;
+    const d=document.documentElement,max=d.scrollHeight-innerHeight;
+    prog.style.width=(max>0?Math.min(100,scrollY/max*100):0)+'%';
+    let cur=targets[0];
+    for(const t of targets){if(t.getBoundingClientRect().top<=140)cur=t;}
+    links.forEach(a=>a.classList.toggle('active',a.getAttribute('href')==='#'+cur.id));
+  });
+}
+addEventListener('scroll',onScroll,{passive:true});addEventListener('resize',onScroll);onScroll();
+const io=new IntersectionObserver(es=>{es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}});},{rootMargin:'0px 0px -6% 0px',threshold:.04});
+$$('.reveal').forEach(e=>{if(motionOff())e.classList.add('in');else io.observe(e);});
+$$('pre.code').forEach(p=>{const b=h('button',{class:'btn copy',type:'button',text:'Copy'});b.addEventListener('click',()=>{const t=p.cloneNode(true);t.querySelector('.copy')&&t.querySelector('.copy').remove();navigator.clipboard&&navigator.clipboard.writeText(t.textContent.trim()).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200);});});p.append(b);});
+
+/* ---------- diagram engine ---------- */
+const DIAGRAMS={};
+function wrapText(text,max){const words=String(text||'').split(/\s+/).filter(Boolean),lines=[];let cur='';for(const w of words){if(cur&&(cur+' '+w).length>max){lines.push(cur);cur=w;}else cur=cur?cur+' '+w:w;}if(cur)lines.push(cur);return lines;}
+function roundedPath(pts,r){r=r||10;let d='M'+pts[0][0]+','+pts[0][1];for(let i=1;i<pts.length-1;i++){const p0=pts[i-1],p1=pts[i],p2=pts[i+1];const v1=vunit(vsub(p0,p1)),v2=vunit(vsub(p2,p1));const d1=Math.min(r,vlen(vsub(p0,p1))/2),d2=Math.min(r,vlen(vsub(p2,p1))/2);const a=[p1[0]+v1[0]*d1,p1[1]+v1[1]*d1],b=[p1[0]+v2[0]*d2,p1[1]+v2[1]*d2];d+=' L'+a[0]+','+a[1]+' Q'+p1[0]+','+p1[1]+' '+b[0]+','+b[1];}const L=pts[pts.length-1];return d+' L'+L[0]+','+L[1];}
+function arrowHead(g,pt,t){const ang=Math.atan2(t[1],t[0])*180/Math.PI;el('path',{d:'M0,0 L-10,-5.5 L-10,5.5 Z',class:'ah',transform:'translate('+pt[0]+','+pt[1]+') rotate('+ang+')'},g);}
+
+function buildDiagram(host,spec){
+  host.innerHTML='';
+  const canvas=h('div',{class:'dgm-canvas'}),panel=h('aside',{class:'dgm-panel','aria-live':'polite'}),legend=h('div',{class:'dgm-legend'});
+  host.append(canvas,panel,legend);
+  const cw=spec.cw||190,ch=spec.ch||90,gx=spec.gx||50,gy=spec.gy||64,pad=spec.pad||20;
+  const hasG=(spec.groups||[]).length>0,top=spec.top!=null?spec.top:(hasG?38:0);
+  const X=c=>pad+c*(cw+gx),Y=r=>pad+top+r*(ch+gy),span=(n,s,g)=>n*s+(n-1)*g;
+  let W,H;
+  if(spec.free){W=spec.w;H=spec.h;}else{W=pad*2+span(spec.cols,cw,gx);H=pad*2+top+span(spec.rows,ch,gy)+(spec.bottom||0);}
+  const nodes=spec.nodes.map(n=>{const b=Object.assign({},n);if(!spec.free){const cs=n.cs||1,rs=n.rs||1;b.x=X(n.c);b.y=Y(n.r);b.w=span(cs,cw,gx);b.h=span(rs,ch,gy);}b.cx=b.x+b.w/2;b.cy=b.y+b.h/2;return b;});
+  const byId={};nodes.forEach(n=>byId[n.id]=n);
+  const groups=(spec.groups||[]).map(g=>{if(spec.free)return g;const gp=16,lab=24,cs=g.cs||1,rs=g.rs||1;return Object.assign({},g,{x:X(g.c)-gp,y:Y(g.r)-gp-lab,w:span(cs,cw,gx)+2*gp,h:span(rs,ch,gy)+2*gp+lab});});
+  const svg=el('svg',{viewBox:'0 0 '+W+' '+H,class:'dgm-svg',role:'group','aria-label':spec.label||spec.id});
+  canvas.append(svg);
+  const gl=el('g',{},svg),edl=el('g',{},svg),nl=el('g',{},svg);
+  groups.forEach(g=>{const gg=el('g',{class:'grp t-'+(g.tone||'host')},gl);el('rect',{x:g.x,y:g.y,width:g.w,height:g.h,rx:18},gg);el('text',{x:g.x+14,y:g.y+18},gg,g.label);});
+
+  /* edges: choose sides, spread anchors */
+  const edges=spec.edges.map((e,i)=>Object.assign({i:i,A:byId[e.a],B:byId[e.b]},e));
+  edges.forEach(e=>{
+    if(!e.A||!e.B)console.warn('edge refs missing',spec.id,e.a,e.b);
+    if(e.route)return;
+    const A=e.A,B=e.B,dx=B.cx-A.cx,dy=B.cy-A.cy;
+    const horiz=Math.abs(dx)/(A.w/2+B.w/2)>Math.abs(dy)/(A.h/2+B.h/2);
+    e.sa=e.sa||(horiz?(dx>0?'r':'l'):(dy>0?'b':'t'));
+    e.sb=e.sb||(horiz?(dx>0?'l':'r'):(dy>0?'t':'b'));
+  });
+  const slots={};
+  edges.forEach(e=>{if(e.route)return;[[e.a,e.sa,'a',e.B],[e.b,e.sb,'b',e.A]].forEach(p=>{const k=p[0]+':'+p[1];(slots[k]=slots[k]||[]).push({e:e,end:p[2],other:p[3]});});});
+  Object.keys(slots).forEach(k=>{
+    const side=k.split(':')[1],vert=side==='t'||side==='b',list=slots[k];
+    list.sort((p,q)=>vert?p.other.cx-q.other.cx:p.other.cy-q.other.cy);
+    list.forEach((s,i)=>{const f=s.e[s.end==='a'?'af':'bf'];s.e[s.end+'frac']=f!=null?f:(i+1)/(list.length+1);});
+  });
+  const anchor=(n,side,f)=>side==='r'?[n.x+n.w,n.y+n.h*f]:side==='l'?[n.x,n.y+n.h*f]:side==='b'?[n.x+n.w*f,n.y+n.h]:[n.x+n.w*f,n.y];
+  const NORM={r:[1,0],l:[-1,0],b:[0,1],t:[0,-1]};
+  edges.forEach(e=>{
+    const g=el('g',{class:'edge'+(e.dashed?' dash':'')},edl);e.g=g;
+    let d,p0,p3,tS,tE,mid;
+    if(e.route){
+      const pts=e.route,n=pts.length;d=roundedPath(pts);p0=pts[0];p3=pts[n-1];tE=vunit(vsub(pts[n-1],pts[n-2]));tS=vunit(vsub(pts[0],pts[1]));
+      let best=0,bi=0;for(let i=0;i<n-1;i++){const L=vlen(vsub(pts[i+1],pts[i]));if(L>best){best=L;bi=i;}}
+      if(e.ls!=null)bi=e.ls;mid=[(pts[bi][0]+pts[bi+1][0])/2,(pts[bi][1]+pts[bi+1][1])/2];
+    }else{
+      p0=anchor(e.A,e.sa,e.afrac);p3=anchor(e.B,e.sb,e.bfrac);
+      const dist=vlen(vsub(p3,p0)),k=e.k!=null?e.k:Math.max(34,Math.min(150,dist*.45));
+      const oa=NORM[e.sa].map(v=>v*k),ob=NORM[e.sb].map(v=>v*k);
+      let c1=[p0[0]+oa[0],p0[1]+oa[1]],c2=[p3[0]+ob[0],p3[1]+ob[1]];
+      if(e.bow){const v=vunit(vsub(p3,p0)),pr=[-v[1],v[0]];c1=[c1[0]+pr[0]*e.bow,c1[1]+pr[1]*e.bow];c2=[c2[0]+pr[0]*e.bow,c2[1]+pr[1]*e.bow];}
+      d='M'+p0[0]+','+p0[1]+' C'+c1[0]+','+c1[1]+' '+c2[0]+','+c2[1]+' '+p3[0]+','+p3[1];
+      tE=vunit(vsub(p3,c2));tS=vunit(vsub(p0,c1));
+      mid=[(p0[0]+3*c1[0]+3*c2[0]+p3[0])/8,(p0[1]+3*c1[1]+3*c2[1]+p3[1])/8];
+    }
+    el('path',{d:d,class:'line'},g);
+    if(!e.still)el('path',{d:d,class:'flow'},g);
+    const dir=e.dir||'a2b';
+    if(dir==='a2b'||dir==='both')arrowHead(g,p3,tE);
+    if(dir==='both')arrowHead(g,p0,tS);
+    if(e.label){
+      const lines=String(e.label).split('\n'),w=Math.max.apply(null,lines.map(s=>s.length))*5.9+14,hg=lines.length*13+7,lo=e.lo||[0,0],cx=mid[0]+lo[0],cy=mid[1]+lo[1];
+      const pg=el('g',{class:'pill'},g);el('rect',{x:cx-w/2,y:cy-hg/2,width:w,height:hg,rx:Math.min(10,hg/2)},pg);
+      lines.forEach((s,i)=>el('text',{x:cx,y:cy-hg/2+11.5+i*13},pg,s));
+    }
+  });
+
+  /* nodes */
+  nodes.forEach(n=>{
+    const g=el('g',{class:'node t-'+n.tone,tabindex:0,role:'button','data-id':n.id,'aria-label':n.title+'. '+n.job},nl);n.g=g;
+    el('rect',{x:n.x,y:n.y,width:n.w,height:n.h,rx:13},g);
+    const tl=wrapText(n.title,Math.floor((n.w-26)/7.9)),sl=wrapText(n.sub||'',Math.floor((n.w-26)/6.2));
+    const bh=tl.length*17+(sl.length?5+sl.length*14:0);let ty=n.y+(n.h-bh)/2+13;
+    if(bh>n.h-8)console.warn('node text overflow',spec.id,n.id,bh,n.h);
+    tl.forEach(s=>{el('text',{x:n.x+14,y:ty,class:'nt'},g,s);ty+=17;});
+    if(sl.length){ty=n.y+(n.h-bh)/2+13+tl.length*17+4;sl.forEach(s=>{el('text',{x:n.x+14,y:ty,class:'ns'},g,s);ty+=14;});}
+    if(n.icon)el('text',{x:n.x+n.w-24,y:n.y+22,class:'ni'},g,n.icon);
+    if(n.goto)el('text',{x:n.x+n.w-18,y:n.y+n.h-9,class:'go'},g,'↓');
+  });
+
+  /* panel + interaction */
+  let pinned=null;
+  const hint=spec.hint||'Hover, tap, or Tab to a box to see its job, its files and what it connects to.';
+  function panelFor(id){
+    if(!id){panel.style.removeProperty('--tone');panel.innerHTML='<div class="hint"><b>'+md(spec.title||'This diagram')+'</b> — '+md(hint)+(spec.intro?' '+md(spec.intro):'')+'</div>';return;}
+    const n=byId[id],conns=[];
+    edges.forEach(e=>{const lab=(e.label?' — '+md(String(e.label).replace(/\n/g,' ')):'')+(e.desc?': '+md(e.desc):'');
+      if(e.a===id)conns.push((e.dir==='both'?'↔ ':'→ ')+'<b>'+esc(e.B.title)+'</b>'+lab);else if(e.b===id)conns.push((e.dir==='both'?'↔ ':'← ')+'<b>'+esc(e.A.title)+'</b>'+lab);});
+    panel.style.setProperty('--tone',(getComputedStyle(n.g).getPropertyValue('--tone')||'120,130,150'));
+    panel.innerHTML='<div class="ip-bar"></div><div class="ip-grid"><div><div class="ip-title">'+(n.icon?'<span>'+n.icon+'</span>':'')+'<span>'+esc(n.title)+'</span></div><p>'+md(n.job)+'</p>'+(n.goto?'<a class="dive" href="'+n.goto+'">Dive deeper ↓</a>':'')+'</div>'
+      +'<div>'+((n.more||n.files)?'':'<span class="hint">&nbsp;</span>')+(n.more?'<h5>Good to know</h5><ul>'+n.more.map(x=>'<li>'+md(x)+'</li>').join('')+'</ul>':'')+(n.files?'<h5>Files</h5><div class="files">'+n.files.map(f=>'<code>'+esc(f)+'</code>').join('')+'</div>':'')+'</div>'
+      +'<div>'+(conns.length?'<h5>Connected to</h5><ul>'+conns.map(c=>'<li>'+c+'</li>').join('')+'</ul>':'')+'</div></div>';
+  }
+  function select(id){
+    svg.classList.toggle('has-sel',!!id);
+    const nb=new Set();
+    edges.forEach(e=>{const on=!!id&&(e.a===id||e.b===id);e.g.classList.toggle('on',on);if(on){nb.add(e.a);nb.add(e.b);}});
+    nodes.forEach(n=>{n.g.classList.toggle('sel',n.id===id);n.g.classList.toggle('nb',nb.has(n.id)&&n.id!==id);});
+    $$('.leg',legend).forEach(l=>l.classList.toggle('sel',l.dataset.id===id));
+    panelFor(id);
+  }
+  nodes.forEach(n=>{
+    n.g.addEventListener('mouseenter',()=>select(n.id));
+    n.g.addEventListener('mouseleave',()=>select(pinned));
+    n.g.addEventListener('focus',()=>select(n.id));
+    n.g.addEventListener('blur',()=>select(pinned));
+    n.g.addEventListener('click',()=>{pinned=pinned===n.id?null:n.id;select(pinned||n.id);});
+    n.g.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();pinned=pinned===n.id?null:n.id;select(pinned||n.id);}else if(ev.key==='Escape'){pinned=null;select(null);}});
+  });
+  nodes.forEach(n=>{
+    const c=h('div',{class:'leg t-'+n.tone,'data-id':n.id},h('b',{text:(n.icon?n.icon+' ':'')+n.title}),h('span',{html:md(n.short||n.job)}));
+    c.addEventListener('mouseenter',()=>select(n.id));c.addEventListener('mouseleave',()=>select(pinned));
+    c.addEventListener('click',()=>{pinned=pinned===n.id?null:n.id;select(pinned||n.id);});
+    legend.append(c);
+  });
+  panelFor(null);
+}
+function initDiagrams(){$$('[data-diagram]').forEach(host=>{const s=DIAGRAMS[host.dataset.diagram];if(!s){console.warn('no spec',host.dataset.diagram);return;}try{buildDiagram(host,s);}catch(err){console.error('diagram failed',host.dataset.diagram,err);}});}
+
+/* ---------- glossary ---------- */
+const GLOSSARY=[
+['Agent CLI','A command-line AI coding agent: <code>claude</code>, <code>codex</code> or <code>agy</code>.'],
+['AGENTS.md','The single instruction file all agents read (rules, workflow, guardrails). <code>CLAUDE.md</code> just imports it.'],
+['ADR','Architecture Decision Record: why a decision was made. Append-only; superseded, not rewritten.'],
+['Base image','<code>agentic-work-base:&lt;version&gt;</code>: the shared Docker image with all agent tooling.'],
+['Dev container','The per-project Docker container your IDE opens; the agents’ sandbox.'],
+['Gate','A point where a human must approve (spec, task list, merge) — or a check that must pass (<code>just check</code>).'],
+['Herdr','Terminal multiplexer for agents: persistent server, panes, and <code>agent prompt/wait</code> messaging.'],
+['Pane','One terminal inside a Herdr workspace: worker, reviewer or monitor.'],
+['Reviewer clone','Container-local <code>git clone</code> of the repo where the Reviewer reads committed code.'],
+['Skill','A <code>SKILL.md</code> runbook an agent loads for a job (e.g. <code>work-task</code>).'],
+['Spec','Feature design in <code>docs/specs/</code>: goals, non-goals, edge cases, acceptance criteria.'],
+['Superpowers','Open-source engineering-craft skills (<code>obra/superpowers</code>) installed globally in the image.'],
+['Task','One Markdown file in <code>tasks/</code> with status, dependencies, touches and acceptance criteria.'],
+['taskmd','The CLI that manages task files (<code>driangle/taskmd</code>).'],
+['Token tier','How much GitHub access the container gets: 0 none, 1 read-only, 2 write (only with server-side protection).'],
+['Worker tree','The real working directory: owns the branch and the task state.'],
+['Worklog','Timestamped notes per task, stored in <code>tasks/.worklogs/&lt;id&gt;.md</code>.'],
+['Worktree','A second checkout of the same repo (<code>git worktree</code>); used for parallel Workers.']
+];
+(function(){const g=$('#glossary');if(!g)return;GLOSSARY.forEach(x=>g.append(h('div',{class:'card reveal in'},h('h4',{text:x[0]}),h('p',{html:x[1],style:'margin:0;font-size:.92rem'}))));})();
+
+/* ---------- diagram specs ---------- */
+const N=(id,tone,pos,title,sub,job,x)=>Object.assign({id:id,tone:tone,title:title,sub:sub,job:job},pos,x||{});
+const E=(a,b,label,x)=>Object.assign({a:a,b:b,label:label},x||{});
+const F=(x,y)=>({x:x,y:y,w:230,h:90});
+
+DIAGRAMS.overview={id:'overview',label:'Bird’s-eye view of AgenticWork Base',title:'Bird’s-eye view',free:true,w:1240,h:720,
+ intro:'Four places matter: GitHub, your machine, the dev container, and you. Click a box, then follow its highlighted arrows.',
+ groups:[
+  {id:'g-gh',x:270,y:20,w:950,h:150,label:'GitHub (remote)',tone:'gh'},
+  {id:'g-host',x:270,y:210,w:950,h:150,label:'Your machine (host)',tone:'host'},
+  {id:'g-ctr',x:270,y:400,w:950,h:300,label:'Dev container — the sandbox (one per project)',tone:'ctr'}],
+ nodes:[
+  N('you','human',{x:20,y:20,w:160,h:670},'You — the human','Three gates: approve the spec, approve the task list, merge.','The decision-maker. You approve specs and task lists, supervise the agents in Herdr, and are the only one who merges to `main` (and marks a task `completed`).',{icon:'👤',goto:'#workflow',short:'Approves the spec and the task list, supervises, and merges. The only one who finishes a task.'}),
+  N('tmpl','gh',F(290,62),'Template repo','mLuca/AgenticWork_Base','Source of the image recipe, skills, hooks, scripts and CI workflows. GitHub copies it once when you create a project; it never pushes updates afterwards.',{icon:'🧬',files:['base-image/','.agents/skills/','.githooks/','.github/'],goto:'#maintenance'}),
+  N('proj','gh',F(630,62),'Your project repo','created from the template','Your private repo: code, specs, ADRs, tasks and the project’s own CI. Agents push task branches; you merge.',{icon:'📁',goto:'#repo'}),
+  N('ci','gh',F(970,62),'CI + Dependabot','GitHub Actions','Re-runs the checks outside any agent’s control (shellcheck, hadolint, `just check-template`, version guards) and proposes weekly bumps for pinned actions and the base image.',{icon:'🔁',files:['.github/workflows/ci.yml','.github/workflows/base-image.yml','.github/dependabot.yml'],goto:'#gates'}),
+  N('base','host',F(290,252),'Base image','agentic-work-base:<version>','The shared toolbox (git, gh, just, taskmd, herdr, agy, claude, codex, shellcheck, Superpowers skills). Built once per machine and version from `base-image/`.',{icon:'🧰',goto:'#base-image'}),
+  N('dock','host',F(630,252),'Docker + your IDE','Reopen in Container','Builds the project image (`FROM` the base image) and starts the dev container from `.devcontainer/devcontainer.json`.',{icon:'🐳',goto:'#devcontainer'}),
+  N('clone','host',F(970,252),'Your git clone','host credentials stay here','Your working copy on the host. It is bind-mounted into the container, so edits are the same files on both sides. Your full `gh` login and pushes to `main` stay here.',{icon:'💻'}),
+  N('herdr','ctr',F(290,442),'Herdr','worker · reviewer · monitor panes','Terminal multiplexer for agents. A persistent server keeps three panes alive (Worker, Reviewer in its own clone, a monitor shell); agents message each other through it.',{icon:'🪢',goto:'#herdr'}),
+  N('agents','agent',F(630,442),'Agent CLIs','claude · codex · agy','The AI coding agents. They work autonomously inside the sandbox — one as Worker, another as Reviewer — following the skills.',{icon:'🤖'}),
+  N('files','repo',F(970,442),'Project files','AGENTS.md · skills · docs · tasks','What the agents read and change: rules, skills, specs, ADRs, architecture notes, task files and the code itself.',{icon:'🗂️',goto:'#repo'}),
+  N('vols','ctr',F(290,580),'Per-project volumes','logins & history','Four named Docker volumes (`~/.claude`, `~/.codex`, `~/.gemini`, shell history), suffixed with this project’s id: logins survive rebuilds but are not shared across projects.',{icon:'💾',goto:'#devcontainer'}),
+  N('safety','safe',F(630,580),'Safety guards','walls and signs','Hard limits (container boundary, credentials) plus soft guards (rules, deny lists, a pre-push hook) that keep autonomous agents away from `main` and from other projects.',{icon:'🛡️',goto:'#safety'}),
+  N('gate','auto',F(970,580),'Verification gate','just check','One deterministic command that must exit 0 before a Worker hands off and before a Reviewer approves.',{icon:'✅',goto:'#gates'})],
+ edges:[
+  E('you','proj','create repo,\nmerge PRs',{route:[[180,95],[270,95]]}),
+  E('you','dock','build image,\nopen IDE',{route:[[180,285],[270,285]]}),
+  E('you','herdr','supervise,\napprove gates',{route:[[180,550],[270,550]]}),
+  E('tmpl','proj','from template',{route:[[520,107],[630,107]]}),
+  E('proj','ci','runs on\npush / PR',{route:[[860,107],[970,107]]}),
+  E('tmpl','base','docker build',{route:[[405,152],[405,252]]}),
+  E('proj','clone','git clone / push',{route:[[745,152],[745,190],[1085,190],[1085,252]]}),
+  E('base','dock','FROM base',{route:[[520,297],[630,297]]}),
+  E('clone','files','bind mount',{route:[[1085,342],[1085,442]]}),
+  E('dock','agents','starts the\nsandbox',{route:[[745,342],[745,442]],ls:0,desc:'creates the container where Herdr and the agents live'}),
+  E('herdr','agents','launches',{route:[[520,487],[630,487]]}),
+  E('agents','files','read & edit',{route:[[860,487],[970,487]]}),
+  E('safety','agents','limits',{k:30}),
+  E('vols','agents','logins',{k:30}),
+  E('agents','gate','run it',{k:30}),
+  E('gate','files','checks',{k:30})]};
+
+DIAGRAMS.base={id:'base',label:'Base image build recipe',title:'Base image build',cols:4,rows:4,cw:200,ch:92,gx:56,gy:56,
+ intro:'The Dockerfile runs top-left to bottom-right, snaking back at the end of each row.',
+ nodes:[
+  N('ubuntu','host',{c:0,r:0},'Ubuntu 24.04','FROM …@sha256 digest','Starting point, pinned by OCI index digest (amd64 + arm64) so a moved tag cannot change the build. Dependabot proposes digest bumps.',{icon:'①',files:['base-image/Dockerfile']}),
+  N('os','ctr',{c:1,r:0},'Core tools (apt)','git, jq, ripgrep, fd, tmux, shellcheck …','The everyday command-line toolbox that scripts and agents rely on. No sudo is installed.',{icon:'②'}),
+  N('nodegh','ctr',{c:2,r:0},'Node 22 + GitHub CLI','from signed apt repos','Node runs the Codex CLI; `gh` is there for optional CI inspection or draft PRs. No token is baked in.',{icon:'③'}),
+  N('just','auto',{c:3,r:0},'just','pinned + SHA256-checked','The task runner behind `just check` and friends. Downloaded from a fixed release URL and verified before install.',{icon:'④'}),
+  N('taskmd','task',{c:3,r:1},'taskmd','pinned + SHA256-checked','Manages the Markdown task files in `tasks/` and validates them. Exactly one executable is extracted from the archive.',{icon:'⑤'}),
+  N('codex','agent',{c:2,r:1},'Codex CLI','npm, exact version','One of the three agent CLIs, installed globally at a pinned version.',{icon:'⑥'}),
+  N('sp','skill',{c:1,r:1},'Superpowers skills','cloned at a commit SHA','Nine engineering-craft skills are linked into `/opt/agent-skills`. The build fails if any of them is missing.',{icon:'⑦',goto:'#skills'}),
+  N('user','safe',{c:0,r:1},'Non-root user dev','uid 1001, no sudo','All agent work runs unprivileged. There is no sudoers entry at all.',{icon:'⑧'}),
+  N('init','ctr',{c:0,r:2},'Init script + ENV','agent-container-init','Copies the runtime initializer to `/usr/local/bin` and sets `AGENTIC_WORK_CONTAINER=1`, so scripts know they are inside the sandbox.',{icon:'⑨',goto:'#devcontainer'}),
+  N('vendor','agent',{c:1,r:2},'Vendor installers','herdr · agy · claude','Installed with the vendors’ own install scripts into `~/.local/bin`. Not hash-pinned (a documented trade-off); the weekly smoke build detects drift.',{icon:'⑩'}),
+  N('verify','auto',{c:2,r:2},'Build-time checks','binaries + mount points','Verifies every tool resolves on PATH, then pre-creates the mount-point folders owned by `dev` so named volumes inherit that ownership.',{icon:'⑪'}),
+  N('out','host',{c:3,r:2},'Shared base image','agentic-work-base:<version>','The image every project builds FROM, tagged `<version>` and `latest`. A version tag is never overwritten by policy.',{icon:'📦',goto:'#devcontainer'}),
+  N('version','repo',{c:2,r:3},'base-image/VERSION','single version source','Holds e.g. `0.1.1`. Must change whenever anything under `base-image/` changes; CI enforces it on pull requests.',{files:['base-image/VERSION']}),
+  N('build','auto',{c:3,r:3},'Build scripts','.ps1 and .sh','Build and tag `<VERSION>` plus `latest`. They refuse to overwrite an existing version tag unless `--force` / `-Force` is given.',{files:['scripts/build-base-image.ps1','scripts/build-base-image.sh']})],
+ edges:[E('ubuntu','os'),E('os','nodegh'),E('nodegh','just'),E('just','taskmd'),E('taskmd','codex'),E('codex','sp'),E('sp','user'),E('user','init'),E('init','vendor'),E('vendor','verify'),E('verify','out'),E('version','build','reads'),E('build','out','docker build')]};
+
+DIAGRAMS.devc={id:'devc',label:'Project dev container composition',title:'Project dev container',cols:4,rows:5,cw:180,ch:80,gx:100,gy:44,
+ intro:'devcontainer.json points at four things; they all converge on the running container.',
+ nodes:[
+  N('json','ctr',{c:0,r:1,rs:4},'devcontainer.json','the control file your IDE reads','Tells the IDE or `devcontainer` CLI what to build, which volumes and environment to attach, which ports to forward, and what to run once after creation.',{icon:'⚙️',files:['.devcontainer/devcontainer.json']}),
+  N('base','host',{c:1,r:0},'Shared base image','agentic-work-base:<tag>','The image built once per machine from `base-image/`. The project pins its tag in `ARG BASE_IMAGE_TAG`.',{icon:'📦',goto:'#base-image'}),
+  N('dfile','ctr',{c:1,r:1},'Project Dockerfile','FROM base + your toolchain','Starts FROM the base image and adds only your language toolchain (uv, Rust, Go, …). Agent tooling stays in the base image.',{files:['.devcontainer/Dockerfile']}),
+  N('vols','ctr',{c:1,r:2},'Per-project volumes','4 named volumes','`~/.gemini` (agy), `~/.claude`, `~/.codex` and shell history, each suffixed with `${devcontainerId}`: logins survive rebuilds of this project only.'),
+  N('env','ctr',{c:1,r:3},'containerEnv','GIT_CONFIG_* · CLAUDE_CONFIG_DIR','`GIT_CONFIG_*` turns on `.githooks/pre-push` for every git process in the container (and only there). `CLAUDE_CONFIG_DIR` keeps Claude state in its volume.'),
+  N('post','auto',{c:1,r:4},'post-create.sh','runs once after creation','Calls `agent-container-init`, strictly validates `tasks/` with `taskmd`, and prints a readiness table. Fails loudly if a piece is missing.',{files:['.devcontainer/post-create.sh']}),
+  N('init','auto',{c:2,r:4},'agent-container-init','shipped in the base image','Links the Superpowers skills into each CLI, seeds `agy`/`codex` defaults if missing, installs Herdr integrations, adds `safe.directory`, links `.claude/skills` and persists shell history.',{files:['base-image/agent-container-init.sh']}),
+  N('ws','host',{c:3,r:0},'Your workspace','bind-mounted clone','Your project clone on the host, mounted at `/workspaces/<project>`. The container edits the same files you see on the host.',{icon:'💻'}),
+  N('ctr','ctr',{c:3,r:1,rs:4},'Running dev container','user dev · no sudo · port 8080','The sandbox where Herdr and the agents run. Forwards port 8080 for the optional taskmd web board.',{icon:'📦',goto:'#safety'})],
+ edges:[
+  E('json','dfile','build',{af:.088}),E('json','vols','mounts',{af:.363}),E('json','env','env',{af:.637}),E('json','post','postCreate',{af:.912}),
+  E('base','dfile','FROM'),
+  E('dfile','ctr','image',{bf:.088}),E('vols','ctr','mounted',{bf:.363}),E('env','ctr','set',{bf:.637}),
+  E('post','init','calls'),E('init','ctr','runs inside',{bf:.912}),
+  E('ws','ctr','bind mount')]};
+
+DIAGRAMS.safety={id:'safety',label:'Hard boundaries and soft guards',title:'Safety layers',cols:3,rows:5,cw:250,ch:76,gx:95,gy:26,
+ intro:'Walls on the left are enforced outside the agent. Signs on the right depend on the agent cooperating.',
+ groups:[{id:'hard',c:0,r:0,cs:1,rs:4,label:'Hard boundaries',tone:'repo'},{id:'soft',c:2,r:0,cs:1,rs:5,label:'Soft guards',tone:'human'}],
+ nodes:[
+  N('h1','repo',{c:0,r:0},'Container boundary','no host files · non-root · no sudo','The agents only see the mounted workspace and their own home — not the rest of your host, not other projects, and no root privileges.',{icon:'🧱'}),
+  N('h2','repo',{c:0,r:1},'Per-project volumes','logins never shared','One project’s logins, session history and mutable hooks can never leak into another project’s container.',{icon:'💾'}),
+  N('h3','repo',{c:0,r:2},'Credentials you hand over','token tier 0 / 1 / 2','The real push boundary. Tier 0 (default): no token, you push from the host. Tier 1: read-only, to inspect CI. Tier 2: write access — only if `main` is protected on the server.',{icon:'🔑',more:['`.env.example` documents the tiers','GitHub Free private repos cannot protect `main` server-side']}),
+  N('h4','repo',{c:0,r:3},'GitHub branch protection','only where your plan allows','Server-side rules that refuse direct pushes to `main`. Not available on GitHub Free private repositories (the API answers HTTP 403).',{icon:'🏛️'}),
+  N('agents','agent',{c:1,r:1,rs:3},'Autonomous agents','permission prompts are OFF inside the sandbox — on purpose','Codex runs with `approval_policy="never"`, Claude with `--dangerously-skip-permissions`, `agy` with `always-proceed`. That is acceptable only because of the layers on both sides.',{icon:'🤖'}),
+  N('s1','human',{c:2,r:0},'AGENTS.md guardrails','all agents','Written rules: never push to `main`, never skip `just check`, stay in scope, never merge or delete repos via `gh`.',{icon:'📜'}),
+  N('s2','human',{c:2,r:1},'CLI deny lists','claude · agy','`.claude/settings.json` and the seeded `agy` settings deny force-pushes, pushes to `main`, `gh pr merge`, `gh repo delete` and `rm -rf /`. Literal command patterns only.',{icon:'🚫',files:['.claude/settings.json']}),
+  N('s3','human',{c:2,r:2},'pre-push hook','blocks main and force pushes','Tracked git hook, switched on by `GIT_CONFIG_*` inside the container. `git push --no-verify` skips it.',{icon:'🪝',files:['.githooks/pre-push']}),
+  N('s4','human',{c:2,r:3},'Launch guard','AGENTIC_WORK_CONTAINER=1','`just herdr-start` refuses to run outside the container, because it starts Claude with `--dangerously-skip-permissions`.',{icon:'🔒',files:['scripts/herdr-start.sh']}),
+  N('s5','human',{c:2,r:4},'Workflow gates','skills’ HARD-GATEs','Spec and task-list approval, `just check` before handoff, at most 3 review rounds, and only a human merges.',{icon:'🚦'})],
+ edges:[E('h1','agents','contains'),E('h2','agents','isolates'),E('h3','agents','no write\ncreds'),E('h4','agents','server-side'),E('s1','agents','instructs'),E('s2','agents','denies cmds'),E('s3','agents','blocks push'),E('s4','agents','host guard'),E('s5','agents','gates work')]};
+
+DIAGRAMS.repo={id:'repo',label:'What is inside the template repository',title:'The repo',cols:4,rows:3,cw:190,ch:88,gx:88,gy:60,
+ intro:'Instructions, procedures, memory and automation — all plain files in Git.',
+ nodes:[
+  N('adapters','repo',{c:0,r:0},'CLI adapters','CLAUDE.md · .claude · .codex','Thin per-CLI files: `CLAUDE.md` imports `AGENTS.md`; `.claude/settings.json` holds Claude’s deny list; `.codex/config.toml` is for optional Codex overrides.',{files:['CLAUDE.md','.claude/settings.json','.codex/config.toml']}),
+  N('agentsmd','repo',{c:1,r:0},'AGENTS.md','the one rulebook','Single source of truth for all agents: project overview, repo map, workflow, `taskmd` conventions and hard guardrails.',{icon:'📜',files:['AGENTS.md']}),
+  N('skills','skill',{c:2,r:0},'.agents/skills/','5 repo skills','Runbooks for each workflow stage: `brainstorm-spec`, `plan-tasks`, `work-task`, `review-task`, `herdr-orchestrate`.',{goto:'#skills',files:['.agents/skills/*/SKILL.md']}),
+  N('docs','docs',{c:3,r:0},'docs/','architecture · adr · specs','The project’s long-term memory: how it is now, why it is so, and what each feature must do.',{goto:'#docs',files:['docs/architecture.md','docs/adr/','docs/specs/']}),
+  N('scripts','auto',{c:0,r:1},'scripts/','build image · herdr-start','Helper scripts: `build-base-image.{sh,ps1}` (host) and `herdr-start.sh` (container).',{files:['scripts/build-base-image.sh','scripts/build-base-image.ps1','scripts/herdr-start.sh']}),
+  N('justfile','auto',{c:1,r:1},'justfile','one command per job','The verification gate (`just check`), template checks, `taskmd` shortcuts and Herdr helpers.',{goto:'#gates',files:['justfile']}),
+  N('tasks','task',{c:2,r:1},'tasks/','one Markdown file per task','Task files plus their worklogs, managed by `taskmd`.',{goto:'#tasks',files:['tasks/*.md','tasks/.worklogs/','.taskmd.yaml']}),
+  N('misc','repo',{c:3,r:1},'Housekeeping','config and ignore files','Token-tier docs (`.env.example`), ignore rules, line-ending rules (`.gitattributes`) and `.taskmd.yaml`.',{files:['.env.example','.gitignore','.gitattributes','.taskmd.yaml']}),
+  N('github','auto',{c:0,r:2},'.github/','CI + Dependabot','Workflows that re-run the checks on GitHub, and the weekly bump bot.',{goto:'#gates',files:['.github/workflows/ci.yml','.github/workflows/base-image.yml','.github/dependabot.yml']}),
+  N('baseimg','host',{c:1,r:2},'base-image/','Dockerfile · VERSION','The recipe for the shared image.',{goto:'#base-image',files:['base-image/Dockerfile','base-image/VERSION','base-image/agent-container-init.sh']}),
+  N('devc','ctr',{c:2,r:2},'.devcontainer/','the project sandbox','Project Dockerfile, `devcontainer.json` and `post-create.sh`.',{goto:'#devcontainer',files:['.devcontainer/']}),
+  N('hooks','safe',{c:3,r:2},'.githooks/','pre-push guard','Blocks pushes to `main` and force pushes.',{goto:'#safety',files:['.githooks/pre-push']})],
+ edges:[E('adapters','agentsmd','imports'),E('agentsmd','skills','points to'),E('skills','docs','read+write'),E('skills','tasks','claim & update'),E('justfile','tasks','validates'),E('justfile','scripts','calls'),E('github','justfile','CI runs it'),E('devc','baseimg','FROM',{k:40}),E('devc','hooks','env switch')]};
+
+DIAGRAMS.skills={id:'skills',label:'How skills reach the agents',title:'Skills',cols:4,rows:3,cw:200,ch:96,gx:104,gy:56,
+ intro:'Two tiers of skills reach the agents by two routes; the repo tier wins.',
+ nodes:[
+  N('obra','gh',{c:0,r:0},'obra/superpowers','GitHub, pinned commit','Open-source engineering-craft skills. The image clones it at one exact commit.',{icon:'🌐'}),
+  N('opt','skill',{c:1,r:0},'/opt/agent-skills','9 craft skills (symlinks)','`brainstorming`, `test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`, `using-git-worktrees`, `finishing-a-development-branch`, `using-superpowers`, `writing-skills`.',{icon:'🧰'}),
+  N('sym','ctr',{c:2,r:0},'Global skill folders','~/.agents · ~/.claude · ~/.gemini','At container start `agent-container-init` links the nine skills into each CLI’s global skills folder (volumes would otherwise hide build-time files).',{icon:'🔗'}),
+  N('agents','agent',{c:3,r:0,rs:3},'Agent CLIs','discover skills by description','Each agent reads skill descriptions and loads the matching `SKILL.md` when a job fits. Repo skills take precedence over overlapping global ones.',{icon:'🤖'}),
+  N('excl','host',{c:1,r:1},'Deliberately not installed','5 overlapping skills','`writing-plans`, `executing-plans`, `subagent-driven-development`, `dispatching-parallel-agents` and `requesting-code-review` would conflict with `taskmd` and Herdr.',{icon:'⛔'}),
+  N('repo','skill',{c:1,r:2},'.agents/skills/','5 repo skills in Git','`brainstorm-spec`, `plan-tasks`, `work-task`, `review-task`, `herdr-orchestrate` — written for this repo’s docs, tasks and Herdr.',{icon:'📚',files:['.agents/skills/brainstorm-spec','.agents/skills/plan-tasks','.agents/skills/work-task','.agents/skills/review-task','.agents/skills/herdr-orchestrate']}),
+  N('sym2','ctr',{c:2,r:2},'.claude/skills','symlink → ../.agents/skills','Created inside the container (and git-ignored) so Claude Code finds the repo skills. Codex and agy read `.agents/skills` natively.',{icon:'🔗'})],
+ edges:[E('obra','opt','clone @ SHA'),E('opt','sym','init links'),E('sym','agents','global'),E('obra','excl','skipped',{dashed:true}),E('repo','excl','replaces',{dashed:true}),E('repo','sym2','link'),E('sym2','agents','repo wins')]};
+
+DIAGRAMS.docs={id:'docs',label:'How specs, ADRs and architecture notes relate',title:'Docs memory',cols:4,rows:3,cw:200,ch:90,gx:100,gy:56,
+ intro:'A spec says what to build, an ADR says why a choice was made, architecture.md says how things are now.',
+ nodes:[
+  N('bs','skill',{c:0,r:0},'brainstorm-spec','Design stage','Reads architecture and ADR titles first, asks design questions, writes the spec from the template and drafts an ADR when the change is architectural.',{icon:'💡',goto:'#pipeline'}),
+  N('spec','docs',{c:1,r:0},'docs/specs/NNNN-slug.md','what to build, how to verify','Per-feature design: problem, goals, non-goals, design, edge cases, acceptance criteria and verification plan. Every task points back to it.',{icon:'📝'}),
+  N('gate','human',{c:2,r:0},'Gate 1: you approve','spec (+ any ADR)','No tasks and no code until you explicitly approve the spec.',{icon:'🚦'}),
+  N('plan','skill',{c:3,r:0},'plan-tasks','Plan stage','Turns the approved spec into task files with dependencies and `touches`.',{icon:'🗓️',goto:'#pipeline'}),
+  N('adr','docs',{c:1,r:1},'docs/adr/NNNN-*.md','why — append-only','Records a durable decision and its trade-offs. Never rewritten: a new ADR supersedes an old one and only the old status line is edited.',{icon:'⚖️'}),
+  N('arch','docs',{c:2,r:1},'docs/architecture.md','how it is right now','Living description of components, data flow and core invariants. Updated whenever structure changes.',{icon:'🏗️'}),
+  N('worker','agent',{c:1,r:2},'Worker','reads all three','Reads spec, architecture and relevant ADRs before coding, and updates architecture / adds an ADR when its change alters structure.',{icon:'🛠️'}),
+  N('reviewer','agent',{c:2,r:2},'Reviewer','Stage 2 checks the docs','Blocks on ADR contradictions, broken invariants and documentation drift.',{icon:'🔍'})],
+ edges:[E('bs','spec','writes'),E('spec','gate','needs'),E('gate','plan','unlocks'),E('spec','adr','if architectural'),E('adr','arch','accepted ⇒\nupdate'),E('worker','adr','reads / adds'),E('worker','arch','keeps in sync'),E('reviewer','arch','checks invariants')]};
+
+DIAGRAMS.tasklife={id:'tasklife',label:'Task status lifecycle',title:'Task status lifecycle',cols:5,rows:2,cw:170,ch:84,gx:84,gy:64,
+ intro:'Status changes only through taskmd. “approved” is a tag, not a status — the task stays in-review until you merge.',
+ nodes:[
+  N('pending','host',{c:0,r:0},'pending','waiting to be claimed','Created by `plan-tasks`. Stays blocked while any dependency is not `completed`.'),
+  N('prog','ctr',{c:1,r:0},'in-progress','Worker is on it','The Worker claimed it on branch `task/<id>-<slug>` and logged the claim.'),
+  N('rev','human',{c:2,r:0},'in-review','handed off','Worker passed `just check`, logged the round and committed `tasks/`. The Reviewer works from that commit.'),
+  N('appr','repo',{c:3,r:0},'in-review + approved','awaiting your merge','The Reviewer found no blocking issues and added the `approved` tag. Dependent tasks are still blocked.'),
+  N('done','repo',{c:4,r:0},'completed','merged to main','Set by you after the merge. Only now do dependent tasks unblock.',{icon:'✅'}),
+  N('blocked','safe',{c:2,r:1},'blocked','3-round circuit breaker','Round 3 still had blocking issues. Everyone stops until you decide.',{icon:'⛔'})],
+ edges:[E('pending','prog','Worker\nclaims'),E('prog','rev','check ✓ +\nhandoff',{af:.3,bf:.3}),E('rev','prog','changes\nrequested',{af:.72,bf:.72,dashed:true}),E('rev','appr','Reviewer\napproves'),E('appr','done','you merge'),E('rev','blocked','round 3\nfails'),E('blocked','prog','you decide',{dashed:true})]};
+
+DIAGRAMS.tracks={id:'tracks',label:'Parallel tracks computed by taskmd',title:'Parallel tracks',cols:4,rows:3,cw:190,ch:84,gx:80,gy:76,
+ intro:'`taskmd tracks` puts tasks that share a `touches` scope (or are linked by dependencies) in one sequential track; disjoint scopes become parallel tracks. Only unblocked tasks are listed.',
+ groups:[{id:'a',c:0,r:0,cs:2,rs:1,label:'Track 1 — one scope, in order',tone:'task'},{id:'b',c:0,r:1,label:'Track 2 — parallel',tone:'task'},{id:'c',c:0,r:2,label:'Track 3 — parallel',tone:'task'}],
+ nodes:[
+  N('t101','task',{c:0,r:0},'101 parser-a','touches src/parser/','Shares `src/parser/` with 102, so they run one after the other by the same Worker.'),
+  N('t102','task',{c:1,r:0},'102 parser-b','touches src/parser/','Starts after 101 in the same track.'),
+  N('t103','task',{c:0,r:1},'103 cli','touches src/cli/','Disjoint scope: can run in parallel with Track 1, in its own worktree and Worker.'),
+  N('t104','task',{c:0,r:2},'104 docs','touches docs/','Disjoint scope: a third parallel Worker.'),
+  N('t105','task',{c:3,r:1},'105 integration tests','depends on 102 and 103','Not actionable yet, so `taskmd tracks` does not list it. It unblocks only after 102 and 103 are `completed` (merged).',{short:'Blocked until 102 and 103 are completed — not listed by `taskmd tracks` yet.'})],
+ edges:[E('t101','t102','then'),E('t102','t105','blocked by',{dashed:true}),E('t103','t105','blocked by',{dashed:true})]};
+
+DIAGRAMS.herdr={id:'herdr',label:'Herdr runtime and the two checkouts',title:'Herdr runtime',cols:3,rows:3,cw:240,ch:92,gx:100,gy:76,
+ intro:'The server keeps the panes alive; the Worker and Reviewer live in different checkouts of the same repo.',
+ groups:[{id:'ws',c:0,r:1,cs:3,rs:1,label:'Workspace = your project',tone:'ctr'},{id:'two',c:0,r:2,cs:2,rs:1,label:'Two checkouts, one repo',tone:'repo'}],
+ nodes:[
+  N('tui','human',{c:0,r:0},'herdr TUI','you attach & detach','The terminal UI you open with `herdr`. Detach with `ctrl+b q`; nothing stops running.',{icon:'🖥️'}),
+  N('server','ctr',{c:1,r:0},'Herdr server','persistent, headless','Started by `just herdr-start` if needed; keeps every pane alive across detaches. Stop with `just herdr-stop`.',{icon:'🪢',files:['~/.config/herdr/herdr-server.log']}),
+  N('env','auto',{c:2,r:0},'Pane environment','ids & checkout paths','Exported into every pane: `WORKER_PANE_ID`, `REVIEWER_PANE_ID`, `MONITOR_PANE_ID`, `WORKER_REPO_ROOT`, `REVIEW_CLONE`.',{icon:'🏷️'}),
+  N('worker','agent',{c:0,r:1},'worker pane','Worker agent · repo root','Runs your chosen CLI in the repo root. Owns the task branch and the task state.',{icon:'🛠️'}),
+  N('reviewer','agent',{c:1,r:1},'reviewer pane','Reviewer agent · own clone','Runs a different CLI in `$REVIEW_CLONE`. Reads code from the clone and task state from the Worker tree.',{icon:'🔍'}),
+  N('monitor','host',{c:2,r:1},'monitor pane','a plain shell','Shows `herdr pane list` and `taskmd list` so you can watch progress.',{icon:'📺'}),
+  N('wtree','repo',{c:0,r:2},'Worker tree','branch + tasks/ = task state','Your real working directory (the bind-mounted clone). The only place task status, tags and worklogs are edited.',{icon:'🌳'}),
+  N('clone','repo',{c:1,r:2},'Reviewer clone','/tmp/herdr-review/<project>','A plain `git clone` of the Worker tree. Only sees committed code, so the Reviewer can check out any commit and run `just check` without disturbing the Worker.',{icon:'🧬'}),
+  N('msgs','task',{c:2,r:2},'Handoff messages','[HANDOFF:REVIEW] · [REVIEW:…] · [ESCALATE:BLOCKED]','Four tagged, single-paragraph messages sent with `herdr agent prompt`. Details live in the worklog and the files, not in the message.',{icon:'✉️'})],
+ edges:[E('tui','server','attach',{dir:'both'}),E('server','worker','hosts'),E('server','reviewer','hosts'),E('server','monitor','hosts'),E('env','monitor','exported into\nevery pane'),
+  E('worker','reviewer','agent prompt /\nagent wait',{dir:'both'}),E('worker','wtree','cwd'),E('reviewer','clone','cwd'),E('reviewer','wtree','taskmd -d\n(task state)'),E('clone','wtree','clone of\n(commits only)',{dashed:true}),E('msgs','reviewer','tagged\nmessages',{dashed:true})]};
+
+DIAGRAMS.gates={id:'gates',label:'Verification recipes and who runs them',title:'Checks & CI',cols:3,rows:4,cw:230,ch:84,gx:100,gy:40,
+ intro:'The same recipes run in four places: the Worker, the Reviewer, CI, and inside the freshly built image.',
+ nodes:[
+  N('worker','agent',{c:0,r:0},'Worker','before every handoff','Must freshly run `just check` and see exit code 0 before setting `in-review`.',{icon:'🛠️'}),
+  N('reviewer','agent',{c:0,r:1},'Reviewer','re-runs it independently','Runs `just check` (and `taskmd verify <id>`) in its own clone; a failing gate is a blocking finding.',{icon:'🔍'}),
+  N('ci','gh',{c:0,r:2},'ci.yml','every PR and push to main','hadolint on both Dockerfiles, `just check-template`, and on PRs the version-bump guard. The `project-checks` job runs `just check` once task 001 enables it.',{icon:'🔁',files:['.github/workflows/ci.yml']}),
+  N('bimg','gh',{c:0,r:3},'base-image.yml','weekly · base-image changes · PRs','Builds the base image from scratch, verifies the toolchain and runs `just check-template` inside it — the early warning for vendor-installer drift.',{icon:'🏗️',files:['.github/workflows/base-image.yml']}),
+  N('check','auto',{c:1,r:0,rs:2},'just check','the project gate','`validate-tasks`, `fmt-check`, `lint`, `typecheck`, `test`. The single deterministic command a task must pass.',{icon:'✅',goto:'#workflow'}),
+  N('ct','auto',{c:1,r:2,rs:2},'just check-template','the template’s own gate','Checks the template infrastructure itself: task files, shell scripts, JSON config and the image pin.',{icon:'🧪'}),
+  N('proj','safe',{c:2,r:0},'Project checks','fmt · lint · typecheck · test','Placeholders that exit 1 until onboarding task 001 replaces them with your real commands — so a new project can never be falsely green.',{icon:'🚧'}),
+  N('vt','task',{c:2,r:1,rs:2},'validate-tasks','taskmd validate ./tasks','Fails loudly (even if `taskmd` is missing) when a task file’s frontmatter is invalid. Shared by both gates.'),
+  N('to','auto',{c:2,r:3},'Template-only checks','lint-shell · validate-json · image pin','`shellcheck` on every script and the hook, JSON validity of the configs, and `check-image-pin` (devcontainer pin = `base-image/VERSION`).')],
+ edges:[E('worker','check','before handoff'),E('reviewer','check','re-run'),E('ci','ct','every PR'),E('bimg','ct','inside\nthe image'),E('check','proj','fails until\ntask 001'),E('check','vt','tasks valid?'),E('ct','vt','tasks valid?'),E('ct','to','checks')]};
+
+DIAGRAMS.maint={id:'maint',label:'Template and project repositories over time',title:'Two lifetimes',cols:3,rows:2,cw:240,ch:96,gx:120,gy:90,
+ intro:'Improvements start in the template; projects receive them only when you carry them over.',
+ nodes:[
+  N('maint','human',{c:0,r:0},'Maintainer','you, improving the template','Edits the template through pull requests, bumps versions and pins, and decides when projects adopt a new base image.',{icon:'👤'}),
+  N('tmpl','gh',{c:1,r:0},'Template repo','mLuca/AgenticWork_Base','The source of truth for `base-image/`, skills, hooks, scripts and workflows.',{icon:'🧬'}),
+  N('proj','gh',{c:2,r:0},'Project repos','copies, one per project','Created once from the template. They own their docs, tasks, toolchain and real checks. GitHub does not push template updates into them.',{icon:'📁'}),
+  N('ci','auto',{c:0,r:1},'CI + Dependabot','checks and weekly PRs','Checks every template change and proposes bumps for SHA-pinned actions and the Ubuntu digest.',{icon:'🔁',goto:'#gates'}),
+  N('img','host',{c:1,r:1},'Base image tags','local Docker, per machine','Built from the template checkout with the build script. Each version tag is immutable by policy; `latest` moves.',{icon:'🧰'}),
+  N('pctr','ctr',{c:2,r:1},'Project dev containers','pinned BASE_IMAGE_TAG','Each project pins the base-image version it uses and moves to a newer one deliberately.',{icon:'📦'})],
+ edges:[E('maint','tmpl','pull requests'),E('ci','tmpl','PRs +\nchecks'),E('tmpl','proj','created from\n(once)',{af:.3,bf:.3}),E('tmpl','proj','manual sync',{dashed:true,af:.7,bf:.7}),E('tmpl','img','build script'),E('img','pctr','FROM\nBASE_IMAGE_TAG'),E('proj','pctr','Reopen in\nContainer')]};
+
+initDiagrams();
+
+/* ---------- terminal typing + stepper ---------- */
+const C=t=>({k:'c',t:t}),O=t=>({k:'o',t:t}),OK=t=>({k:'ok',t:t}),ER=t=>({k:'er',t:t}),CM=t=>({k:'cm',t:t});
+const L=(id,t,e)=>({id:id,t:t,e:e});
+async function typeTerm(term,lines,cancelled){
+  term.innerHTML='';
+  for(const ln of lines){
+    if(cancelled())return;
+    const row=h('div',{class:'ln'});term.append(row);
+    if(ln.k==='c'){
+      row.append(h('span',{class:'ps',text:'$ '}));const sp=h('span');row.append(sp);
+      if(motionOff())sp.textContent=ln.t;else{const dly=ln.t.length>80?3:12;for(const ch of ln.t){if(cancelled())return;sp.textContent+=ch;await sleep(dly);}}
+    }else{
+      row.className='ln '+(ln.k==='ok'?'ok':ln.k==='er'?'er':ln.k==='cm'?'cm':'');row.textContent=ln.t;
+      if(!motionOff())await sleep(ln.k==='o'?45:90);
+    }
+    term.scrollTop=term.scrollHeight;
+  }
+}
+function whenVisible(node,cb,thr){let done=false;const o=new IntersectionObserver(es=>{es.forEach(e=>{if(e.isIntersecting&&!done){done=true;o.disconnect();cb();}});},{threshold:thr||.45});o.observe(node);}
+
+function buildStepper(host,cfg,opts){
+  opts=opts||{};host.innerHTML='';
+  const list=h('div',{class:'list'}),stage=h('div',{class:'stage'});host.append(list,stage);
+  const locsEl=h('div',{class:'locs'}),term=h('div',{class:'term',role:'log','aria-label':'Example terminal'}),text=h('div'),dots=h('div',{class:'dots'});
+  const bPrev=h('button',{class:'btn',type:'button',text:'◀ Back'}),bPlay=h('button',{class:'btn primary',type:'button',text:'▶ Play'}),bNext=h('button',{class:'btn',type:'button',text:'Next ▶'});
+  stage.append(locsEl,term,text,h('div',{class:'ctrl'},bPrev,bPlay,bNext,h('span',{class:'sp'}),dots));
+  let cur=-1,playing=false,tok=0,prevLoc=null;
+  cfg.steps.forEach((s,i)=>{
+    const b=h('button',{class:'li',type:'button'},h('span',{class:'n',text:String(i+1)}),h('span',{},h('b',{text:s.t}),h('small',{text:s.sub||''})));
+    b.addEventListener('click',()=>{playing=false;updPlay();show(i);});list.append(b);
+    const d=h('i',{title:s.t});d.addEventListener('click',()=>{playing=false;updPlay();show(i);});dots.append(d);
+  });
+  function updPlay(){bPlay.textContent=playing?'⏸ Pause':'▶ Play';}
+  async function show(i){
+    const my=++tok,s=cfg.steps[i],from=prevLoc,to=s.loc;cur=i;
+    $$('.li',list).forEach((b,k)=>{b.classList.toggle('act',k===i);b.classList.toggle('done',k<i);});
+    $$('i',dots).forEach((d,k)=>d.classList.toggle('on',k===i));
+    locsEl.innerHTML='';
+    const ids=cfg.locs.map(l=>l.id),fi=from?ids.indexOf(from):-1,ti=ids.indexOf(to);
+    cfg.locs.forEach((l,k)=>{
+      if(k>0){const lo=Math.min(fi,ti),hi=Math.max(fi,ti);locsEl.append(h('span',{class:'ar'+(fi>=0&&fi!==ti&&k>lo&&k<=hi?' go':''),text:'→'}));}
+      locsEl.append(h('span',{class:'loc'+(k===ti?' act':'')},h('span',{text:l.e}),h('span',{text:l.t})));
+    });
+    prevLoc=to;
+    text.innerHTML='<h4>You do</h4><p>'+s.you+'</p><h4>What happens</h4><p>'+s.what+'</p>'+(s.result?'<h4>Result</h4><p>'+s.result+'</p>':'');
+    await typeTerm(term,s.lines||[],()=>my!==tok);
+    if(playing&&my===tok){await sleep(motionOff()?1500:2300);if(playing&&my===tok){if(i<cfg.steps.length-1)show(i+1);else{playing=false;updPlay();}}}
+  }
+  bPrev.addEventListener('click',()=>{playing=false;updPlay();show(Math.max(0,cur-1));});
+  bNext.addEventListener('click',()=>{playing=false;updPlay();show(Math.min(cfg.steps.length-1,cur+1));});
+  bPlay.addEventListener('click',()=>{if(playing){playing=false;updPlay();tok++;return;}playing=true;updPlay();show(cur>=cfg.steps.length-1?0:Math.max(cur,0));});
+  document.addEventListener('motionchange',()=>{if(motionOff()){playing=false;updPlay();}});
+  show(0);
+  if(opts.autoplay&&!motionOff())whenVisible(host,()=>{playing=true;updPlay();show(0);});
+}
+
+const STEPPERS={};
+STEPPERS.newproject={locs:[L('gh','GitHub','☁️'),L('host','Your machine','💻'),L('ctr','Dev container','📦')],steps:[
+ {t:'Build the shared base image',sub:'once per machine and version',loc:'host',you:'From a checkout of the template, run the build script (PowerShell on Windows, the <code>.sh</code> twin elsewhere).',what:'Docker builds <code>base-image/Dockerfile</code> (pinned tools, skills, non-root user) and tags <code>agentic-work-base:&lt;VERSION&gt;</code> plus <code>:latest</code>. It refuses to overwrite an existing version tag unless you pass <code>-Force</code>.',result:'The base image exists in your local Docker.',
+  lines:[C('.\\scripts\\build-base-image.ps1'),O('==> Building agentic-work-base:0.1.1 (and agentic-work-base:latest) …'),O('#5  [ 1/14] FROM docker.io/library/ubuntu:24.04@sha256:562111b8…'),O('#16 [13/14] RUN command -v gh && command -v herdr && command -v taskmd …'),OK('==> Built agentic-work-base:0.1.1 and agentic-work-base:latest successfully.'),O('    Pin a project to this build via: ARG BASE_IMAGE_TAG=0.1.1')]},
+ {t:'Create your repo from the template',sub:'GitHub copies the files once',loc:'gh',you:'Use the GitHub CLI on your host (or the “Use this template” button).',what:'GitHub copies the template’s files — not its history — into a brand-new private repo and clones it. From now on nothing is linked to the template.',result:'A project repo on GitHub and a clone on your machine.',
+  lines:[C('gh repo create my-project --template mLuca/AgenticWork_Base --private --clone'),OK('✓ Created repository you/my-project on GitHub'),OK('✓ Cloned repository'),C('cd my-project')]},
+ {t:'Add your language toolchain',sub:'.devcontainer/Dockerfile',loc:'host',you:'Edit the project Dockerfile: keep the pin equal to the base-image version you built, then add the toolchain you need.',what:'Only the <i>language</i> toolchain belongs here; all agent tooling is already in the base image.',result:'A project image definition that builds <code>FROM</code> the pinned base image.',
+  lines:[C('code .devcontainer/Dockerfile'),CM('# keep the pin equal to the base image version you built'),O('ARG BASE_IMAGE_TAG=0.1.1'),O('FROM agentic-work-base:${BASE_IMAGE_TAG}'),O('USER root'),O('RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh'),O('USER dev')]},
+ {t:'Reopen in Container',sub:'your IDE builds & starts the sandbox',loc:'ctr',you:'In VS Code run “Dev Containers: Reopen in Container” (or <code>devcontainer up</code>).',what:'The IDE builds the project image, creates the container, mounts your clone and four per-project volumes, sets the environment (including the pre-push hook switch) and runs <code>post-create.sh</code>: skills are linked, agent defaults seeded, Herdr integrations installed, and <code>tasks/</code> validated.',result:'A ready sandbox; the readiness table shows every tool as <code>[ok]</code>.',
+  lines:[C('devcontainer up --workspace-folder .'),O('[+] Building … FROM agentic-work-base:0.1.1'),O('==> [agent-container-init] Wiring global curated Superpowers skills...'),O('==> [agent-container-init] Ensuring container-safe default agent configs...'),O('==> [agent-container-init] Installing Herdr agent integrations...'),O('✓ All 1 task(s) are valid'),OK('AgenticWork DevContainer Ready'),O('  [ok] git  gh  just  shellcheck  herdr  taskmd  agy  claude  codex')]},
+ {t:'Log in to the agent CLIs',sub:'once per project, per CLI',loc:'ctr',you:'Start each CLI you plan to use and complete its login.',what:'Credentials are stored in this project’s own named volumes, so they survive container rebuilds and are never shared with other projects.',result:'Agents are authenticated.',
+  lines:[C('claude'),O('… opens a browser login (or paste an API key)'),OK('✓ Logged in — saved in volume agenticwork-claude-state-<id>'),CM('# repeat for codex and agy, for the CLIs you will use')]},
+ {t:'Optional: a GitHub token',sub:'default is none (Tier 0)',loc:'host',you:'Only if you want agents to inspect CI: create a fine-grained, single-repo, read-only token.',what:'Tier 0 (no token) is the default and the safest. Tier 1 (read-only) lets agents read CI results. Tier 2 (write) belongs only on repos whose <code>main</code> is protected on the server — not on GitHub Free private repos.',result:'The container holds exactly the access you chose.',
+  lines:[CM('# default = Tier 0: no token. For read-only CI inspection (Tier 1):'),C('cp .env.example .env'),O('GH_TOKEN=github_pat_…   # fine-grained · this repo only · read-only'),CM('# then uncomment "runArgs" in .devcontainer/devcontainer.json and rebuild')]},
+ {t:'Run onboarding task 001',sub:'make the gate real',loc:'ctr',you:'Complete <code>tasks/001-configure-project-toolchain.md</code> (yourself or with an agent): wire your formatter, linter, type-checker and tests into the <code>justfile</code>, enable the CI <code>project-checks</code> job, fill in <code>AGENTS.md</code> and <code>docs/architecture.md</code>.',what:'Until then <code>just check</code> fails on purpose. Afterwards it is the deterministic gate for every task.',result:'<code>just check</code> exits 0 on a clean repo.',
+  lines:[C('just check'),ER('ERROR: fmt-check is not configured yet. Complete tasks/001-configure-project-toolchain.md first.'),CM('# … wire fmt-check, lint, typecheck, test; enable CI project-checks; fill AGENTS.md + docs/architecture.md'),C('just check'),OK('==> [just check] All verification checks passed.'),C('taskmd verify 001')]},
+ {t:'Start the first feature',sub:'then: Design stage',loc:'ctr',you:'Launch the Herdr workspace and attach; tell the worker pane what to do — or begin with the Design stage.',what:'<code>just herdr-start</code> checks it runs inside the container, creates the Reviewer’s clone, starts the Herdr server if needed and opens the worker, reviewer and monitor panes.',result:'Ready for the workflow in the next chapter.',
+  lines:[C('just herdr-start claude codex'),O('==> Creating container-local Reviewer clone at /tmp/herdr-review/my-project...'),O("Herdr workspace 'my-project' started:"),O('  worker   (claude): pane w1:p1  [/workspaces/my-project]'),O('  reviewer (codex ): pane w1:p2  [/tmp/herdr-review/my-project]'),O('  monitor  (shell ): pane w1:p3  [/workspaces/my-project]'),CM('# next: Design stage → brainstorm-spec')]}
+]};
+
+STEPPERS.maint={tabs:[
+ {id:'a',title:'A · Bump a pinned tool',note:'Example: <code>just</code> 1.59.0 → 1.60.0 (versions are illustrative). The same pattern applies to <code>taskmd</code>, <code>codex</code> and the Superpowers commit.',locs:[L('host','Your machine','💻'),L('gh','GitHub (PR + CI)','☁️')],steps:[
+  {t:'Get the new release and its SHA256',sub:'versions and sums are exact pins',loc:'host',you:'Download the release archive for each architecture and compute its checksum.',what:'Pins are exact: version <i>and</i> SHA256 per architecture. Take checksums from the archives you downloaded (or the publisher’s checksum file).',result:'You have the new version and two digests.',lines:[C('curl -fsSLO https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-unknown-linux-musl.tar.gz'),C('sha256sum just-1.60.0-x86_64-unknown-linux-musl.tar.gz'),O('<64-hex digest>  just-1.60.0-x86_64-unknown-linux-musl.tar.gz'),CM('# repeat for aarch64.  PowerShell: (Get-FileHash <file> -Algorithm SHA256).Hash.ToLower()')]},
+  {t:'Edit the ARG pins',sub:'base-image/Dockerfile',loc:'host',you:'Update the version and both digests.',what:'The Dockerfile is the single source of truth for tool versions — CI reads <code>just</code> and <code>taskmd</code> pins from these lines too.',result:'Dockerfile pins updated.',lines:[C('code base-image/Dockerfile'),O('ARG JUST_VERSION=1.60.0'),O('ARG JUST_SHA256_AMD64=<new amd64 digest>'),O('ARG JUST_SHA256_ARM64=<new arm64 digest>'),CM('# same pattern: TASKMD_*, CODEX_VERSION, SUPERPOWERS_REF (a commit SHA)')]},
+  {t:'Bump the image version',sub:'VERSION + BASE_IMAGE_TAG',loc:'host',you:'Anything under <code>base-image/</code> changed, so the version must change — in both places.',what:'<code>check-image-pin</code> fails if <code>.devcontainer/Dockerfile</code> and <code>base-image/VERSION</code> disagree; on PRs <code>check-image-version-bump</code> fails if the version did not move at all.',result:'Local template checks pass.',lines:[C('echo 0.1.2 > base-image/VERSION'),CM('# and in .devcontainer/Dockerfile:'),O('ARG BASE_IMAGE_TAG=0.1.2'),C('just check-template'),OK('==> [just check-template] All template checks passed.')]},
+  {t:'Build and smoke-test locally',sub:'before anyone else sees it',loc:'host',you:'Build the new tag and run the new tool inside it.',what:'The build script creates <code>agentic-work-base:0.1.2</code> and moves <code>latest</code>. It would refuse to overwrite an existing <code>0.1.2</code>.',result:'A working image you have tried.',lines:[C('./scripts/build-base-image.sh'),OK('==> Built agentic-work-base:0.1.2 and agentic-work-base:latest successfully.'),C('docker run --rm agentic-work-base:0.1.2 just --version'),O('just 1.60.0')]},
+  {t:'Open a pull request',sub:'CI re-checks everything',loc:'gh',you:'Push a branch and open a PR.',what:'CI runs hadolint on both Dockerfiles, <code>just check-template</code> with pinned tools, the VERSION-bump guard, and (because <code>base-image/</code> changed) builds the whole image from scratch and tests it.',result:'All checks green.',lines:[C('git switch -c chore/bump-just && git commit -am "chore(base-image): bump just to 1.60.0" && git push -u origin HEAD'),CM('# CI: hadolint ×2 · just check-template · version-bump guard · image smoke build'),OK('All checks have passed')]},
+  {t:'Merge — then roll out',sub:'projects adopt it deliberately',loc:'gh',you:'Merge the PR (from your host, you are the merge gate). Then update projects at your own pace.',what:'The template now has the new version. Each machine gets the tag when it runs the build script, and each project moves when it bumps its own <code>BASE_IMAGE_TAG</code> (flow C).',result:'Template updated; projects unchanged until they opt in.',lines:[C('gh pr merge --squash'),CM('# next: flow C — roll the new image out to a project')]}
+ ]},
+ {id:'b',title:'B · Handle a Dependabot PR',note:'Two kinds of PR arrive weekly: SHA bumps for GitHub Actions, and digest bumps for the Ubuntu base image.',locs:[L('gh','GitHub','☁️'),L('host','Your machine','💻')],steps:[
+  {t:'Dependabot opens PRs',sub:'weekly',loc:'gh',you:'Nothing yet — just watch for the PRs.',what:'<code>.github/dependabot.yml</code> watches <code>github-actions</code> and the <code>docker</code> ecosystem in <code>/base-image</code> only (<code>.devcontainer</code> builds from a local image, which Dependabot cannot resolve).',result:'One or two PRs.',lines:[O('chore(ci): bump actions/checkout from 7.0.1 to 7.0.2'),O('chore(base-image): bump ubuntu 24.04@sha256:5621… → 24.04@sha256:ab12…')]},
+  {t:'CI judges them',sub:'one passes, one needs help',loc:'gh',you:'Merge the Actions-only PR once green. Read the failure on the base-image PR.',what:'An Actions bump changes no image, so it goes green. A base-image bump changes <code>base-image/Dockerfile</code> without a <code>VERSION</code> bump, so the guard fails — on purpose.',result:'You know exactly what to fix.',lines:[OK('✓ chore(ci): bump actions/checkout — all checks passed'),ER('ERROR: base-image/ changed without a base-image/VERSION bump:'),O('  base-image/Dockerfile'),O('Bump base-image/VERSION and BASE_IMAGE_TAG in .devcontainer/Dockerfile (see ADR-0004).')]},
+  {t:'Add the version bump',sub:'one extra commit on the PR',loc:'host',you:'Check out the PR branch, bump both version lines, push.',what:'The image content changed (new base digest), so it gets a new immutable version.',result:'PR updated.',lines:[C('gh pr checkout 12'),C('echo 0.1.2 > base-image/VERSION'),CM('# and .devcontainer/Dockerfile → ARG BASE_IMAGE_TAG=0.1.2'),C('git commit -am "chore(base-image): bump version to 0.1.2" && git push')]},
+  {t:'Green → merge',sub:'including the image smoke build',loc:'gh',you:'Merge when every check, including the full image build, is green.',what:'The smoke build proves the new base still produces a working image with all tools.',result:'Merged.',lines:[OK('✓ Template & Tooling Checks'),OK('✓ Build and verify agentic-work-base'),C('gh pr merge 12 --squash')]},
+  {t:'Build the new tag locally',sub:'then roll out (flow C)',loc:'host',you:'Run the build script on every machine that should use the new version.',what:'Image tags exist per machine. Until you build <code>0.1.2</code>, a project pinned to it cannot build.',result:'The new tag is available locally.',lines:[C('git pull && ./scripts/build-base-image.sh'),OK('==> Built agentic-work-base:0.1.2 and agentic-work-base:latest successfully.')]}
+ ]},
+ {id:'c',title:'C · Roll an image out to a project',note:'Projects move to a new base image on purpose, one at a time. Your logins live in per-project volumes and survive the rebuild.',locs:[L('host','Your machine','💻'),L('ctr','Dev container','📦')],steps:[
+  {t:'Build the new image',sub:'once per machine',loc:'host',you:'Run the build script from the template checkout.',what:'Creates the version tag (it refuses to overwrite an existing one).',result:'<code>agentic-work-base:0.1.2</code> exists locally.',lines:[C('.\\scripts\\build-base-image.ps1'),OK('==> Built agentic-work-base:0.1.2 and agentic-work-base:latest successfully.')]},
+  {t:'Bump the project’s pin',sub:'.devcontainer/Dockerfile',loc:'host',you:'Change <code>BASE_IMAGE_TAG</code> in the project repo.',what:'The pin is what makes rebuilds reproducible: other projects keep their old tag until you change theirs.',result:'Project points at the new version.',lines:[C('code .devcontainer/Dockerfile'),O('ARG BASE_IMAGE_TAG=0.1.2')]},
+  {t:'Rebuild the container',sub:'logins are kept',loc:'ctr',you:'Run “Dev Containers: Rebuild Container”.',what:'The container is recreated from the new image; <code>post-create</code> runs again. The per-project volumes are re-attached, so no new logins are needed.',result:'A fresh sandbox on the new image.',lines:[CM('# VS Code: "Dev Containers: Rebuild Container"'),O('==> [agent-container-init] Wiring global curated Superpowers skills...'),OK('AgenticWork DevContainer Ready'),CM('# volumes persist → still logged in')]},
+  {t:'Verify and commit',sub:'the gate decides',loc:'ctr',you:'Run the gate, then commit the pin.',what:'If the new image broke something in your toolchain, <code>just check</code> shows it before the bump reaches <code>main</code>.',result:'Project upgraded.',lines:[C('just check'),OK('==> [just check] All verification checks passed.'),C('git commit -am "chore: use base image 0.1.2"')]}
+ ]},
+ {id:'d',title:'D · Pull template improvements in (manual)',note:'Recommended manual procedure — the template has no automatic sync, and GitHub template repos do not track updates.',locs:[L('gh','Template repo','☁️'),L('host','Your machine','💻'),L('ctr','Dev container','📦')],steps:[
+  {t:'Add the template as a remote',sub:'once per project',loc:'gh',you:'Register the template and fetch it.',what:'This only downloads the template’s history; nothing in your project changes yet.',result:'<code>template/main</code> is available locally.',lines:[C('git remote add template https://github.com/mLuca/AgenticWork_Base.git'),C('git fetch template'),O('* [new branch]      main       -> template/main')]},
+  {t:'See what changed',sub:'template-owned paths only',loc:'host',you:'Diff just the paths the template owns.',what:'Skills, hooks and scripts are template-owned. Do <b>not</b> blindly take <code>AGENTS.md</code>, <code>docs/</code>, <code>tasks/</code> or your <code>justfile</code>’s real checks.',result:'You know which files to take.',lines:[C('git diff HEAD template/main -- .agents/skills .githooks scripts base-image'),CM('# read every hunk')]},
+  {t:'Apply selected paths',sub:'overwrite, then review',loc:'host',you:'Check out only the paths you want; merge by hand anything you customised.',what:'<code>git checkout template/main -- &lt;paths&gt;</code> overwrites those paths with the template’s version and stages them, so you can inspect the result before committing.',result:'Staged, reviewable changes.',lines:[C('git checkout template/main -- .agents/skills .githooks'),CM('# files you customised (justfile, AGENTS.md): merge by hand'),C('git diff --staged')]},
+  {t:'Check and commit',sub:'inside the sandbox',loc:'ctr',you:'Run the gate; if <code>base-image/</code> changed, also follow flow C.',what:'The same deterministic gate that guards every task guards this sync.',result:'Project carries the template improvements.',lines:[C('just check'),OK('==> [just check] All verification checks passed.'),C('git commit -m "chore: sync workflow files from template"')]}
+ ]}
+]};
+
+(function(){
+  const np=$('[data-stepper="newproject"]');if(np)buildStepper(np,STEPPERS.newproject,{autoplay:true});
+  const mh=$('[data-stepper="maint"]'),tabs=$('#maint-tabs');
+  if(mh&&tabs){
+    const note=h('p',{class:'muted reveal in'});mh.before(note);
+    STEPPERS.maint.tabs.forEach((t,i)=>{const b=h('button',{class:'tab',type:'button',role:'tab',text:t.title,'aria-selected':String(i===0)});b.addEventListener('click',()=>pick(i,true));tabs.append(b);});
+    function pick(i,auto){$$('.tab',tabs).forEach((b,k)=>b.setAttribute('aria-selected',String(k===i)));const t=STEPPERS.maint.tabs[i];note.innerHTML=t.note;buildStepper(mh,t,{autoplay:!!auto});}
+    pick(0,false);
+  }
+})();
+
+/* ---------- pipeline (workflow stages) ---------- */
+const STAGES=[
+ {id:'design',no:'Stage 1',title:'Design',small:'Agree what to build',tone:'docs',who:'You, with any agent',skills:['brainstorm-spec','Superpowers: brainstorming'],out:'<code>docs/specs/NNNN-slug.md</code> (+ a <code>Proposed</code> ADR if architectural)',gate:'<b>Gate 1.</b> You approve the spec (and any ADR). No tasks and no code before that — it is a HARD-GATE in the skill.',
+  steps:['Load context: <code>docs/architecture.md</code>, ADR filenames, related specs.','Ask targeted questions about goals, non-goals, constraints and failure modes; offer at least two options when trade-offs exist.','Write the spec from <code>docs/specs/0000-template.md</code>: problem, goals, non-goals, design, edge cases, ADR impact, acceptance criteria, verification plan.','If it adds a dependency, storage model or API boundary — or reverses a decision — draft an ADR.','Show you a short summary with file paths and ask for approval.'],
+  cmds:['# in any agent session','Run brainstorm-spec for "token parser"','# → docs/specs/0007-token-parser.md','# → docs/adr/0006-… (Proposed)']},
+ {id:'plan',no:'Stage 2',title:'Plan',small:'Split into atomic tasks',tone:'task',who:'You, with any agent',skills:['plan-tasks'],out:'Task files in <code>tasks/</code> with dependencies and <code>touches</code>',gate:'<b>Gate 2.</b> You approve the task list, graph and tracks before any Worker starts.',
+  steps:['Inspect the backlog and get the next id.','Decompose the approved spec into tasks of roughly 15–60 minutes, each with <code>dependencies</code> (ids) and accurate <code>touches</code> paths.','Create <code>NNN-slug.md</code> files: Spec Reference, Context &amp; Scope, Acceptance Criteria, Verification (and a <code>verify:</code> block).','Validate, draw the dependency graph and compute parallel tracks.','Present list, graph and tracks for approval.'],
+  cmds:['taskmd list && taskmd next-id','taskmd validate','taskmd graph --format ascii','taskmd tracks']},
+ {id:'exec',no:'Stage 3',title:'Execute',small:'Worker builds it',tone:'agent',who:'Worker agent (worker pane)',skills:['work-task','test-driven-development','systematic-debugging','verification-before-completion','receiving-code-review','using-git-worktrees'],out:'Commits on <code>task/&lt;id&gt;-&lt;slug&gt;</code> and a <code>[HANDOFF:REVIEW]</code> message',gate:'HARD-GATEs: never work on <code>main</code>; never hand off without a fresh <code>just check</code> exit 0; no silent scope creep (log extra ideas as new <code>pending</code> tasks).',
+  steps:['Claim: <code>taskmd next</code>, create branch <code>task/&lt;id&gt;-&lt;slug&gt;</code>, set <code>in-progress</code>, log the claim.','Implement test-first; keep the diff inside the acceptance criteria and <code>touches</code>; update architecture or add an ADR if structure changed.','Run <code>just check</code> (and <code>taskmd verify</code>) — exit code 0.','Hand off: set <code>in-review</code>, log <code>Round N/3</code>, <b>commit <code>tasks/</code></b>, then message the Reviewer with commit SHA and Worker-tree path.','On a verdict: commit <code>tasks/</code> immediately; fix and re-hand-off, or stop.'],
+  cmds:['taskmd next','git switch -c task/002-token-parser','taskmd set 002 --status in-progress','just check','git add tasks/ && git commit -m "chore(tasks): hand off task 002 (round 1/3)"']},
+ {id:'review',no:'Stage 4',title:'Review',small:'Reviewer checks it',tone:'auto',who:'Reviewer agent (reviewer pane) — ideally a different CLI or model',skills:['review-task'],out:'A verdict in the worklog, the <code>approved</code> tag, or an escalation',gate:'HARD-GATEs: at most 3 rounds; block only on real defects; never edit production code; never mark a task <code>completed</code>.',
+  steps:['Gather independent evidence: task state through <code>taskmd -d</code>, code at the handoff commit in the clone, spec and ADRs.','Stage 1: does it satisfy every acceptance criterion and stay in scope?','Stage 2: architecture and ADRs, test rigor, correctness and safety, documentation sync — and run <code>just check</code> yourself.','Classify findings as BLOCKING or NON-BLOCKING.','Verdict: <b>A</b> approved (add tag <code>approved</code>, stay <code>in-review</code>) · <b>B</b> changes requested (round &lt; 3) · <b>C</b> round 3 failed (<code>blocked</code> + <code>[ESCALATE:BLOCKED]</code>).'],
+  cmds:['taskmd -d "$WORKER_REPO_ROOT/tasks" worklog 002','cd "$REVIEW_CLONE" && git checkout --detach <sha>','just check && taskmd verify 002','taskmd -d "$WORKER_REPO_ROOT/tasks" set 002 --add-tag approved']},
+ {id:'merge',no:'Stage 5',title:'Merge',small:'You decide',tone:'human',who:'You',skills:['finishing-a-development-branch (if you ask for it)'],out:'Task <code>completed</code> and dependent tasks unblocked',gate:'<b>Gate 3.</b> Only you merge. The task is not “done” — and dependents stay blocked — until you do.',
+  steps:['Look at the approved branch or PR (the task shows <code>in-review</code> + tag <code>approved</code>).','Confirm CI is green.','Merge to <code>main</code> from your host.','Mark the task <code>completed</code>; dependent tasks unblock.','Pick the next task (<code>taskmd next</code>) — or let the Worker do it.'],
+  cmds:['git switch main && git pull','taskmd set 002 --status completed','taskmd next']}
+];
+const GATES=[{t:'you approve\nthe spec',human:true},{t:'you approve\nthe task list',human:true},{t:'handoff\n≤ 3 rounds',human:false},{t:'approved\nby Reviewer',human:false}];
+function buildPipeline(host){
+  host.innerHTML='';
+  const pipe=h('div',{class:'pipe',role:'tablist'}),card=h('div',{class:'stagecard'});host.append(pipe,card);
+  const btns=[],gates=[];let cur=0,timer=null,user=false;
+  STAGES.forEach((s,i)=>{
+    const b=h('button',{class:'st t-'+s.tone,type:'button',role:'tab'},h('div',{class:'no',text:s.no}),h('b',{text:s.title}),h('small',{text:s.small}));
+    b.addEventListener('click',()=>{user=true;stop();select(i);});btns.push(b);pipe.append(b);
+    if(i<STAGES.length-1){const g=h('div',{class:'gate'+(GATES[i].human?'':' auto')},h('span',{html:esc(GATES[i].t).replace(/\n/g,'<br>')}));gates.push(g);pipe.append(g);}
+  });
+  function select(i){
+    cur=i;const s=STAGES[i];
+    btns.forEach((b,k)=>{b.classList.toggle('act',k===i);b.setAttribute('aria-selected',String(k===i));});
+    gates.forEach((g,k)=>g.classList.toggle('lit',k<i));
+    card.className='stagecard t-'+s.tone;card.style.setProperty('--tone',getComputedStyle(btns[i]).getPropertyValue('--tone'));
+    card.innerHTML='';
+    card.append(h('h3',{text:s.no+' · '+s.title}),
+      h('div',{class:'meta'},h('span',{class:'chip t-'+s.tone,text:s.who}),...s.skills.map(k=>h('span',{class:'chip t-skill',text:k}))),
+      h('div',{},h('h5',{text:'What happens'}),h('ol',{class:'ol-steps',html:s.steps.map(x=>'<li>'+x+'</li>').join('')})),
+      h('div',{},h('h5',{text:'You will see commands like'}),h('pre',{class:'code',html:s.cmds.map(c=>c.startsWith('#')?'<span class="c">'+esc(c)+'</span>':esc(c)).join('\n')}),h('h5',{text:'Produces'}),h('p',{html:s.out}),h('h5',{text:'Gate / guard'}),h('p',{html:s.gate})));
+  }
+  function stop(){if(timer){clearInterval(timer);timer=null;}}
+  function start(){stop();if(motionOff()||user)return;timer=setInterval(()=>select((cur+1)%STAGES.length),5200);}
+  pipe.addEventListener('mouseenter',stop);pipe.addEventListener('mouseleave',start);
+  select(0);
+  whenVisible(host,start,.5);
+  document.addEventListener('motionchange',()=>{if(motionOff())stop();});
+}
+
+/* ---------- Worker <-> Reviewer sequence player ---------- */
+const LANES=[
+ {id:'H',l1:'You',l2:'gates & merge',tone:'human'},
+ {id:'W',l1:'Worker agent',l2:'worker pane',tone:'agent'},
+ {id:'T',l1:'Worker tree',l2:'branch · tasks/ (state)',tone:'repo'},
+ {id:'B',l1:'Herdr',l2:'message bus',tone:'ctr'},
+ {id:'R',l1:'Reviewer agent',l2:'reviewer pane',tone:'agent'},
+ {id:'C',l1:'Reviewer clone',l2:'committed code only',tone:'docs'}];
+const SHA=['a1f3c9e','7be42d0','c04d1aa'],BR='task/002-token-parser',WTD='"$WORKER_REPO_ROOT/tasks"';
+const ST_ENV='task=002 branch='+BR;
+const claim=()=>[
+ {from:'H',to:'W',label:'“Run work-task”',title:'You start the Worker',text:'In the worker pane you say: “Run work-task on the next task.” That single prompt is all you type — the skill (a Markdown runbook in <code>.agents/skills/</code>) drives the rest.',cmds:['# in the worker pane (a prompt, not a shell command)','Run work-task on the next task']},
+ {from:'W',to:'T',label:'claim · branch · in-progress',title:'The Worker claims a task',text:'It takes the highest-priority unblocked task, creates a task branch, sets the status and logs the claim. All of this happens in the <b>Worker tree</b> — the only place task state is edited.',cmds:['taskmd next','git switch -c '+BR,'taskmd set 002 --status in-progress','taskmd worklog 002 --add "Worker (claude) claimed task on branch '+BR+'"'],s:{status:'in-progress',branch:BR,log:'Worker claimed task on '+BR}}];
+const tdd=n=>({on:'W',label:n===1?'TDD: red → green → refactor':'fix BLOCKING items (TDD)',title:n===1?'Implement with strict TDD':'Fix the blocking items',text:n===1?'Following the <b>test-driven-development</b> skill: a failing test first, then the minimal code, then refactor. The diff stays inside the task’s acceptance criteria and <code>touches</code>.':'The Worker reads every blocking item, pushes back with evidence if one contradicts the spec, and fixes the rest test-first.',cmds:n===1?['# red: failing test first, watch it fail for the right reason','# green: minimal code, then refactor','git commit -m "feat(parser): tokenize input"']:['# one failing test per BLOCKING item, then the fix','git commit -m "fix(parser): report line and column"'],s:{commit:n===1?'feat(parser): tokenize input':'fix(parser): line and column in errors'}});
+const gateStep=()=>({on:'W',label:'just check ✓ (exit 0)',title:'The deterministic gate',text:'The Worker must <b>freshly</b> run <code>just check</code> and see exit code 0. Memory or an earlier run does not count.',cmds:['just check','echo $?   # 0']});
+const handoff=n=>[
+ {from:'W',to:'T',label:'in-review · log · commit tasks/',title:'Record the handoff — and commit it',text:'The Reviewer works from a clone that only sees <b>commits</b>. So the Worker records the handoff in the task file and worklog and <b>commits <code>tasks/</code></b> before it sends any message.',cmds:['taskmd set 002 --status in-review','taskmd worklog 002 --add "Worker (Round '+n+'/3): branch='+BR+', just check passed, handed off to Reviewer"','git add tasks/','git commit -m "chore(tasks): hand off task 002 for review (round '+n+'/3)"','git rev-parse HEAD   # '+SHA[n-1]],s:{status:'in-review',round:n,log:'Worker (Round '+n+'/3): handed off',commit:'chore(tasks): hand off (round '+n+'/3)',unc:false}},
+ {from:'W',to:'R',via:'B',label:'[HANDOFF:REVIEW] round '+n+'/3',title:'Handoff message through Herdr',text:'<code>agent wait</code> makes sure the Reviewer is ready; <code>agent prompt</code> types the message safely. It carries the task, branch, <b>commit SHA</b>, round and the <b>Worker-tree path</b> — details stay in files, not in the message.',cmds:['herdr agent wait "$REVIEWER_PANE_ID" --until idle --until done --timeout 300000','herdr agent prompt "$REVIEWER_PANE_ID" "[HANDOFF:REVIEW] '+ST_ENV+' commit='+SHA[n-1]+' round='+n+'/3 worktree=$WORKER_REPO_ROOT — Please activate the review-task skill …"']}];
+const reviewSteps=(n,verdict,brief)=>{
+ const sha=SHA[n-1],out=[];
+ if(!brief){
+  out.push({from:'R',to:'T',label:'taskmd -d …/tasks (read state)',title:'Reviewer reads the task state',text:'Task state lives in the <b>Worker tree</b>, so the Reviewer reads status and worklog — including the round number — through <code>taskmd -d</code>. Reading it from its own clone would show stale or missing data.',cmds:['taskmd -d '+WTD+' worklog 002','cat "$WORKER_REPO_ROOT"/tasks/002-*.md']});
+  out.push({from:'R',to:'C',label:'fetch · checkout --detach sha',title:'Reviewer gets the committed code',text:'The clone is a plain <code>git clone</code> of the Worker tree, so it sees exactly the commit named in the handoff — nothing uncommitted, nothing the Worker is still editing.',cmds:['cd "$REVIEW_CLONE"','git fetch --prune origin','git checkout --detach '+sha,'git diff origin/main...HEAD'],s:{clone:sha}});
+  out.push({on:'C',label:'just check · taskmd verify',title:'Independent verification',text:'The gate is run again in the clone. The Reviewer never trusts the Worker’s summary.',cmds:['just check','taskmd verify 002']});
+  out.push({on:'R',label:'Stage 1 spec · Stage 2 quality',title:'Two-stage review',text:'Stage 1: does the change satisfy every acceptance criterion and stay in scope? Stage 2: architecture and ADRs, test rigor, correctness and safety, documentation sync. Findings are classed BLOCKING or NON-BLOCKING.',cmds:['# BLOCKING: must fix before approval','# NON-BLOCKING: optional polish']});
+ }else{
+  out.push({on:'R',label:'review as in round 1',title:'Same review steps as round 1',text:'Read state through <code>taskmd -d</code>, check out the new commit in the clone, run the gate, review in two stages. (Abbreviated here.)',cmds:['cd "$REVIEW_CLONE" && git fetch --prune origin && git checkout --detach '+sha,'just check && taskmd verify 002'],s:{clone:sha}});
+ }
+ if(verdict==='A'){
+  out.push({from:'R',to:'T',label:'worklog + tag approved',title:'Verdict goes into the Worker tree',text:'The Reviewer writes its verdict where the task state lives. The task stays <code>in-review</code> with an <code>approved</code> tag — it is <b>not</b> marked completed, so dependents stay blocked until you merge.',cmds:['taskmd -d '+WTD+' worklog 002 --add "Reviewer (Round '+n+'/3): approved, 0 blocking"','taskmd -d '+WTD+' set 002 --add-tag approved'],s:{tag:'approved',log:'Reviewer (Round '+n+'/3): approved, 0 blocking',unc:true,verdict:'ok'}});
+  out.push({from:'R',to:'W',via:'B',label:'[REVIEW:APPROVED]',title:'Reviewer tells the Worker',text:'The Worker now knows to commit the verdict and stop.',cmds:['herdr agent wait "$WORKER_PANE_ID" --until idle --until done','herdr agent prompt "$WORKER_PANE_ID" "[REVIEW:APPROVED] '+ST_ENV+' round='+n+'/3 — Verdict recorded in your tree; please commit tasks/. Ready for human merge."']});
+ }else if(verdict==='B'){
+  out.push({from:'R',to:'T',label:'worklog: BLOCKING items',title:'Blocking items go into the Worker tree',text:'One worklog entry per round: the numbered BLOCKING list. The status stays <code>in-review</code> (or returns to <code>in-progress</code>).',cmds:['taskmd -d '+WTD+' worklog 002 --add "Reviewer (Round '+n+'/3): 2 BLOCKING — 1) errors lack line/column  2) no test for empty input"'],s:{log:'Reviewer (Round '+n+'/3): 2 BLOCKING items',unc:true,verdict:'bad'}});
+  out.push({from:'R',to:'W',via:'B',label:'[REVIEW:CHANGES_REQUESTED]',title:'Reviewer asks for changes',text:'Round '+n+' of 3 is used up. The Worker must fix and hand off again.',cmds:['herdr agent wait "$WORKER_PANE_ID" --until idle --until done','herdr agent prompt "$WORKER_PANE_ID" "[REVIEW:CHANGES_REQUESTED] '+ST_ENV+' round='+n+'/3 — Blocking items are in the worklog; please commit tasks/, fix, re-run just check, commit and re-handoff."']});
+ }else{
+  out.push({from:'R',to:'T',label:'status blocked + summary',title:'The circuit breaker trips',text:'Blocking issues remain after round 3. The single Round 3 worklog entry carries the deadlock summary, and the task becomes <code>blocked</code>.',cmds:['taskmd -d '+WTD+' worklog 002 --add "Reviewer (Round 3/3): unresolved — spec §5 and implementation disagree on the error format"','taskmd -d '+WTD+' set 002 --status blocked'],s:{status:'blocked',log:'Reviewer (Round 3/3): unresolved — deadlock',unc:true,verdict:'bad'}});
+  out.push({from:'R',to:'W',via:'B',label:'[ESCALATE:BLOCKED]',title:'Escalate to the Worker …',text:'The Worker commits the <code>blocked</code> status and worklog, then stops — it does not keep iterating without you.',cmds:['herdr agent prompt "$WORKER_PANE_ID" "[ESCALATE:BLOCKED] '+ST_ENV+' round=3/3 — Max review rounds reached. Worker: commit tasks/ and stop. Human decision required."']});
+  out.push({from:'R',to:'H',label:'[ESCALATE:BLOCKED] → you',title:'… and to you',text:'The same message goes to the Captain/User pane. Only a human can decide what happens next.',cmds:['# same message to the Captain/User pane']});
+ }
+ return out;
+};
+const commitVerdict=(n,blocked)=>({from:'W',to:'T',label:blocked?'commit blocked state · stop':'commit the verdict',title:'The Worker commits the verdict',text:'The Reviewer’s notes are <b>uncommitted changes in the Worker tree</b>. The Worker commits <code>tasks/</code> right away so they cannot be lost or overwritten.'+(blocked?' It then stops.':''),cmds:['git add tasks/','git commit -m "chore(tasks): record review round '+n+' verdict for task 002"'],s:{unc:false,commit:'chore(tasks): record round '+n+' verdict'}});
+const mergeStep=()=>({from:'H',to:'T',label:'merge → status completed',title:'You merge — only now it is done',text:'You review the approved branch, confirm CI is green and merge to <code>main</code>. Then — and only then — the task becomes <code>completed</code> and dependent tasks unblock.',cmds:['# review the PR, check CI is green, merge to main (on the host)','git switch main && git pull','taskmd set 002 --status completed'],s:{status:'completed',merged:true}});
+const SCEN=[
+ {id:'a',t:'Changes requested, then approved',steps:[...claim(),tdd(1),gateStep(),...handoff(1),...reviewSteps(1,'B'),commitVerdict(1),tdd(2),gateStep(),...handoff(2),...reviewSteps(2,'A'),commitVerdict(2),mergeStep()]},
+ {id:'b',t:'Approved first time',steps:[...claim(),tdd(1),gateStep(),...handoff(1),...reviewSteps(1,'A'),commitVerdict(1),mergeStep()]},
+ {id:'c',t:'Circuit breaker (3 rounds)',steps:[...claim(),tdd(1),gateStep(),...handoff(1),...reviewSteps(1,'B'),commitVerdict(1),tdd(2),gateStep(),...handoff(2),...reviewSteps(2,'B',true),commitVerdict(2),tdd(3),gateStep(),...handoff(3),...reviewSteps(3,'C',true),commitVerdict(3,true),{on:'H',label:'you decide what to change',title:'A human takes over',text:'The deadlock summary is in the worklog. You can change the spec, split the task, or overrule the Reviewer — the loop never decides this for you.',cmds:['taskmd worklog 002','# edit the spec / split the task / overrule — then set the task back to pending']}]}
+];
+function buildSeq(host){
+  host.innerHTML='';
+  const tabs=h('div',{class:'tabs',role:'tablist'}),wrap=h('div',{class:'seq'}),main=h('div',{class:'seq-main'}),scroll=h('div',{class:'seq-scroll'}),side=h('div',{class:'seq-side'});
+  const bRe=h('button',{class:'btn',type:'button',text:'⟲ Restart'}),bPrev=h('button',{class:'btn',type:'button',text:'◀'}),bPlay=h('button',{class:'btn primary',type:'button',text:'▶ Play'}),bNext=h('button',{class:'btn',type:'button',text:'▶'});
+  const sel=h('select',{class:'btn','aria-label':'Speed'},h('option',{value:'1',text:'Speed 1×'}),h('option',{value:'2',text:'Speed 2×'}),h('option',{value:'4',text:'Speed 4×'}));
+  const count=h('span',{class:'muted',style:'font-size:.85rem'}),ctrl=h('div',{class:'ctrl',style:'padding:10px 14px;border-top:1px solid var(--border)'},bRe,bPrev,bPlay,bNext,sel,h('span',{class:'sp'}),count);
+  const cap=h('div',{class:'cap'}),term=h('div',{class:'term',role:'log','aria-label':'Commands for this step'}),card=h('div',{class:'taskcard'});
+  side.append(cap,term,card);main.append(scroll,ctrl);wrap.append(main,side);host.append(tabs,wrap);
+  const laneW=190,W=laneW*6+20,headH=78,rowH=50,top0=14,lx=i=>10+laneW*(i+.5),li=id=>LANES.findIndex(l=>l.id===id);
+  let scen=SCEN[0],idx=-1,playing=false,timer=null,ttok=0,prevLog=0,svgB=null,laneEls={},headEls={},stps=[];
+  const head=h('div',{class:'seq-head',style:'position:sticky;top:0;z-index:3;background:var(--surface)'});
+  const svgH=el('svg',{viewBox:'0 0 '+W+' '+headH,class:'seq-svg','aria-hidden':'true'});head.append(svgH);
+  LANES.forEach((l,i)=>{const g=el('g',{class:'lh t-'+l.tone},svgH);el('rect',{x:lx(i)-78,y:8,width:156,height:56,rx:12},g);el('text',{x:lx(i),y:30,class:'l1'},g,l.l1);el('text',{x:lx(i),y:48,class:'l2'},g,l.l2);headEls[l.id]=g;});
+  scroll.append(head);
+  function initState(){return{status:'pending',tags:[],round:0,log:[],commits:[],branch:'—',clone:'—',unc:false,verdicts:[],merged:false};}
+  function applyS(st,s){if(!s)return;if(s.status)st.status=s.status;if(s.branch)st.branch=s.branch;if(s.round!=null)st.round=s.round;if(s.tag&&st.tags.indexOf(s.tag)<0)st.tags.push(s.tag);if(s.log)st.log.push(s.log);if(s.commit)st.commits.unshift(s.commit);if(s.unc!=null)st.unc=s.unc;if(s.clone!==undefined)st.clone=s.clone;if(s.verdict)st.verdicts.push(s.verdict);if(s.merged)st.merged=true;}
+  function drawBody(){
+    if(svgB)svgB.remove();
+    const n=scen.steps.length,H=top0+n*rowH+24;
+    svgB=el('svg',{viewBox:'0 0 '+W+' '+H,class:'seq-svg',role:'img','aria-label':'Sequence of messages between you, the Worker, the Worker tree, Herdr, the Reviewer and the Reviewer clone'});scroll.append(svgB);
+    LANES.forEach((l,i)=>{laneEls[l.id]=el('line',{x1:lx(i),x2:lx(i),y1:0,y2:H,class:'lane t-'+l.tone},svgB);});
+    stps=scen.steps.map((s,i)=>{
+      const y=top0+i*rowH+rowH/2,g=el('g',{class:'stp','data-i':i},svgB);
+      el('rect',{x:0,y:y-rowH/2,width:W,height:rowH,fill:'transparent'},g);
+      el('text',{x:6,y:y+4,class:'num'},g,String(i+1));
+      if(s.to){
+        const x1=lx(li(s.from)),x2=lx(li(s.to)),dir=x2>x1?1:-1;
+        el('line',{x1:x1,y1:y,x2:x2-dir*8,y2:y,class:'ln draw',style:'--len:'+Math.abs(x2-x1)},g);
+        el('path',{d:'M0,0 L-11,-5.5 L-11,5.5 Z',class:'hd',transform:'translate('+x2+','+y+') rotate('+(dir>0?0:180)+')'},g);
+        if(s.via)el('circle',{cx:lx(li(s.via)),cy:y,r:5.5,class:'via'},g);
+        const mx=(x1+x2)/2,tw=s.label.length*5.9+14;
+        el('rect',{x:mx-tw/2,y:y-22,width:tw,height:16,rx:8,class:'bg'},g);el('text',{x:mx,y:y-10},g,s.label);
+      }else{
+        const x=lx(li(s.on)),ag=el('g',{class:'act t-'+LANES[li(s.on)].tone},g);
+        el('rect',{x:x-92,y:y-14,width:184,height:28,rx:9},ag);el('text',{x:x,y:y+4},g,s.label);
+      }
+      g.addEventListener('click',()=>{pause();setStep(i);});
+      return g;
+    });
+  }
+  function toLines(c){return c.map(x=>x.charAt(0)==='#'?CM(x):C(x));}
+  function setStep(i){
+    idx=i;const st=initState();for(let k=0;k<=i;k++)applyS(st,scen.steps[k].s);
+    stps.forEach((g,k)=>{g.classList.toggle('done',k<i);g.classList.toggle('cur',k===i);});
+    const s=i>=0?scen.steps[i]:null,on=s?[s.from,s.to,s.via,s.on].filter(Boolean):[];
+    LANES.forEach(l=>{const a=on.indexOf(l.id)>=0;laneEls[l.id].classList.toggle('on',a);headEls[l.id].classList.toggle('on',a);});
+    if(s){
+      const who=s.to?LANES[li(s.from)].l1+' → '+LANES[li(s.to)].l1:LANES[li(s.on)].l1;
+      cap.innerHTML='<div class="who">Step '+(i+1)+' of '+scen.steps.length+' · '+esc(who)+'</div><h4>'+esc(s.title)+'</h4><p>'+s.text+'</p>';
+      const my=++ttok;typeTerm(term,toLines(s.cmds&&s.cmds.length?s.cmds:['# (no command — the agent is thinking, or you are deciding)']),()=>my!==ttok);
+      if(s.to&&!motionOff()){
+        const y=top0+i*rowH+rowH/2,x1=lx(li(s.from)),x2=lx(li(s.to)),pk=el('circle',{cx:0,cy:y,r:7,class:'packet'},svgB);
+        const kf=s.via?[{transform:'translate('+x1+'px,0)'},{transform:'translate('+lx(li(s.via))+'px,0)',offset:.5},{transform:'translate('+x2+'px,0)'}]:[{transform:'translate('+x1+'px,0)'},{transform:'translate('+x2+'px,0)'}];
+        const an=pk.animate(kf,{duration:Math.round(850/(+sel.value>2?2:1)),easing:'ease-in-out',fill:'forwards'});an.onfinish=()=>pk.remove();
+      }
+      const sc=svgB.getBoundingClientRect().height/(top0+scen.steps.length*rowH+24),yy=head.offsetHeight+(top0+i*rowH+rowH/2)*sc;
+      scroll.scrollTo({top:Math.max(0,yy-scroll.clientHeight*.55),behavior:motionOff()?'auto':'smooth'});
+    }else{
+      cap.innerHTML='<div class="who">Ready</div><h4>Pick a scenario and press Play</h4><p>Each row below is one step. The lanes show <i>where</i> it happens; the task card shows what changes in the task file. Click any row to jump to it.</p>';
+      ++ttok;term.innerHTML='';
+    }
+    renderTask(st);count.textContent=(i+1)+' / '+scen.steps.length;
+  }
+  function renderTask(st){
+    const pips=[0,1,2].map(k=>{const v=st.verdicts[k];return '<i class="'+(v?(v==='ok'?'ok':'bad'):(k<st.round?'on':''))+'"></i>';}).join('');
+    const lis=a=>a.map((x,k)=>'<li'+(a===st.log&&k===a.length-1&&a.length>prevLog?' class="new"':'')+'>'+esc(x)+'</li>').join('')||'<li class="muted">—</li>';
+    card.innerHTML='<div class="row"><b>Task 002 · Add token parser</b></div>'
+     +'<div class="row"><span class="lbl">status</span><span class="badge '+st.status+'">'+st.status+'</span>'+st.tags.map(t=>'<span class="tg">'+esc(t)+'</span>').join('')+'</div>'
+     +'<div class="row"><span class="lbl">review round</span><span class="pips">'+pips+'</span></div>'
+     +'<div class="row"><span class="lbl">branch</span><code>'+esc(st.branch)+'</code></div>'
+     +'<div class="row"><span class="lbl">clone at</span><code>'+esc(st.clone)+'</code></div>'
+     +(st.unc?'<div class="row"><span class="warnpill">⚠ verdict in the Worker tree is not committed yet</span></div>':'')
+     +'<div class="row"><span class="lbl">commits</span></div><ul>'+lis(st.commits.slice(0,4))+'</ul>'
+     +'<div class="row"><span class="lbl">worklog</span></div><ul>'+lis(st.log)+'</ul>';
+    prevLog=st.log.length;
+  }
+  const dur=()=>(motionOff()?2600:3600)/(+sel.value);
+  function tick(){if(!playing)return;if(idx>=scen.steps.length-1){pause();return;}setStep(idx+1);timer=setTimeout(tick,dur());}
+  function play(){if(idx>=scen.steps.length-1)setStep(-1);playing=true;bPlay.textContent='⏸ Pause';clearTimeout(timer);timer=setTimeout(tick,idx<0?200:dur());}
+  function pause(){playing=false;bPlay.textContent='▶ Play';clearTimeout(timer);}
+  bPlay.addEventListener('click',()=>playing?pause():play());
+  bNext.addEventListener('click',()=>{pause();setStep(Math.min(scen.steps.length-1,idx+1));});
+  bPrev.addEventListener('click',()=>{pause();setStep(Math.max(-1,idx-1));});
+  bRe.addEventListener('click',()=>{pause();setStep(-1);scroll.scrollTo({top:0});});
+  document.addEventListener('motionchange',()=>{if(motionOff())pause();});
+  function pickScen(k,autoplay){
+    pause();scen=SCEN[k];$$('.tab',tabs).forEach((b,j)=>b.setAttribute('aria-selected',String(j===k)));
+    drawBody();prevLog=0;setStep(-1);scroll.scrollTo({top:0});if(autoplay&&!motionOff())play();
+  }
+  SCEN.forEach((s,k)=>{const b=h('button',{class:'tab',type:'button',role:'tab',text:s.t});b.addEventListener('click',()=>pickScen(k,true));tabs.append(b);});
+  pickScen(0,false);
+  whenVisible(host,()=>{if(!motionOff()&&idx<0)play();},.55);
+}
+(function(){const p=$('[data-pipeline]');if(p)buildPipeline(p);const s=$('[data-seq]');if(s)buildSeq(s);})();
+
+})();
+</script>
+</body>
+</html>
