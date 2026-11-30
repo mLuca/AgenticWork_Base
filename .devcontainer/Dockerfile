@@ -8,7 +8,7 @@
 # base-image/VERSION (`just check-template` enforces this in the template; projects created
 # from the template should bump it deliberately when they adopt a newer base image).
 
-ARG BASE_IMAGE_TAG=0.1.1
+ARG BASE_IMAGE_TAG=0.2.0
 FROM agentic-work-base:${BASE_IMAGE_TAG}
 
 # ==============================================================================

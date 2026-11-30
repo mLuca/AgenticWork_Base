@@ -16,7 +16,7 @@
 
 # Pinned by OCI index digest (covers linux/amd64 and linux/arm64). Dependabot's `docker` ecosystem
 # proposes digest bumps; bump base-image/VERSION in the same PR (CI enforces this).
-FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
