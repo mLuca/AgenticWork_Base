@@ -15,6 +15,8 @@ A reusable, agent-agnostic project template and DevContainer base for structured
 
 See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0005`) for the full design rationale and security boundaries.
 
+> **New here?** Open [explainer/index.html](./explainer/index.html) in a browser for an interactive, self-contained tour: every part and how they connect, how to create a project, the Worker ↔ Reviewer workflow as an animation, and how to maintain and upgrade it. It needs no server or internet connection, and can be deleted from projects created from the template.
+
 ---
 
 ## Quick Start
