@@ -1,7 +1,7 @@
 ---
 id: "tpl-003"
 title: "Split template.just and template-ci.yml, add just init-project, and fix justfile/CI bugs"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-001", "tpl-007"]
 touches:
@@ -15,6 +15,7 @@ tags: ["template-maintenance", "adr-0007", "ci", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-02
 ---
 
 # Split `template.just` & `template-ci.yml`, Add `just init-project`, and Fix `justfile`/CI Bugs

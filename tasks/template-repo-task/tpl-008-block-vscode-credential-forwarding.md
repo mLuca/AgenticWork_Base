@@ -1,7 +1,7 @@
 ---
 id: "tpl-008"
 title: "Block VS Code git credential forwarding into agent panes and document it (ADR-0010)"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-002"]
 touches:
@@ -16,6 +16,7 @@ verify:
     run: "just check-template"
   - type: assert
     check: "Inside a pane started by just herdr-start, with GH_TOKEN/GITHUB_TOKEN removed, `git credential fill` for https://github.com returns no password while VS Code is still attached; ADR-0010 labels this in-container guard as soft and names the host-side settings (or not attaching VS Code) as the hard boundary"
+completed_at: 2026-12-02
 ---
 
 # Block VS Code Git Credential Forwarding into Agent Panes (ADR-0010)
