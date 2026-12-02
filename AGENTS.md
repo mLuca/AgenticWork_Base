@@ -87,7 +87,7 @@ Every feature task must link to its parent spec (`docs/specs/...`); small standa
 
 ## 6. Hard Guardrails
 
-* **Never push directly to `main`** and never force-push shared branches. The tracked `.githooks/pre-push` guard (activated inside the devcontainer via `GIT_CONFIG_*` env) is a soft local check for all CLIs. The hard boundary is credentials: the container holds no `Contents: write` token unless `main` has server-side protection (see ADR-0005).
+* **Never push directly to `main`** and never force-push shared branches. The tracked `.githooks/pre-push` guard (activated inside the devcontainer for repos under `/workspaces/` and `/tmp/herdr-review/` by `includeIf` rules in the base image's `/etc/gitconfig`, see ADR-0009) is a soft local check for all CLIs. The hard boundary is credentials: the container holds no `Contents: write` token unless `main` has server-side protection (see ADR-0005).
 * **Never merge PRs or delete repos** via `gh` — opening draft PRs and inspecting CI runs is fine only with a repo-scoped `GH_TOKEN` of the appropriate tier (`.env.example`), while merging to `main` is always a human gate.
 * **Never claim a task is done or ready for review** without freshly running `just check` and observing exit code 0 in the current session.
 * **Never bypass or weaken tests/linters** to make a check pass.

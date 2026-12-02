@@ -8,8 +8,10 @@
 # base-image/VERSION (`just check-template` enforces this in the template; projects created
 # from the template should bump it deliberately when they adopt a newer base image).
 
-ARG BASE_IMAGE_TAG=0.2.0
-FROM agentic-work-base:${BASE_IMAGE_TAG}
+# BASE_IMAGE names the image; switching to a published registry image later (ADR-0007) only changes it.
+ARG BASE_IMAGE=agentic-work-base
+ARG BASE_IMAGE_TAG=0.2.1
+FROM ${BASE_IMAGE}:${BASE_IMAGE_TAG}
 
 # ==============================================================================
 # Add your project's language toolchain below (keep agent tooling in base-image)

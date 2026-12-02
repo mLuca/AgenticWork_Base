@@ -19,8 +19,9 @@ Create an ADR (using `0000-template.md`) whenever you:
 * [0001-agentic-development-workflow.md](./0001-agentic-development-workflow.md) — Accepted (partially superseded by ADR-0003 and ADR-0004)
 * [0002-github-cli-isolation.md](./0002-github-cli-isolation.md) — Accepted (`GH_TOKEN` guidance partially superseded by ADR-0005)
 * [0003-strict-isolation-and-hardening.md](./0003-strict-isolation-and-hardening.md) — Accepted (partially superseded by ADR-0004, ADR-0005, and ADR-0006)
-* [0004-reviewer-clone-env-hooks-versioned-image.md](./0004-reviewer-clone-env-hooks-versioned-image.md) — Accepted (hard-boundary wording clarified by ADR-0005)
+* [0004-reviewer-clone-env-hooks-versioned-image.md](./0004-reviewer-clone-env-hooks-versioned-image.md) — Accepted (hard-boundary wording clarified by ADR-0005; §2 hook wiring superseded by ADR-0009 once accepted)
 * [0005-github-token-tiers-and-pin-automation.md](./0005-github-token-tiers-and-pin-automation.md) — Accepted
 * [0006-task-state-and-merge-completion.md](./0006-task-state-and-merge-completion.md) — Accepted
 * [0007-template-project-split-and-init.md](./0007-template-project-split-and-init.md) — Accepted
 * [0008-outbound-network-egress-and-mitigations.md](./0008-outbound-network-egress-and-mitigations.md) — Accepted
+* [0009-system-gitconfig-scoped-hooks.md](./0009-system-gitconfig-scoped-hooks.md) — Proposed (supersedes ADR-0004 §2 in part)

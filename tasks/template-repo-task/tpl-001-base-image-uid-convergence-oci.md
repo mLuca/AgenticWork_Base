@@ -1,7 +1,7 @@
 ---
 id: "tpl-001"
 title: "Fix base image UID 1000, config convergence, hadolint/bats tooling, and OCI labels"
-status: pending
+status: completed
 priority: high
 dependencies: []
 touches:
@@ -10,12 +10,17 @@ touches:
   - "scripts/build-base-image.ps1"
   - "scripts/build-base-image.sh"
   - ".github/workflows/base-image.yml"
-tags: ["template-maintenance", "base-image", "adr-0007"]
+  - ".githooks/pre-push"
+  - "docs/adr/"
+  - "AGENTS.md"
+  - "README.md"
+tags: ["template-maintenance", "base-image", "adr-0007", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: assert
     check: "The base-image.yml CI job on this task's PR builds 0.2.1 via scripts/build-base-image.sh and passes its image assertions (dev UID/GID 1000, no ubuntu user, hadolint + bats present, OCI revision/version labels, /etc/gitconfig hooksPath includeIf rules)"
+completed_at: 2026-12-02
 ---
 
 # Fix Base Image UID 1000, Config Convergence, Tooling, and OCI Labels
