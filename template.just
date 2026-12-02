@@ -1,0 +1,161 @@
+# ==============================================================================
+# Template-only recipes (AgenticWork_Base itself; see ADR-0007)
+# ==============================================================================
+# Loaded from `justfile` via `import? 'template.just'`. `just init-project` deletes this file in a
+# derived project, which turns the import into a silent no-op.
+
+# Run checks on the template infrastructure itself (the verification gate of AgenticWork_Base)
+check-template: validate-tasks lint-shell validate-json hadolint check-image-pin check-ci-pins
+    @echo "==> [just check-template] All template checks passed."
+
+# Lint both Dockerfiles with hadolint
+hadolint:
+    @command -v hadolint >/dev/null 2>&1 || { echo "ERROR: hadolint not found in PATH (run inside devcontainer)." >&2; exit 1; }
+    hadolint base-image/Dockerfile .devcontainer/Dockerfile
+
+# Ensure .devcontainer/Dockerfile pins the same base image version that base-image/VERSION builds
+check-image-pin:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    built="$(tr -d '[:space:]' < base-image/VERSION)"
+    pinned="$(sed -n 's/^ARG BASE_IMAGE_TAG=//p' .devcontainer/Dockerfile | head -n 1)"
+    if [ "${built}" != "${pinned}" ]; then
+        echo "ERROR: .devcontainer/Dockerfile pins BASE_IMAGE_TAG='${pinned}' but base-image/VERSION is '${built}'." >&2
+        exit 1
+    fi
+
+# ci.yml carries its own copy of the pins because derived projects no longer have base-image/.
+# Ensure the just/taskmd pins in .github/workflows/ci.yml match the ARG pins in base-image/Dockerfile
+check-ci-pins:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    status=0
+    for name in JUST_VERSION JUST_SHA256_AMD64 TASKMD_VERSION TASKMD_SHA256_AMD64; do
+        image="$(sed -n "s/^ARG ${name}=//p" base-image/Dockerfile | head -n 1)"
+        ci="$(sed -n "s/^ *${name}: *\"\{0,1\}\([^\"]*\)\"\{0,1\} *$/\1/p" .github/workflows/ci.yml | head -n 1)"
+        if [ -z "${image}" ] || [ "${image}" != "${ci}" ]; then
+            echo "ERROR: ${name} is '${ci}' in .github/workflows/ci.yml but '${image}' in base-image/Dockerfile." >&2
+            status=1
+        fi
+    done
+    exit "${status}"
+
+# CI passes the PR's base tip or the pre-push commit; locally the default compares against the merge-base with origin/main.
+# Fail if base-image/ changed since <base> without a strictly increasing base-image/VERSION (`sort -V`)
+check-image-version-bump base="origin/main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base={{quote(base)}}
+    ref="$(git merge-base "${base}" HEAD 2>/dev/null || echo "${base}")"
+    changed="$(git diff --name-only "${ref}" HEAD -- base-image)"
+    [ -n "${changed}" ] || { echo "base-image/ unchanged since ${ref}."; exit 0; }
+    old="$(git show "${ref}:base-image/VERSION" 2>/dev/null | tr -d '[:space:]' || true)"
+    new="$(tr -d '[:space:]' < base-image/VERSION)"
+    if [ -z "${old}" ]; then
+        echo "base-image/VERSION is new (${new}); nothing to compare against."
+        exit 0
+    fi
+    highest="$(printf '%s\n%s\n' "${old}" "${new}" | sort -V | tail -n 1)"
+    if [ "${new}" = "${old}" ] || [ "${highest}" != "${new}" ]; then
+        echo "ERROR: base-image/ changed but base-image/VERSION did not strictly increase (${old} -> ${new}):" >&2
+        echo "${changed}" | sed 's/^/  /' >&2
+        echo "Bump base-image/VERSION and BASE_IMAGE_TAG in .devcontainer/Dockerfile (see ADR-0004)." >&2
+        exit 1
+    fi
+    echo "base-image/VERSION bumped ${old} -> ${new}."
+
+# ------------------------------------------------------------------------------
+# Template-scoped taskmd dispatch: tasks/001 stays pending in this repo forever (it exists for
+# derived projects), so plain `just next` / `just tracks` would always recommend it first.
+# ------------------------------------------------------------------------------
+
+# Recommend the next unblocked template-maintenance (tpl-*) task
+next-template:
+    taskmd next --filter tag=template-maintenance
+
+# Show conflict-free parallel tracks for template-maintenance (tpl-*) tasks only
+tracks-template:
+    taskmd tracks --filter tag=template-maintenance
+
+# ------------------------------------------------------------------------------
+# Derived-project initialization (run as the first step of tasks/001)
+# ------------------------------------------------------------------------------
+
+# Strip template-only files from a project created from AgenticWork_Base (delete-only, ADR-0007)
+init-project:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ ! -f .agentic-template ]; then
+        echo "ERROR: .agentic-template marker not found; this project is already initialized (or not a template copy)." >&2
+        exit 1
+    fi
+    origin="$(git remote get-url origin 2>/dev/null || true)"
+    if printf '%s\n' "${origin}" | grep -Eiq '(^|[/:])AgenticWork_Base(\.git)?/?$'; then
+        echo "ERROR: origin is '${origin}': refusing to strip the AgenticWork_Base template itself." >&2
+        exit 1
+    fi
+    tag="$(sed -n 's/^ARG BASE_IMAGE_TAG=//p' .devcontainer/Dockerfile | head -n 1)"
+    [ -n "${tag}" ] || { echo "ERROR: could not read ARG BASE_IMAGE_TAG from .devcontainer/Dockerfile." >&2; exit 1; }
+    project="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"
+
+    echo "==> Removing template-only paths..."
+    for path in \
+        base-image \
+        .github/workflows/template-ci.yml \
+        .github/workflows/base-image.yml \
+        scripts/build-base-image.sh \
+        scripts/build-base-image.ps1 \
+        explainer \
+        docs/reviews \
+        tasks/template-repo-task \
+        tasks/.worklogs; do
+        if [ -e "${path}" ]; then
+            rm -rf -- "${path}"
+            echo "    removed ${path}"
+        fi
+    done
+
+    echo "==> Rewriting .github/dependabot.yml (github-actions only)..."
+    cat > .github/dependabot.yml <<'EOF'
+    version: 2
+
+    # Proposes SHA bumps for the pinned GitHub Actions. The base image is built from
+    # AgenticWork_Base at the tag pinned by BASE_IMAGE_TAG in .devcontainer/Dockerfile.
+    updates:
+      - package-ecosystem: "github-actions"
+        directory: "/"
+        schedule:
+          interval: "weekly"
+        commit-message:
+          prefix: "chore(ci)"
+    EOF
+
+    echo "==> Writing README.md stub..."
+    cat > README.md <<EOF
+    # ${project}
+
+    > TODO (Task 001): describe what this project does.
+
+    ## Getting Started
+
+    This project runs inside the AgenticWork DevContainer, built \`FROM agentic-work-base:${tag}\`.
+    On a fresh machine, build that base image once from the template repository at the pinned tag:
+
+    \`\`\`bash
+    git clone --branch base-image/v${tag} --depth 1 https://github.com/mLuca/AgenticWork_Base.git
+    cd AgenticWork_Base && ./scripts/build-base-image.sh   # or scripts/build-base-image.ps1 on Windows
+    \`\`\`
+
+    Then open this repository in its DevContainer and run \`just check\`.
+
+    ## Workflow
+
+    See [AGENTS.md](./AGENTS.md), [docs/architecture.md](./docs/architecture.md), and the ADRs in
+    [docs/adr/](./docs/adr/). Start with [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md).
+    EOF
+
+    # Last: once these are gone the template recipes (and this guard) disappear for good.
+    rm -f -- template.just .agentic-template
+    echo "    removed template.just"
+    echo "    removed .agentic-template"
+    echo "==> Done. Review with 'git status', then commit (e.g. 'chore: initialize project from AgenticWork_Base')."

@@ -25,6 +25,7 @@ jobs:
   smoke-build:
     name: Build and verify agentic-work-base
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,7 +106,40 @@ jobs:
           echo "All image invariants hold."
           EOF
 
+      - name: Smoke-test herdr workspace create and the jq pane-ID paths used by scripts/herdr-start.sh
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: |
+          docker run --rm -i -e TERM=xterm "${IMAGE}" bash -euo pipefail <<'EOF'
+          fail() { echo "FAIL: $*" >&2; exit 1; }
+          mkdir -p /tmp/herdr-smoke && cd /tmp/herdr-smoke
+          nohup herdr server >/dev/null 2>&1 &
+          for _ in $(seq 1 50); do herdr workspace list >/dev/null 2>&1 && break; sleep 0.2; done
+          herdr workspace list >/dev/null 2>&1 || fail "herdr server did not start"
+
+          # Same jq paths as scripts/herdr-start.sh; a herdr JSON schema change fails here instead of on a dev machine.
+          herdr workspace list | jq -er --arg label smoke \
+            '[.result.workspaces[] | select(.label == $label) | .workspace_id] | join(" ")' >/dev/null \
+            || fail "jq path .result.workspaces[] no longer matches 'herdr workspace list'"
+          created="$(herdr workspace create --cwd /tmp/herdr-smoke --label smoke --no-focus)"
+          root="$(printf '%s\n' "${created}" | jq -er '.result.root_pane.pane_id')" \
+            || fail "jq path .result.root_pane.pane_id missing from 'herdr workspace create': ${created}"
+          split="$(herdr pane split "${root}" --direction right --cwd /tmp/herdr-smoke --no-focus)"
+          pane="$(printf '%s\n' "${split}" | jq -er '.result.pane.pane_id')" \
+            || fail "jq path .result.pane.pane_id missing from 'herdr pane split': ${split}"
+          herdr pane rename "${pane}" reviewer >/dev/null
+          herdr workspace list | jq -er --arg label smoke \
+            '[.result.workspaces[] | select(.label == $label) | .workspace_id] | join(" ")' | grep -q . \
+            || fail "created workspace 'smoke' not found by label"
+          herdr server stop >/dev/null 2>&1 || true
+          echo "herdr workspace/pane JSON paths OK (root=${root} split=${pane})"
+          EOF
+
       - name: Run template checks inside the image
         env:
           IMAGE: ${{ steps.image.outputs.ref }}
-        run: docker run --rm -v "$PWD:/work:ro" -w /work "${IMAGE}" just check-template
+        # The checkout is owned by the runner's UID, not dev: mark it safe so `git ls-files` works.
+        run: >-
+          docker run --rm -v "$PWD:/work:ro" -w /work
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/work
+          "${IMAGE}" just check-template

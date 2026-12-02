@@ -1,7 +1,7 @@
 ---
 id: "tpl-003"
 title: "Split template.just and template-ci.yml, add just init-project, and fix justfile/CI bugs"
-status: pending
+status: in-review
 priority: high
 dependencies: ["tpl-001", "tpl-007"]
 touches:
@@ -11,7 +11,7 @@ touches:
   - ".github/workflows/"
   - "scripts/validate-jsonc.js"
   - "tasks/001-configure-project-toolchain.md"
-tags: ["template-maintenance", "adr-0007", "ci"]
+tags: ["template-maintenance", "adr-0007", "ci", "approved"]
 verify:
   - type: bash
     run: "just check-template"
