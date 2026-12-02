@@ -8,7 +8,7 @@ touches:
   - "scripts/herdr-start.sh"
   - ".githooks/pre-push"
   - ".claude/settings.json"
-tags: ["template-maintenance", "scripts", "hardening"]
+tags: ["template-maintenance", "scripts", "hardening", "approved"]
 verify:
   - type: bash
     run: "just check-template"
