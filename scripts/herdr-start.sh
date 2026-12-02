@@ -57,6 +57,55 @@ agent_cmd() {
 WORKER_CMD="$(agent_cmd "${WORKER_AGENT}")"
 REVIEWER_CMD="$(agent_cmd "${REVIEWER_AGENT}")"
 
+# --- Host credential forwarding guard (ADR-0010) -------------------------------------------
+# VS Code Dev Containers configures a git credential helper that forwards requests over IPC to
+# the host's (usually account-wide) GitHub sign-in. The handles it needs are inherited from the
+# terminal this script runs in, so strip them from the Herdr server and from every pane.
+# This is a SOFT guard: it stops a benign agent from accidentally authenticating as the human,
+# not a prompt-injected one (same UID as VS Code). The hard boundary is the host-side VS Code
+# settings in ADR-0010, or not attaching VS Code during autonomous runs.
+FORWARDING_VARS=(REMOTE_CONTAINERS_IPC VSCODE_GIT_IPC_HANDLE GIT_ASKPASS SSH_ASKPASS SSH_AUTH_SOCK)
+FORWARDING_VARS_REGEX='^(REMOTE_CONTAINERS_IPC|VSCODE_GIT_IPC_HANDLE|GIT_ASKPASS|SSH_ASKPASS|SSH_AUTH_SOCK|VSCODE_GIT_ASKPASS_[A-Za-z0-9_]*)$'
+
+# `env` arguments that remove every forwarding variable present in this script's environment.
+SANITIZE_ENV_ARGS=()
+for var in "${FORWARDING_VARS[@]}" $(compgen -e | grep -E '^VSCODE_GIT_ASKPASS_' || true); do
+  SANITIZE_ENV_ARGS+=(-u "${var}")
+done
+
+# Shell prefix for `herdr pane run`: evaluated inside the pane, so it also removes any
+# VSCODE_GIT_ASKPASS_* name the pane may have inherited that this script does not know about.
+PANE_SANITIZE="unset ${FORWARDING_VARS[*]}; unset \$(env | sed -n 's/^\\(VSCODE_GIT_ASKPASS_[A-Za-z0-9_]*\\)=.*/\\1/p')"
+
+# Self-test: with forwarding stripped and any legitimately configured Tier 1/2 token removed
+# (GH_TOKEN/GITHUB_TOKEN unset, empty GH_CONFIG_DIR), git must not obtain a GitHub password.
+# Only the number of `password=` lines leaves the pipeline: credential material is never
+# printed, logged, or written to a file. Fails closed.
+credential_forwarding_selftest() {
+  local empty_gh_config count
+  empty_gh_config="$(mktemp -d)"
+  count="$(printf 'protocol=https\nhost=github.com\n\n' \
+    | timeout 20 env "${SANITIZE_ENV_ARGS[@]}" -u GH_TOKEN -u GITHUB_TOKEN \
+        GH_CONFIG_DIR="${empty_gh_config}" GIT_TERMINAL_PROMPT=0 \
+        git credential fill 2>/dev/null \
+    | grep -c '^password=' || true)"
+  rmdir "${empty_gh_config}" 2>/dev/null || true
+  if [ "${count}" != "0" ]; then
+    echo "ERROR: Self-test failed: git can still obtain a GitHub credential without GH_TOKEN." >&2
+    echo "       Host credential forwarding (or an ambient credential store) is reachable from" >&2
+    echo "       agent panes. Disable it as described in docs/adr/0010-vscode-credential-forwarding.md." >&2
+    exit 1
+  fi
+  echo "==> Self-test: credential forwarding blocked."
+}
+
+# Names (never values) of forwarding variables in a running process's environment.
+forwarding_vars_in_process() {
+  { tr '\0' '\n' < "/proc/$1/environ" | cut -d= -f1 | grep -E "${FORWARDING_VARS_REGEX}" || true; } | sort -u
+}
+
+credential_forwarding_selftest
+
 # Prepare a container-local clone for the Reviewer. Unlike a git worktree, it writes nothing
 # into the bind-mounted .git (no container-absolute paths leaking to host Git), lives outside
 # the repo (no nested copy for test/lint tools to scan), and only ever sees committed state.
@@ -86,9 +135,31 @@ fi
 
 # Ensure the persistent Herdr server is running before issuing socket API calls.
 # Herdr writes its own server logs to ~/.config/herdr/herdr-server.log.
-if ! herdr workspace list >/dev/null 2>&1; then
-  echo "==> Starting headless Herdr server..."
-  nohup herdr server >/dev/null 2>&1 &
+# An already-running server keeps leaking whatever environment it was started with into every
+# new pane, so refuse to reuse one that still carries forwarding variables (ADR-0010).
+if herdr workspace list >/dev/null 2>&1; then
+  SERVER_PIDS="$(pgrep -f '^([^ ]*/)?herdr server$' || true)"
+  if [ -z "${SERVER_PIDS}" ]; then
+    echo "ERROR: A Herdr server is reachable but its process could not be found to check its" >&2
+    echo "       environment for credential-forwarding variables. Run 'just herdr-stop' first." >&2
+    exit 1
+  fi
+  for pid in ${SERVER_PIDS}; do
+    if [ ! -r "/proc/${pid}/environ" ]; then
+      echo "ERROR: Cannot read the environment of Herdr server PID ${pid}. Run 'just herdr-stop' first." >&2
+      exit 1
+    fi
+    LEAKED="$(forwarding_vars_in_process "${pid}" | tr '\n' ' ' || true)"
+    if [ -n "${LEAKED}" ]; then
+      echo "ERROR: The running Herdr server (PID ${pid}) carries credential-forwarding variables:" >&2
+      echo "       ${LEAKED}" >&2
+      echo "       New panes would inherit them. Run 'just herdr-stop' first, then re-run this recipe." >&2
+      exit 1
+    fi
+  done
+else
+  echo "==> Starting headless Herdr server (credential-forwarding variables removed)..."
+  nohup env "${SANITIZE_ENV_ARGS[@]}" herdr server >/dev/null 2>&1 &
   for _ in $(seq 1 30); do
     if herdr workspace list >/dev/null 2>&1; then
       break
@@ -132,7 +203,7 @@ herdr pane rename "${WORKER_PANE}" "worker" >/dev/null
 herdr pane rename "${REVIEWER_PANE}" "reviewer" >/dev/null
 herdr pane rename "${SHELL_PANE}" "monitor" >/dev/null
 
-PEER_ENV="export WORKER_PANE_ID='${WORKER_PANE}' REVIEWER_PANE_ID='${REVIEWER_PANE}' MONITOR_PANE_ID='${SHELL_PANE}' WORKER_REPO_ROOT='${REPO_ROOT}' REVIEW_CLONE='${REVIEWER_CWD}'"
+PEER_ENV="${PANE_SANITIZE}; export WORKER_PANE_ID='${WORKER_PANE}' REVIEWER_PANE_ID='${REVIEWER_PANE}' MONITOR_PANE_ID='${SHELL_PANE}' WORKER_REPO_ROOT='${REPO_ROOT}' REVIEW_CLONE='${REVIEWER_CWD}'"
 
 herdr pane run "${WORKER_PANE}" "${PEER_ENV} && echo '=== WORKER (${WORKER_AGENT}) | Pane ${WORKER_PANE} | Reviewer=${REVIEWER_PANE} ===' && ${WORKER_CMD}"
 herdr pane run "${REVIEWER_PANE}" "${PEER_ENV} && echo '=== REVIEWER (${REVIEWER_AGENT}) | Pane ${REVIEWER_PANE} | Worker=${WORKER_PANE} | CWD=${REVIEWER_CWD} ===' && ${REVIEWER_CMD}"
