@@ -10,7 +10,7 @@ touches:
   - "docs/adr/README.md"
   - "docs/adr/0005-github-token-tiers-and-pin-automation.md"
   - "docs/adr/0008-outbound-network-egress-and-mitigations.md"
-tags: ["template-maintenance", "security", "adr-0005", "adr-0008", "approved"]
+tags: ["template-maintenance", "security", "adr-0005", "adr-0008"]
 verify:
   - type: bash
     run: "just check-template"
