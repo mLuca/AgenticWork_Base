@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Soft local guardrail applied uniformly to every coding agent (agy, claude, codex) inside the
-# devcontainer, including the Reviewer clone and git worktrees. It is activated per-container by
-# GIT_CONFIG_* env vars in .devcontainer/devcontainer.json (the host's .git/config is untouched):
+# devcontainer, including the Reviewer clone and git worktrees. It is activated by includeIf rules in
+# the base image's /etc/gitconfig for repos under /workspaces/ and /tmp/herdr-review/ (ADR-0009);
+# the host's .git/config is untouched:
 #   1. Blocks direct pushes or deletions targeting main/master.
 #   2. Blocks force / non-fast-forward pushes to any remote branch.
 #
-# This is NOT a security boundary: `git push --no-verify` or unsetting GIT_CONFIG_* bypasses it.
+# This is NOT a security boundary: `git push --no-verify` or `git -c core.hooksPath=... push` bypasses it.
 # The hard boundary is credentials: keep `Contents: write` tokens out of the container unless
 # `main` has server-side protection (see docs/adr/0005-github-token-tiers-and-pin-automation.md).
 set -euo pipefail

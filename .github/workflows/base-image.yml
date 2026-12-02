@@ -10,10 +10,12 @@ on:
     branches: [main]
     paths:
       - "base-image/**"
+      - "scripts/build-base-image.sh"
       - ".github/workflows/base-image.yml"
   pull_request:
     paths:
       - "base-image/**"
+      - "scripts/build-base-image.sh"
       - ".github/workflows/base-image.yml"
 
 permissions:
@@ -27,23 +29,83 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Build base image
-        run: docker build -t agentic-work-base:ci base-image
+      - name: Build base image via scripts/build-base-image.sh (stamps OCI labels)
+        run: ./scripts/build-base-image.sh
+
+      - name: Resolve image reference
+        id: image
+        run: echo "ref=agentic-work-base:$(tr -d '[:space:]' < base-image/VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Verify OCI revision and version labels
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: |
+          label() { docker image inspect --format "{{ index .Config.Labels \"$1\" }}" "${IMAGE}"; }
+          revision="$(label org.opencontainers.image.revision)"
+          version="$(label org.opencontainers.image.version)"
+          echo "revision=${revision} version=${version}"
+          [ "${revision}" = "$(git rev-parse HEAD)" ] || { echo "::error::revision label '${revision}' != $(git rev-parse HEAD)"; exit 1; }
+          [ "${version}" = "$(tr -d '[:space:]' < base-image/VERSION)" ] || { echo "::error::version label '${version}' != base-image/VERSION"; exit 1; }
 
       - name: Verify toolchain and container invariants
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        # /workspaces is an empty tmpfs so the hooksPath includeIf rule can be exercised as `dev`.
         run: |
-          docker run --rm agentic-work-base:ci bash -euo pipefail -c '
-            [ "$(id -un)" = "dev" ]
-            [ "${AGENTIC_WORK_CONTAINER}" = "1" ]
-            ! command -v sudo
-            just --version
-            taskmd --version
-            codex --version
-            gh --version | head -n 1
-            shellcheck --version | head -n 2
-            for bin in herdr agy claude; do command -v "${bin}"; done
-            test -n "$(ls /opt/agent-skills)"
-          '
+          docker run --rm -i --tmpfs /workspaces:mode=1777 "${IMAGE}" bash -euo pipefail <<'EOF'
+          fail() { echo "FAIL: $*" >&2; exit 1; }
+
+          # User: dev with UID/GID 1000, Ubuntu's stock user removed, no sudo
+          [ "$(id -un)" = "dev" ] || fail "user is $(id -un), expected dev"
+          [ "$(id -u)" = "1000" ] || fail "dev uid is $(id -u), expected 1000"
+          [ "$(id -g)" = "1000" ] || fail "dev gid is $(id -g), expected 1000"
+          if getent passwd ubuntu; then fail "user 'ubuntu' still exists"; fi
+          if getent group ubuntu; then fail "group 'ubuntu' still exists"; fi
+          if command -v sudo; then fail "sudo is installed"; fi
+          [ "${AGENTIC_WORK_CONTAINER}" = "1" ] || fail "AGENTIC_WORK_CONTAINER is not 1"
+
+          # Toolchain
+          just --version
+          taskmd --version
+          codex --version
+          gh --version | head -n 1
+          shellcheck --version | head -n 2
+          hadolint --version
+          bats --version
+          test -n "$(ls /opt/agent-skills)" || fail "/opt/agent-skills is empty"
+
+          # Agent CLIs must not resolve into a mounted auth/state volume (review bug #4):
+          # a named volume would freeze a binary there at its first-installed version.
+          for bin in herdr agy claude codex; do
+            path="$(command -v "${bin}")" || fail "${bin} not on PATH"
+            real="$(readlink -f "${path}")"
+            echo "${bin}: ${path} -> ${real}"
+            case "${real}" in
+              /home/dev/.gemini/*|/home/dev/.claude/*|/home/dev/.codex/*)
+                fail "${bin} resolves into a mounted volume: ${real}" ;;
+            esac
+          done
+
+          # Git hooks: includeIf rules in the system config scope core.hooksPath (ADR-0009)
+          git config --system --list --show-origin
+          git config --system --list | grep -Fx "includeif.gitdir:/workspaces/.path=/etc/gitconfig-agentic-hooks" \
+            || fail "missing includeIf rule for /workspaces/"
+          git config --system --list | grep -Fx "includeif.gitdir:/tmp/herdr-review/.path=/etc/gitconfig-agentic-hooks" \
+            || fail "missing includeIf rule for /tmp/herdr-review/"
+          git init -q /workspaces/smoke
+          [ "$(git -C /workspaces/smoke config --get core.hooksPath)" = ".githooks" ] \
+            || fail "core.hooksPath is not .githooks for a repo under /workspaces/"
+          mkdir -p /tmp/herdr-review && git init -q /tmp/herdr-review/smoke
+          [ "$(git -C /tmp/herdr-review/smoke config --get core.hooksPath)" = ".githooks" ] \
+            || fail "core.hooksPath is not .githooks for a repo under /tmp/herdr-review/"
+          git init -q /home/dev/smoke
+          if git -C /home/dev/smoke config --get core.hooksPath; then
+            fail "core.hooksPath leaks into a repo under /home/dev/"
+          fi
+          echo "All image invariants hold."
+          EOF
 
       - name: Run template checks inside the image
-        run: docker run --rm -v "$PWD:/work:ro" -w /work agentic-work-base:ci just check-template
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: docker run --rm -v "$PWD:/work:ro" -w /work "${IMAGE}" just check-template

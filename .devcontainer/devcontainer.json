@@ -8,13 +8,10 @@
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "containerEnv": {
     "CLAUDE_CONFIG_DIR": "/home/dev/.claude",
-    "HERDR_WORKSPACE": "/workspaces/${localWorkspaceFolderBasename}",
-    // Activate the tracked .githooks/pre-push guard for every git process INSIDE this container
-    // only (equivalent to `git -c core.hooksPath=.githooks`). Using env instead of
-    // `git config` keeps the bind-mounted host .git/config untouched, so host pushes are unaffected.
-    "GIT_CONFIG_COUNT": "1",
-    "GIT_CONFIG_KEY_0": "core.hooksPath",
-    "GIT_CONFIG_VALUE_0": ".githooks"
+    "HERDR_WORKSPACE": "/workspaces/${localWorkspaceFolderBasename}"
+    // The tracked .githooks/pre-push guard is activated by includeIf rules in the base image's
+    // /etc/gitconfig (repos under /workspaces/ and /tmp/herdr-review/ only; see ADR-0009), so the
+    // bind-mounted host .git/config stays untouched and host pushes are unaffected.
   },
   // Optional: uncomment after creating a project-local `.env` (see `.env.example` for the token tiers)
   // to pass a single-repo Fine-Grained PAT (`GH_TOKEN`) into this container only. Default: no token.

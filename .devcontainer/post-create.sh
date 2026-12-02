@@ -4,7 +4,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # 1. Wire global Superpowers skills, default CLI settings, Herdr integrations,
-#    and the workspace .claude/skills link. (Git hooks come from GIT_CONFIG_* env in devcontainer.json.)
+#    and the workspace .claude/skills link. (Git hooks come from includeIf rules in the image's /etc/gitconfig; see ADR-0009.)
 if command -v agent-container-init >/dev/null 2>&1; then
   agent-container-init "${REPO_ROOT}"
 else
@@ -27,7 +27,7 @@ echo ""
 echo "============================================================"
 echo " AgenticWork DevContainer Ready"
 echo "============================================================"
-for bin in git gh just shellcheck herdr taskmd agy claude codex; do
+for bin in git gh just shellcheck hadolint bats herdr taskmd agy claude codex; do
   if command -v "${bin}" >/dev/null 2>&1; then
     printf "  [ok] %-10s -> %s\n" "${bin}" "$(command -v "${bin}")"
   else
