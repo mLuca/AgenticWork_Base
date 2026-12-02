@@ -79,17 +79,27 @@ PANE_SANITIZE="unset ${FORWARDING_VARS[*]}; unset \$(env | sed -n 's/^\\(VSCODE_
 
 # Self-test: with forwarding stripped and any legitimately configured Tier 1/2 token removed
 # (GH_TOKEN/GITHUB_TOKEN unset, empty GH_CONFIG_DIR), git must not obtain a GitHub password.
-# Only the number of `password=` lines leaves the pipeline: credential material is never
-# printed, logged, or written to a file. Fails closed.
+# Inside the pipeline every `password=` line is replaced by a bare marker, so only a count and
+# git's exit status leave it: credential material is never printed, logged, or written to a
+# file. Fails closed, including when the credential helper hangs and `timeout` kills it.
 credential_forwarding_selftest() {
-  local empty_gh_config count
+  local empty_gh_config result count rc
   empty_gh_config="$(mktemp -d)"
-  count="$(printf 'protocol=https\nhost=github.com\n\n' \
-    | timeout 20 env "${SANITIZE_ENV_ARGS[@]}" -u GH_TOKEN -u GITHUB_TOKEN \
-        GH_CONFIG_DIR="${empty_gh_config}" GIT_TERMINAL_PROMPT=0 \
-        git credential fill 2>/dev/null \
-    | grep -c '^password=' || true)"
-  rmdir "${empty_gh_config}" 2>/dev/null || true
+  result="$({ printf 'protocol=https\nhost=github.com\n\n' \
+      | timeout 20 env "${SANITIZE_ENV_ARGS[@]}" -u GH_TOKEN -u GITHUB_TOKEN \
+          GH_CONFIG_DIR="${empty_gh_config}" GIT_TERMINAL_PROMPT=0 \
+          git credential fill 2>/dev/null
+      echo "__selftest_rc=$?"; } \
+    | sed -n -e 's/^password=.*/__selftest_password/p' -e 's/^__selftest_rc=\([0-9]*\)$/rc=\1/p')"
+  rm -rf "${empty_gh_config}"
+  count="$(printf '%s\n' "${result}" | grep -c '^__selftest_password$' || true)"
+  rc="$(printf '%s\n' "${result}" | sed -n 's/^rc=//p')"
+  if [ "${rc}" = "124" ] || [ "${rc}" = "137" ] || [ -z "${rc}" ]; then
+    echo "ERROR: Self-test inconclusive: 'git credential fill' timed out or did not report a status." >&2
+    echo "       A credential helper may be waiting on host IPC. Refusing to start (fail closed);" >&2
+    echo "       see docs/adr/0010-vscode-credential-forwarding.md." >&2
+    exit 1
+  fi
   if [ "${count}" != "0" ]; then
     echo "ERROR: Self-test failed: git can still obtain a GitHub credential without GH_TOKEN." >&2
     echo "       Host credential forwarding (or an ambient credential store) is reachable from" >&2
