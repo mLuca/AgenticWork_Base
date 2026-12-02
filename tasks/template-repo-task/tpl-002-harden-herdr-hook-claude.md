@@ -1,7 +1,7 @@
 ---
 id: "tpl-002"
 title: "Harden herdr-start.sh, pre-push hook, and .claude/settings.json"
-status: in-progress
+status: in-review
 priority: high
 dependencies: []
 touches:
