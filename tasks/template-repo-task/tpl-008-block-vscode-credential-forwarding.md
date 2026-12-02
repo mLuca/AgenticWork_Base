@@ -1,7 +1,7 @@
 ---
 id: "tpl-008"
 title: "Block VS Code git credential forwarding into agent panes and document it (ADR-0010)"
-status: pending
+status: in-review
 priority: high
 dependencies: ["tpl-002"]
 touches:
