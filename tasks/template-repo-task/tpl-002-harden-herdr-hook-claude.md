@@ -1,7 +1,7 @@
 ---
 id: "tpl-002"
 title: "Harden herdr-start.sh, pre-push hook, and .claude/settings.json"
-status: in-review
+status: completed
 priority: high
 dependencies: []
 touches:
@@ -12,6 +12,7 @@ tags: ["template-maintenance", "scripts", "hardening", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-02
 ---
 
 # Harden `herdr-start.sh`, `.githooks/pre-push`, and `.claude/settings.json`
