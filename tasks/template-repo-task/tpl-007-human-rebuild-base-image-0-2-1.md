@@ -1,7 +1,7 @@
 ---
 id: "tpl-007"
 title: "Human gate: build, tag, and adopt base image 0.2.1 after tpl-001 merges"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-001"]
 touches: []
@@ -35,9 +35,9 @@ Out of scope:
 
 ## Acceptance Criteria
 
-- [ ] `docker image inspect agentic-work-base:0.2.1` shows `org.opencontainers.image.revision` equal to the `tpl-001` merge commit.
-- [ ] Git tag `base-image/v0.2.1` exists on `origin`.
-- [ ] Inside the rebuilt container: `id -u` prints `1000`, and `hadolint --version` and `bats --version` succeed.
+- [x] `docker image inspect agentic-work-base:0.2.1` shows `org.opencontainers.image.revision` equal to the `tpl-001` merge commit.
+- [x] Git tag `base-image/v0.2.1` exists on `origin`.
+- [x] Inside the rebuilt container: `id -u` prints `1000`, and `hadolint --version` and `bats --version` succeed.
 
 ## Verification
 
