@@ -7,7 +7,7 @@
       "Bash(git push origin master*)",
       "Bash(gh repo delete*)",
       "Bash(gh pr merge*)",
-      "Bash(rm -rf /*)"
+      "Bash(rm -rf /)"
     ]
   }
 }

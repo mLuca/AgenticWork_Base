@@ -24,6 +24,12 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 
   # 2. Block non-fast-forward / force pushes to existing remote branches
   if [ "${local_sha}" != "${ZERO_SHA}" ] && [ "${remote_sha}" != "${ZERO_SHA}" ]; then
+    # Without the remote tip locally, ancestry cannot be checked; don't misreport a force push.
+    if ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+      echo "ERROR [pre-push]: Remote tip ${remote_sha} of ${remote_ref} is not present locally." >&2
+      echo "      Fetch first (git fetch), integrate the remote changes, then push again." >&2
+      exit 1
+    fi
     if ! git merge-base --is-ancestor "${remote_sha}" "${local_sha}" 2>/dev/null; then
       echo "ERROR [pre-push]: Non-fast-forward (force) push to ${remote_ref} is blocked." >&2
       exit 1
