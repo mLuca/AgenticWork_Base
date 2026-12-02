@@ -1,7 +1,7 @@
 ---
 id: "tpl-003"
 title: "Split template.just and template-ci.yml, add just init-project, and fix justfile/CI bugs"
-status: pending
+status: in-review
 priority: high
 dependencies: ["tpl-001", "tpl-007"]
 touches:
