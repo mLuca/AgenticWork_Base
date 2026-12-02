@@ -1,6 +1,6 @@
 # ADR-0008: Residual Container Risks (Network Egress and Bind-Mounted `.git`), Incident Runbook, and Proxy Upgrade Path
 
-* **Status:** Accepted
+* **Status:** Accepted (partially superseded by ADR-0010: adds VS Code credential forwarding as a path to account-wide credentials)
 * **Date:** 2026-12-02
 
 ---
