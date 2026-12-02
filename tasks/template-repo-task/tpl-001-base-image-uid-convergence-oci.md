@@ -1,7 +1,7 @@
 ---
 id: "tpl-001"
 title: "Fix base image UID 1000, config convergence, hadolint/bats tooling, and OCI labels"
-status: in-review
+status: in-progress
 priority: high
 dependencies: []
 touches:
