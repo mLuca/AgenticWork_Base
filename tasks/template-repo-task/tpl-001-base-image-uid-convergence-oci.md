@@ -10,6 +10,10 @@ touches:
   - "scripts/build-base-image.ps1"
   - "scripts/build-base-image.sh"
   - ".github/workflows/base-image.yml"
+  - ".githooks/pre-push"
+  - "docs/adr/"
+  - "AGENTS.md"
+  - "README.md"
 tags: ["template-maintenance", "base-image", "adr-0007"]
 verify:
   - type: bash

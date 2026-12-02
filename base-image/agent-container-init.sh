@@ -61,8 +61,10 @@ AGY_MERGE='($m | del(.permissions)) + .
   | .permissions = ((.permissions // {})
       | .deny = ((.deny // []) as $d
           | $d + [$m.permissions.deny[] | select(. as $r | $d | any(.[]; . == $r) | not)]))'
+# `jq -e` fails on empty or whitespace-only input (jq alone exits 0 with no output there), so a
+# truncated file takes the backup + reseed branch instead of being replaced by an empty file.
 if [ -f "${AGY_SETTINGS}" ] \
-  && jq --argjson m "${AGY_MANAGED}" "${AGY_MERGE}" "${AGY_SETTINGS}" > "${AGY_SETTINGS}.tmp" 2>/dev/null; then
+  && jq -e --argjson m "${AGY_MANAGED}" "${AGY_MERGE}" "${AGY_SETTINGS}" > "${AGY_SETTINGS}.tmp" 2>/dev/null; then
   mv "${AGY_SETTINGS}.tmp" "${AGY_SETTINGS}"
 else
   rm -f "${AGY_SETTINGS}.tmp"
@@ -127,7 +129,7 @@ fi
 # PROMPT_COMMAND is chained (not overwritten) so shell integrations that hook it keep working, and the
 # guard keeps nested shells from appending `history -a` twice.
 # shellcheck disable=SC2016  # literal line written into .bashrc
-PROMPT_LINE='case ";${PROMPT_COMMAND:-};" in *";history -a;"*) ;; *) export PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;; esac'
+PROMPT_LINE='case ";${PROMPT_COMMAND:-};" in *";history -a;"*|*"; history -a;"*) ;; *) export PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;; esac'
 if [ -f "${HOME}/.bashrc" ]; then
   # Migrate the overwriting line written by base image <= 0.2.0
   LEGACY_LINE="export PROMPT_COMMAND='history -a'"
