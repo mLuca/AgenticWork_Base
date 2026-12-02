@@ -14,7 +14,7 @@ touches:
   - "docs/adr/"
   - "AGENTS.md"
   - "README.md"
-tags: ["template-maintenance", "base-image", "adr-0007"]
+tags: ["template-maintenance", "base-image", "adr-0007", "approved"]
 verify:
   - type: bash
     run: "just check-template"
