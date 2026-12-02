@@ -11,7 +11,7 @@ touches:
   - ".github/workflows/"
   - "scripts/validate-jsonc.js"
   - "tasks/001-configure-project-toolchain.md"
-tags: ["template-maintenance", "adr-0007", "ci"]
+tags: ["template-maintenance", "adr-0007", "ci", "approved"]
 verify:
   - type: bash
     run: "just check-template"
