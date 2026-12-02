@@ -28,7 +28,7 @@ In scope:
   * Add the honest ADR-0008 Pillar #1 caveats (unrestricted outbound network egress + bind-mounted `.git/config` & `.git/hooks/` host-execution warning) and link the incident runbook.
   * Document the ADR-0006 workflow (`plan/<slug>` PRs, `just active`, `just handoff`, `just verdict`, completion on branch merge, host `git pull --ff-only` in Tier 0, and Tier 0 local `just check` caveat).
   * Document `just init-project` and `base-image/vX.Y.Z` Git tagging from ADR-0007.
-  * Document the ADR-0009 host setting in the Quick Start's authentication step: set `"dev.containers.gitCredentialHelperConfigLocation": "none"` in VS Code **user** settings, so VS Code does not forward the host's GitHub credentials into the container. Correct the `gh` isolation note, which currently says the container holds no token by default.
+  * Document the ADR-0010 host setting in the Quick Start's authentication step: set `"dev.containers.gitCredentialHelperConfigLocation": "none"` in VS Code **user** settings, so VS Code does not forward the host's GitHub credentials into the container. Correct the `gh` isolation note, which currently says the container holds no token by default.
 * Update `explainer/index.html` to reflect Ubuntu 26.04, current `base-image/VERSION`, and the ADR-0006/0007/0008 workflow & security model.
 * Add a drift check in `template.just` (called by `just check-template`) verifying `explainer/index.html` matches `base-image/VERSION` and the Ubuntu version in `base-image/Dockerfile` (no stale `24.04` / `0.1.x` references).
 
