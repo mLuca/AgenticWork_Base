@@ -1,0 +1,2 @@
+# Marker file: this checkout is the AgenticWork_Base template (or an uninitialized copy of it).
+# `just init-project` requires this file, strips the template-only paths, and then deletes it (ADR-0007).

@@ -1,0 +1,66 @@
+name: Template CI
+
+# Template-only checks for AgenticWork_Base (ADR-0007). `just init-project` deletes this workflow
+# in derived projects; shared checks live in ci.yml.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  template-checks:
+    name: Base Image Pin & Version Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository (full history for the version-bump diff)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Lint base-image/Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: base-image/Dockerfile
+
+      # Single source of truth: version and SHA256 come from the ARG lines in base-image/Dockerfile.
+      - name: Install pinned just (read from base-image/Dockerfile)
+        run: |
+          set -euo pipefail
+          arg() { sed -n "s/^ARG $1=//p" base-image/Dockerfile | head -n 1; }
+          JUST_VERSION="$(arg JUST_VERSION)"; JUST_SHA="$(arg JUST_SHA256_AMD64)"
+          test -n "${JUST_VERSION}" && test -n "${JUST_SHA}"
+          TOOLS="$(mktemp -d)"
+          JUST_ARCHIVE="just-${JUST_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL "https://github.com/casey/just/releases/download/${JUST_VERSION}/${JUST_ARCHIVE}" -o "${TOOLS}/${JUST_ARCHIVE}"
+          echo "${JUST_SHA}  ${TOOLS}/${JUST_ARCHIVE}" | sha256sum -c -
+          mkdir -p "${TOOLS}/just"
+          tar -xzf "${TOOLS}/${JUST_ARCHIVE}" -C "${TOOLS}/just" just
+          sudo install -m 0755 "${TOOLS}/just/just" /usr/local/bin/just
+          just --version
+
+      - name: Check .devcontainer/Dockerfile pins base-image/VERSION
+        run: just check-image-pin
+
+      - name: Check ci.yml just/taskmd pins match base-image/Dockerfile
+        run: just check-ci-pins
+
+      - name: Require a strictly increasing base-image/VERSION when the image changes (pull request)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: just check-image-version-bump "${BASE_SHA}"
+
+      - name: Require a strictly increasing base-image/VERSION when the image changes (push to main)
+        if: github.event_name == 'push'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ -z "${BEFORE_SHA}" ] || [ "${BEFORE_SHA}" = "0000000000000000000000000000000000000000" ]; then
+            echo "No previous commit for this push; skipping version-bump check."
+            exit 0
+          fi
+          just check-image-version-bump "${BEFORE_SHA}"

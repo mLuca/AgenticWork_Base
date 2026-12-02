@@ -5,8 +5,11 @@ status: pending
 priority: high
 dependencies: []
 touches:
+  - ".agentic-template"
+  - "template.just"
+  - "README.md"
+  - ".github/"
   - ".devcontainer/Dockerfile"
-  - ".github/workflows/ci.yml"
   - "justfile"
   - "AGENTS.md"
   - "docs/architecture.md"
@@ -29,6 +32,7 @@ verify:
 ## Context & Scope
 
 Customize this template repository for the new project before starting feature development:
+* **First**, run `just init-project` (ADR-0007) to strip the template-only files (`base-image/`, `template.just`, `template-ci.yml`, `base-image.yml`, `explainer/`, `docs/reviews/`, `tasks/template-repo-task/`, …), rewrite `.github/dependabot.yml`, and replace `README.md` with a project stub. Review the result with `git status` and commit it before the steps below. It refuses to run inside `AgenticWork_Base` itself or once `.agentic-template` is gone.
 * Add the project's language toolchain (e.g., Python/uv, Rust, Go, .NET, Node packages) to `.devcontainer/Dockerfile` and keep `ARG BASE_IMAGE_TAG` pinned to a versioned `agentic-work-base:<version>` tag.
 * Replace the fail-loud placeholder recipes (`fmt-check`, `lint`, `typecheck`, `test`) in `justfile` with real commands so `just check` passes cleanly.
 * Enable the `project-checks` job in `.github/workflows/ci.yml` so GitHub Actions independently enforces `just check` on every PR.
@@ -39,6 +43,7 @@ Out of scope:
 
 ## Acceptance Criteria
 
+- [ ] `just init-project` has been run and committed: `.agentic-template`, `template.just`, and `base-image/` no longer exist, and `README.md` describes this project.
 - [ ] `.devcontainer/Dockerfile` installs the target project's language toolchain, pins a versioned base image tag, and rebuilds cleanly.
 - [ ] `just check` runs real formatting, linting, type-checking, unit tests, and `taskmd validate`, exiting 0 on a clean repo.
 - [ ] `.github/workflows/ci.yml` runs `just check` on pull requests and `main`.
