@@ -5,8 +5,13 @@
 # derived project, which turns the import into a silent no-op.
 
 # Run checks on the template infrastructure itself (the verification gate of AgenticWork_Base)
-check-template: validate-tasks lint-shell validate-json hadolint check-image-pin check-ci-pins
+check-template: validate-tasks lint-shell validate-json hadolint check-image-pin check-ci-pins test-template
     @echo "==> [just check-template] All template checks passed."
+
+# Run the bats suite for the template's scripts and guardrails (tests/ is removed by init-project)
+test-template:
+    @command -v bats >/dev/null 2>&1 || { echo "ERROR: bats not found in PATH (run inside devcontainer)." >&2; exit 1; }
+    bats tests/
 
 # Lint both Dockerfiles with hadolint
 hadolint:
@@ -41,6 +46,7 @@ check-ci-pins:
     exit "${status}"
 
 # CI passes the PR's base tip or the pre-push commit; locally the default compares against the merge-base with origin/main.
+# Both versions are read from commits (<base>'s merge-base and HEAD), so uncommitted edits never change the verdict.
 # Fail if base-image/ changed since <base> without a strictly increasing base-image/VERSION (`sort -V`)
 check-image-version-bump base="origin/main":
     #!/usr/bin/env bash
@@ -50,7 +56,11 @@ check-image-version-bump base="origin/main":
     changed="$(git diff --name-only "${ref}" HEAD -- base-image)"
     [ -n "${changed}" ] || { echo "base-image/ unchanged since ${ref}."; exit 0; }
     old="$(git show "${ref}:base-image/VERSION" 2>/dev/null | tr -d '[:space:]' || true)"
-    new="$(tr -d '[:space:]' < base-image/VERSION)"
+    new="$(git show HEAD:base-image/VERSION 2>/dev/null | tr -d '[:space:]' || true)"
+    if [ -z "${new}" ]; then
+        echo "ERROR: base-image/ changed but HEAD has no (or an empty) base-image/VERSION." >&2
+        exit 1
+    fi
     if [ -z "${old}" ]; then
         echo "base-image/VERSION is new (${new}); nothing to compare against."
         exit 0
@@ -108,7 +118,8 @@ init-project:
         explainer \
         docs/reviews \
         tasks/template-repo-task \
-        tasks/.worklogs; do
+        tasks/.worklogs \
+        tests; do
         if [ -e "${path}" ]; then
             rm -rf -- "${path}"
             echo "    removed ${path}"
