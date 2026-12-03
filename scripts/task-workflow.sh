@@ -22,28 +22,62 @@ frontmatter() {
     awk '{ sub(/\r$/, "") } NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } { print }'
 }
 
-# Value of a top-level scalar key, unquoted.
+# Shared awk helpers (pass -v q="'"): YAML comments start at a `#` that opens the line or follows
+# whitespace, outside quotes. Stripping them matters for the CI guard: `status: completed  # x` is
+# valid YAML that taskmd reads as `completed`, so it must not read as anything else here.
+# shellcheck disable=SC2016 # awk program text, not shell expansions
+AWK_YAML='
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function strip_comment(s,    i, c, inq) {
+        inq = ""
+        for (i = 1; i <= length(s); i++) {
+            c = substr(s, i, 1)
+            if (inq != "") { if (c == inq) inq = ""; continue }
+            if (c == "\"" || c == q) { inq = c; continue }
+            if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t]/)) return substr(s, 1, i - 1)
+        }
+        return s
+    }
+    function unquote(s,    f) {
+        s = trim(s); f = substr(s, 1, 1)
+        if (length(s) >= 2 && (f == "\"" || f == q) && substr(s, length(s), 1) == f) s = substr(s, 2, length(s) - 2)
+        return s
+    }
+    # Print each item of a flow list body (without brackets), splitting on commas outside quotes.
+    function emit_flow(s,    i, c, inq, item) {
+        inq = ""; item = ""
+        for (i = 1; i <= length(s); i++) {
+            c = substr(s, i, 1)
+            if (inq != "") { if (c == inq) inq = "" }
+            else if (c == "\"" || c == q) inq = c
+            else if (c == ",") { emit(item); item = ""; continue }
+            item = item c
+        }
+        emit(item)
+    }
+    function emit(s) { s = unquote(s); if (s != "") print s }
+'
+
+# Value of a top-level scalar key, comments stripped and unquoted.
 fm_scalar() {
-    frontmatter | awk -v key="$1" -v q="'" '
-        index($0, key ":") == 1 {
-            v = substr($0, length(key) + 2)
-            gsub(/"/, "", v); gsub(q, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v)
-            print v; exit
-        }'
+    frontmatter | awk -v key="$1" -v q="'" "${AWK_YAML}"'
+        index($0, key ":") == 1 { print unquote(strip_comment(substr($0, length(key) + 2))); exit }'
 }
 
-# One tag per line; accepts an inline `tags: [a, "b"]` list or a block `- a` list.
+# One tag per line; accepts an inline `tags: [a, "b"]` list or a block `- a` list (comments ignored).
 fm_tags() {
-    frontmatter | awk -v q="'" '
-        function emit(s) { gsub(/"/, "", s); gsub(q, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s); if (s != "") print s }
-        intags && /^[ \t]*-/ { s = $0; sub(/^[ \t]*-/, "", s); emit(s); next }
-        intags { intags = 0 }
+    frontmatter | awk -v q="'" "${AWK_YAML}"'
+        intags {
+            line = trim(strip_comment($0))
+            if (line == "") next                                   # blank or comment-only line
+            if (substr(line, 1, 1) == "-") { emit(substr(line, 2)); next }
+            intags = 0
+        }
         /^tags:/ {
-            rest = $0; sub(/^tags:[ \t]*/, "", rest)
+            rest = trim(strip_comment(substr($0, 6)))
             if (rest == "") { intags = 1; next }
-            gsub(/^\[|\][ \t]*$/, "", rest)
-            n = split(rest, parts, ",")
-            for (i = 1; i <= n; i++) emit(parts[i])
+            if (substr(rest, 1, 1) == "[") { rest = substr(rest, 2); sub(/\][ \t]*$/, "", rest) }
+            emit_flow(rest)
         }'
 }
 
@@ -272,19 +306,24 @@ cmd_record_verdict() {
 
 cmd_check_approvals() {
     [ "$#" -ge 1 ] || die "usage: check-approvals <base-ref>"
-    local base="$1" mb f new old status checked=0 bad=0
-    local -a files
+    local base="$1" mb kind src f new old status checked=0 bad=0
     cd_repo_root
     git rev-parse --verify --quiet "${base}^{commit}" >/dev/null \
         || die "base ref '${base}' not found (fetch it first, e.g. git fetch origin main)."
     mb="$(git merge-base "${base}" HEAD)" || die "no merge base between '${base}' and HEAD."
-    mapfile -t files < <(git diff --name-only --diff-filter=AMR "${mb}" HEAD -- tasks \
-        | grep -E '\.md$' | grep -vE '(^|/)\.worklogs/|(^|/)README\.md$' || true)
-    for f in "${files[@]}"; do
+    # -z --name-status -M: a rename (R<score>) carries its source path, so the "before" version of a
+    # renamed task is read from where it lived on the base instead of looking new.
+    while IFS= read -r -d '' kind; do
+        IFS= read -r -d '' src
+        case "${kind}" in
+            R*) IFS= read -r -d '' f ;;
+            *) f="${src}" ;;
+        esac
+        [[ "${f}" == *.md && ! "${f}" =~ (^|/)\.worklogs/ && ! "${f}" =~ (^|/)README\.md$ ]] || continue
         new="$(git show "HEAD:${f}")"
         status="$(fm_scalar status <<<"${new}")"
         [ "${status}" = completed ] || continue
-        old="$(git show "${mb}:${f}" 2>/dev/null || true)"
+        old="$(git show "${mb}:${src}" 2>/dev/null || true)"
         [ "$(fm_scalar status <<<"${old}")" = completed ] && continue # completed before this change
         checked=$((checked + 1))
         if has_tag approved <<<"${new}"; then
@@ -295,7 +334,7 @@ cmd_check_approvals() {
             echo "ERROR: ${f} sets status: completed without the 'approved' tag (ADR-0006 Decision 4)." >&2
             bad=1
         fi
-    done
+    done < <(git diff -z --name-status -M --diff-filter=AMR "${mb}" HEAD -- tasks)
     echo "Checked ${checked} newly completed task(s) since ${mb:0:12}."
     return "${bad}"
 }
