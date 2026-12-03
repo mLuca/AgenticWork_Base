@@ -3,7 +3,7 @@ id: "tpl-010"
 title: "Give the devcontainer a persistent git identity and make the lifecycle recipes fail before changing task state"
 status: pending
 priority: medium
-dependencies: ["tpl-004", "tpl-005", "tpl-006"]
+dependencies: ["tpl-004", "tpl-005", "tpl-006", "tpl-009"]
 touches:
   - ".devcontainer/"
   - ".env.example"
@@ -16,7 +16,7 @@ verify:
   - type: bash
     run: "just check-template"
   - type: assert
-    check: "After a devcontainer rebuild with VS Code's dev.containers.copyGitConfig set to false (or with the container attached via docker exec instead of VS Code), `git var GIT_COMMITTER_IDENT` succeeds as dev in /workspaces/<project>, and `just handoff` / `just record-verdict` commit without any manual git config or GIT_* environment variables"
+    check: "After a devcontainer rebuild with VS Code's dev.containers.copyGitConfig set to false (or with the container attached via docker exec instead of VS Code), `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` succeed as dev in /workspaces/<project>, and `just handoff` / `just record-verdict` commit without any manual git config or GIT_* environment variables"
 ---
 
 # Give the Devcontainer a Persistent Git Identity; Make Recipes Fail Before Changing State
@@ -35,11 +35,11 @@ The same run exposed that the recipes change task state **before** they commit. 
 
 In scope:
 * Provide a git identity for `dev` that survives rebuilds and needs no VS Code. It must carry **no credentials** (ADR-0010) and must not modify the bind-mounted host `.git/config` (ADR-0004/0009). Evaluate and pick one, for example:
-  * identity variables in the optional project `.env` (already passed with `runArgs --env-file`), documented in `.env.example`;
+  * identity variables in the optional project `.env`, documented in `.env.example`. Caveat: `runArgs --env-file` is commented out in `devcontainer.json` by default because `docker run --env-file` fails container start when `.env` is missing (it is gitignored, so fresh clones have none); this option only works if that stays optional;
   * `containerEnv` from `${localEnv:...}` host variables (check what happens when they are unset: git rejects an empty ident);
   * a global gitconfig kept on a per-project state volume (e.g. `GIT_CONFIG_GLOBAL` pointing into one), set up by `post-create.sh`.
   Record the choice in an ADR (or in the ADR that tpl-009 amends, if that is the natural home) when it is a durable tradeoff.
-* In `scripts/task-workflow.sh`, check that a committer identity resolves (`git var GIT_COMMITTER_IDENT`) in `handoff` and `record-verdict` **before** the gate and before any `taskmd set` / `taskmd worklog`, and fail with a clear message pointing at the chosen setup.
+* In `scripts/task-workflow.sh`, check that both identities `git commit` needs resolve (`git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT`, so a partial `GIT_COMMITTER_*`-only environment cannot pass) in `handoff` and `record-verdict` **before** the gate and before any `taskmd set` / `taskmd worklog`, and fail with a clear message pointing at the chosen setup.
 * Document the identity setup in `README.md` (Quick Start) next to the ADR-0010 host settings.
 
 Out of scope:
