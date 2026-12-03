@@ -42,6 +42,35 @@ jobs:
           sudo install -m 0755 "${TOOLS}/just/just" /usr/local/bin/just
           just --version
 
+      # Same single source of truth for the test tools: taskmd (task-workflow tests) and bats.
+      # node, jq and git come with ubuntu-latest.
+      - name: Install pinned taskmd and bats (read from base-image/Dockerfile)
+        run: |
+          set -euo pipefail
+          arg() { sed -n "s/^ARG $1=//p" base-image/Dockerfile | head -n 1; }
+          TASKMD_VERSION="$(arg TASKMD_VERSION)"; TASKMD_SHA="$(arg TASKMD_SHA256_AMD64)"
+          BATS_VERSION="$(arg BATS_VERSION)"; BATS_SHA="$(arg BATS_SHA256)"
+          test -n "${TASKMD_VERSION}" && test -n "${TASKMD_SHA}" && test -n "${BATS_VERSION}" && test -n "${BATS_SHA}"
+          TOOLS="$(mktemp -d)"
+          TASKMD_ARCHIVE="taskmd-v${TASKMD_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL "https://github.com/driangle/taskmd/releases/download/v${TASKMD_VERSION}/${TASKMD_ARCHIVE}" -o "${TOOLS}/${TASKMD_ARCHIVE}"
+          echo "${TASKMD_SHA}  ${TOOLS}/${TASKMD_ARCHIVE}" | sha256sum -c -
+          mkdir -p "${TOOLS}/taskmd"
+          tar -xzf "${TOOLS}/${TASKMD_ARCHIVE}" -C "${TOOLS}/taskmd"
+          mapfile -t BINS < <(find "${TOOLS}/taskmd" -maxdepth 2 -type f -perm /111 \( -name 'taskmd' -o -name 'taskmd-linux-*' \))
+          test "${#BINS[@]}" -eq 1
+          sudo install -m 0755 "${BINS[0]}" /usr/local/bin/taskmd
+          curl -fsSL "https://github.com/bats-core/bats-core/archive/refs/tags/v${BATS_VERSION}.tar.gz" -o "${TOOLS}/bats.tar.gz"
+          echo "${BATS_SHA}  ${TOOLS}/bats.tar.gz" | sha256sum -c -
+          mkdir -p "${TOOLS}/bats"
+          tar -xzf "${TOOLS}/bats.tar.gz" -C "${TOOLS}/bats" --strip-components=1
+          sudo "${TOOLS}/bats/install.sh" /usr/local
+          taskmd --version
+          bats --version
+
+      - name: Run the bats suite for template scripts and guardrails
+        run: just test-template
+
       - name: Check .devcontainer/Dockerfile pins base-image/VERSION
         run: just check-image-pin
 

@@ -1,17 +1,18 @@
 ---
 id: "tpl-005"
 title: "Add bats test suite for hooks, version-bump guard, init-project, container init, and task workflow"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-001", "tpl-002", "tpl-003", "tpl-004", "tpl-007"]
 touches:
   - "tests/"
   - "template.just"
   - ".github/workflows/template-ci.yml"
-tags: ["template-maintenance", "testing", "bats"]
+tags: ["template-maintenance", "testing", "bats", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-03
 ---
 
 # Add `bats` Test Suite for Template Scripts and Guardrails
