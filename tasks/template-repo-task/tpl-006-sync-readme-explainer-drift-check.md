@@ -8,6 +8,7 @@ touches:
   - "README.md"
   - "explainer/"
   - "template.just"
+  - "tests/"
 tags: ["template-maintenance", "docs", "adr-0008"]
 verify:
   - type: bash

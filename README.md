@@ -6,14 +6,14 @@ A reusable, agent-agnostic project template and DevContainer base for structured
 
 | Pillar | Implementation |
 | :--- | :--- |
-| **1. Isolation** | Layered DevContainer (`base-image/Dockerfile` → `.devcontainer/Dockerfile`) with **per-project** CLI state volumes, no runtime `sudo`, and zero host-filesystem leakage |
+| **1. Isolation** | Layered DevContainer (`base-image/Dockerfile` → `.devcontainer/Dockerfile`) with **per-project** CLI state volumes and no runtime `sudo`. It keeps agents away from the host filesystem outside the project and from other projects' code and credentials. It does **not** block outbound network egress (an agent can exfiltrate this project's code and its per-project tokens), and it does **not** stop a hijacked agent from tampering with the bind-mounted `.git/config` or `.git/hooks/`, which then execute on the **host** the next time you run `git` there. See [ADR-0008](./docs/adr/0008-outbound-network-egress-and-mitigations.md) for the mitigations and the [incident runbook](./docs/adr/0008-outbound-network-egress-and-mitigations.md#decision) (Decision 3) |
 | **2. Engineering Discipline** | Commit-pinned, curated `obra/superpowers` craft skills installed globally in the base image (TDD, debugging, verification, brainstorming, worktrees) |
 | **3. Multi-Agent Orchestration** | [Herdr](https://herdr.dev) hosting independent Worker & Reviewer panes (the Reviewer works in an isolated container-local clone; a 3-round circuit breaker bounds the loop) |
 | **4. Durable Design Memory** | Git-tracked `docs/architecture.md`, append-only `docs/adr/`, and feature `docs/specs/` |
 | **5. Task Planning & Parallel Tracks** | [`driangle/taskmd`](https://github.com/driangle/taskmd) (one Markdown file per task in `tasks/` with `dependencies`, `touches`, and `verify:`) |
 | **6. Agent-Agnostic Core & CI** | Canonical `AGENTS.md` + `.agents/skills/` + `.githooks/pre-push` + `.github/workflows/ci.yml`, with thin adapters for **`agy`**, **`claude`**, and **`codex`** |
 
-See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0005`) for the full design rationale and security boundaries.
+See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0010`) for the full design rationale and security boundaries.
 
 > **New here?** Open [explainer/index.html](./explainer/index.html) in a browser for an interactive, self-contained tour: every part and how they connect, how to create a project, the Worker ↔ Reviewer workflow as an animation, and how to maintain and upgrade it. It needs no server or internet connection, and can be deleted from projects created from the template.
 
@@ -64,9 +64,9 @@ Auth state is stored in **per-project** named Docker volumes (`agenticwork-{agy,
 
 ### 4. Run Onboarding Task `001`
 
-Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md) to replace the fail-loud placeholders in `justfile` (`just check`), enable the `project-checks` job in `.github/workflows/ci.yml`, and fill in `AGENTS.md` and `docs/architecture.md`.
+Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md): run `just init-project` to delete the template-only files (template tasks, `tests/`, `template.just`, …; see [ADR-0007](./docs/adr/0007-template-project-split-and-init.md)), replace the fail-loud placeholders in `justfile` (`just check`), enable the `project-checks` job in `.github/workflows/ci.yml`, and fill in `AGENTS.md` and `docs/architecture.md`.
 
-*(To validate the template infrastructure itself inside `AgenticWork_Base`, run `just check-template`; it also verifies that `.devcontainer/Dockerfile` pins the version in `base-image/VERSION`.)*
+*(Inside `AgenticWork_Base` itself the gate is `just check-template`: task files, shellcheck, JSON config, hadolint, the image and CI pins, a drift check that keeps [explainer/index.html](./explainer/index.html) on the current Ubuntu release and `base-image/VERSION`, and the bats suite in `tests/`. Dispatch there with `just next-template` / `just tracks-template`.)*
 
 ---
 
@@ -85,9 +85,11 @@ Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-projec
    just herdr-stop
    ```
    `just herdr-start` verifies it is running inside an AgenticWork container (`AGENTIC_WORK_CONTAINER=1`), creates (or refreshes) a container-local clone for the Reviewer at `/tmp/herdr-review/<project>`, starts a headless `herdr server` if needed, labels the panes **`worker`**, **`reviewer`**, and **`monitor`**, and exports `WORKER_PANE_ID`, `REVIEWER_PANE_ID`, `MONITOR_PANE_ID`, `WORKER_REPO_ROOT`, and `REVIEW_CLONE` into every pane. Once attached, tell the `worker` pane *"Run `work-task` on the next task"*.
-   * **Worker pane (`worker`)** follows `work-task` + Superpowers (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`), must pass `just check`, and **commits the task state (`tasks/`, including `tasks/.worklogs/`) before every handoff**, because the Reviewer only sees committed code.
-   * **Reviewer pane (`reviewer`, in `$REVIEW_CLONE`)** follows `review-task` (fresh context, Stage 1 spec check → Stage 2 architecture/test/doc check, hard cap of **3 rounds** before escalating to `blocked`). It reads the code from its clone but reads and writes task state in the Worker's tree via `taskmd -d "$WORKER_REPO_ROOT/tasks"`; on approval it keeps status `in-review` and tags the task `approved`, and the Worker commits that verdict.
-4. **Merge (Human Gate):** Review the approved branch/PR, verify CI is green, merge to `main`, and mark the task `completed` (`taskmd set <id> --status completed`).
+   * **Worker pane (`worker`)** follows `work-task` + Superpowers (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`). It branches `task/<id>-<slug>` from a fresh `main`, commits the `in-progress` claim, implements test-first, and hands off with **`just handoff <id> <round>`**, which re-runs the gate, sets `in-review`, logs the round, commits `tasks/` (worklogs included, because the Reviewer only sees committed code) and prints the `[HANDOFF:REVIEW]` envelope.
+   * **Reviewer pane (`reviewer`, in `$REVIEW_CLONE`)** follows `review-task` (fresh context, Stage 1 spec check → Stage 2 architecture/test/doc check, hard cap of **3 rounds** before escalating to `blocked`). It reviews the handoff commit in its clone and records the verdict with **`WORKER_TREE=<worktree> just verdict <id> <approve|changes|block> <round> "<summary>"`**, which writes task state into the Worker's tree only and never commits there (approve: tag `approved`, status stays `in-review`; changes: back to `in-progress`; block: `blocked`).
+   * **The Worker commits every verdict** with **`just record-verdict <id>`**; on approval, **`just record-verdict <id> complete`** sets `status: completed` as the branch's final commit.
+   * `just active` shows every local `task/*` branch and the status committed on it.
+4. **Merge (Human Gate):** Review the approved PR, verify CI is green, and merge it. The merge is what lands `completed` on `main`: `main` only ever holds `pending` and `completed` tasks, nobody sets `completed` there by hand, and CI (`just check-task-approvals`) fails any PR that sets `completed` without the `approved` tag ([ADR-0006](./docs/adr/0006-task-state-and-merge-completion.md)). Then run `git pull --ff-only` on the host so the next branch starts from a fresh `main`.
 
 ---
 
