@@ -210,8 +210,9 @@ cmd_verdict() {
     status="$(fm_scalar status < "${file}")"
     [ "${status}" = in-review ] || die "task ${id} is '${status}' in ${tree}; expected in-review (did the Worker commit its handoff?)."
     wl="$(worklog_file "${file}" "${id}")"
-    [ -f "${wl}" ] && grep -Fq "Worker (Round ${round}/3)" "${wl}" \
-        || die "no 'Worker (Round ${round}/3)' handoff in ${wl}: check the round number."
+    if [ ! -f "${wl}" ] || ! grep -Fq "Worker (Round ${round}/3)" "${wl}"; then
+        die "no 'Worker (Round ${round}/3)' handoff in ${wl}: check the round number."
+    fi
     if grep -Fq "Reviewer (Round ${round}/3)" "${wl}"; then
         die "a Round ${round}/3 verdict is already recorded for ${id}."
     fi
