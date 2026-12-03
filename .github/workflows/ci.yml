@@ -69,6 +69,35 @@ jobs:
       - name: Validate JSON/JSONC files
         run: just validate-json
 
+  # ADR-0006 Decision 4: a task may only become `completed` together with its `approved` review tag
+  # (human-gate tasks already tagged `human` on the base are exempt). Needs only git + bash + awk.
+  task-approvals:
+    name: Completed tasks carry the approved tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository (full history for the base diff)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check newly completed tasks (pull request)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash ./scripts/task-workflow.sh check-approvals "${BASE_SHA}"
+
+      - name: Check newly completed tasks (push to main)
+        if: github.event_name == 'push'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ -z "${BEFORE_SHA}" ] || [ "${BEFORE_SHA}" = "0000000000000000000000000000000000000000" ]; then
+            echo "No previous commit for this push; skipping the approved-tag check."
+            exit 0
+          fi
+          bash ./scripts/task-workflow.sh check-approvals "${BEFORE_SHA}"
+
   # TODO (Task 001): Uncomment and configure this job for your project's stack so CI
   # independently enforces `just check` on every pull request.
   # project-checks:

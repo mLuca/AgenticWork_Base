@@ -2,67 +2,74 @@
 name: work-task
 description: >-
   Use when acting as a Worker agent executing a driangle/taskmd task from tasks/.
-  Guides claiming a task, TDD implementation, running just check, updating the
-  worklog, and handing off to a Reviewer pane via Herdr. Replaces Superpowers
-  executing-plans for this repository.
+  Guides claiming an assigned task from a fresh main, TDD implementation, the
+  just handoff / just record-verdict lifecycle recipes, FOLLOW-UP logging, and
+  Herdr handoff to a Reviewer pane. Replaces Superpowers executing-plans for
+  this repository.
 ---
 
 # Execute a `taskmd` Task (Worker Role)
 
-Use this skill when implementing a task from `tasks/`. Compose it with the global Superpowers craft skills (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`, `using-git-worktrees`).
+Use this skill when implementing a task from `tasks/`. Compose it with the global Superpowers craft skills (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`, `using-git-worktrees`). The lifecycle follows ADR-0006: `main` only holds `pending` and `completed` tasks, and every state change in between happens on your task branch.
 
 <HARD-GATE>
-1. Never work directly on `main`. Always work on a task branch (or isolated git worktree when running in parallel).
-2. Never hand off a task to review without freshly running `just check` and observing exit code 0.
-3. Never expand scope silently; record unrelated bugs/ideas as new `pending` tasks in `tasks/`.
+1. Never commit to local `main`. Always work on a `task/<id>-<slug>` branch (or an isolated git worktree when running in parallel).
+2. Never hand off without a fresh passing gate: `just handoff` runs it for you (`just check`, or `just check-template` in `AgenticWork_Base`) and refuses on failure.
+3. Never expand scope silently and never create task files yourself: record unrelated bugs/ideas as `FOLLOW-UP: <description>` worklog entries for the Captain.
+4. Only set `completed` through `just record-verdict <id> complete` after `[REVIEW:APPROVED]`.
 </HARD-GATE>
 
 ## Procedure
 
-### 1. Select & Claim Task
-* If not assigned a specific task ID, run `taskmd next` to pick the highest-priority unblocked `pending` task.
+### 1. Get an Assignment and a Fresh `main`
+* Work on the task ID the **Captain** assigned you. Only a single standalone Worker may pick its own task, and only from an up-to-date `main` (`taskmd next`; in `AgenticWork_Base` use `just next-template`, never plain `taskmd next`, which recommends derived-project task `001`).
+* Check `main` freshness before branching:
+  ```bash
+  git fetch origin main && git rev-list --count main..origin/main   # must print 0 (fast-forward main first if not)
+  ```
+  In Tier 0 (no container `GH_TOKEN`) the fetch may fail: say so, and ask the human to confirm they ran `git pull --ff-only` on the host after the last merge before you branch.
 * Read the full task file, its linked `docs/specs/` file, `docs/architecture.md`, and any referenced ADRs in `docs/adr/`.
-* Create a dedicated branch `task/<id>-<slug>` (or a git worktree under `.worktrees/task-<id>` via Superpowers `using-git-worktrees` if parallel workers are active).
-* Mark the task in progress and record your claim in the worklog:
+
+### 2. Claim on the Task Branch
+* Create `task/<id>-<slug>` from `main` (or a worktree under `.worktrees/task-<id>` via Superpowers `using-git-worktrees` when parallel Workers are active).
+* Mark the task in progress, log the claim, and **commit it right away** so `just active` shows it to everyone:
   ```bash
   taskmd set <id> --status in-progress
   taskmd worklog <id> --add "Worker (<cli>) claimed task on branch task/<id>-<slug>"
+  git add tasks/ && git commit -m "chore(tasks): claim task <id>"
   ```
 
-### 2. Implement with Craft Discipline
+### 3. Implement with Craft Discipline
 * Follow Superpowers **`test-driven-development`**: write a failing test first, verify it fails for the right reason, write minimal code to pass, then refactor.
 * If tests fail unexpectedly or behavior is unclear, invoke Superpowers **`systematic-debugging`** rather than guessing.
 * Keep diffs tightly scoped to the task's Acceptance Criteria and `touches:` list.
+* Out-of-scope discoveries: `taskmd worklog <id> --add "FOLLOW-UP: <description>"`. The Captain promotes them into tasks on a `plan/<slug>` branch.
 * Update `docs/architecture.md` (or add/update an ADR) if the task changed system structure or invariants.
 
-### 3. Deterministic Verification Gate
-* Run the task's targeted Verification commands AND the full repo gate:
-  ```bash
-  just check
-  ```
+### 4. Verify and Commit
+* Run the task's targeted Verification commands (`taskmd verify <id>` when defined) and the full gate (`just check`, or `just check-template` in `AgenticWork_Base`).
 * Follow Superpowers **`verification-before-completion`**: do not trust memory or earlier runs—verify fresh output after your final edit.
-* Commit all code changes cleanly on the task branch (no stray debug files).
+* Commit all code changes cleanly on the task branch (no stray debug files). `just handoff` refuses while anything outside `tasks/` is uncommitted.
 
-### 4. Hand Off to Reviewer via Herdr
-The Reviewer inspects a **separate clone that only sees committed state**, so the handoff metadata must be committed *before* you notify the Reviewer.
-* Record the handoff, then commit the task state (the worklog lives in `tasks/.worklogs/`, which is untracked until added):
-  ```bash
-  taskmd set <id> --status in-review
-  taskmd worklog <id> --add "Worker (Round N/3): branch=task/<id>-<slug>, just check passed, handed off to Reviewer"
-  git add tasks/
-  git commit -m "chore(tasks): hand off task <id> for review (round N/3)"
-  git rev-parse HEAD   # commit SHA to send in the handoff
-  ```
-* Use the `herdr-orchestrate` skill to send `[HANDOFF:REVIEW]` to `$REVIEWER_PANE_ID` (falling back to the pane labeled `reviewer` in `herdr pane list`). The message MUST include the task ID, branch, commit SHA, review round (`Round 1/3`, `Round 2/3`, or `Round 3/3`), and the **absolute path of your working tree** (`$PWD` at the repo root; `$WORKER_REPO_ROOT` for the default single-Worker setup, or `.worktrees/task-<id>` when running in parallel). Reviewers read and write task state in that tree.
-
-### 5. Respond to Review Feedback
-The Reviewer writes its verdict (worklog entry, `approved`/`blocked` tag or status) into **your** working tree via `taskmd -d`. As soon as a verdict arrives, commit it so it is not lost:
+### 5. Hand Off to Reviewer via Herdr
+The Reviewer inspects a **separate clone that only sees committed state**, so the handoff metadata must be committed *before* you notify it. One recipe does all of it:
 ```bash
-git add tasks/
-git commit -m "chore(tasks): record review round N verdict for task <id>"
+envelope="$(just handoff <id> <round> "<what you tested, what you did not run>")"
 ```
-* When the Reviewer returns `[REVIEW:CHANGES_REQUESTED]`, follow Superpowers **`receiving-code-review`**:
-  * Read every blocking item carefully; push back with technical evidence if a critique contradicts the spec or an ADR.
-  * Fix all valid blocking issues via TDD, re-run `just check`, commit, then repeat Step 4 for the next round (a new worklog entry and `[HANDOFF:REVIEW]`).
-* When the Reviewer returns `[REVIEW:APPROVED]`, commit the verdict as above, then stop and report completion so the human can perform the final merge (or follow Superpowers `finishing-a-development-branch` if instructed).
-* If the Reviewer returns `[ESCALATE:BLOCKED]` (after Round 3), commit the verdict as above and stop immediately—do not keep iterating without human input.
+`just handoff` re-runs the gate, removes a stale `approved` tag on rounds 2–3, sets `in-review`, logs `Worker (Round N/3): ...`, commits `tasks/` (worklogs included), and prints the `[HANDOFF:REVIEW]` envelope with the task ID, branch, commit SHA, round, and your **absolute working-tree path** (`worktree=`). It refuses a round that was already handed off.
+
+Send the envelope with the `herdr-orchestrate` skill to `$REVIEWER_PANE_ID` (falling back to the pane labeled `reviewer` in `herdr pane list`).
+
+### 6. Respond to Review Feedback
+The Reviewer writes its verdict (worklog entry, tag or status) into **your** working tree with `just verdict` and never commits there. As soon as a verdict arrives, commit it:
+```bash
+just record-verdict <id>
+```
+* **`[REVIEW:CHANGES_REQUESTED]`** (status is back to `in-progress`): follow Superpowers **`receiving-code-review`**. Read every blocking item; push back with technical evidence if a critique contradicts the spec or an ADR. Fix valid items via TDD, commit, then `just handoff <id> <next round>` and send the new envelope.
+* **`[REVIEW:APPROVED]`**: make completion the branch's final commit, then stop and report so the human can push, review, and merge:
+  ```bash
+  just record-verdict <id> complete   # status: completed, tag approved kept; refuses without approved or with unreviewed changes
+  ```
+  Merging the PR marks the task `completed` on `main` atomically; CI rejects `completed` without `approved`.
+* **`[ESCALATE:BLOCKED]`** (after Round 3): run `just record-verdict <id>` and stop immediately—do not keep iterating without human input.
+* **Human requests changes on the PR** after completion: set the task back with `taskmd set <id> --status in-progress --remove-tag approved`, commit, fix, and hand off the next round (after Round 3 there is none: escalate to the human).

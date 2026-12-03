@@ -12,6 +12,8 @@ This file is the single source of truth for **all** coding agents (`agy`, `claud
 * **Primary Stack:** `<e.g., TypeScript / Python / Rust / Go>`
 * **Deterministic Verification Gate:** `just check` (MUST pass before any task moves to `in-review` or `completed`)
 
+> **Inside `AgenticWork_Base` itself** (the template repository, marked by `.agentic-template`): the gate is `just check-template`, and dispatch uses `just next-template` / `just tracks-template`. Never use plain `taskmd next` / `just next` there: derived-project task `001` stays `pending` in the template forever and would always be recommended first. `just handoff` picks the right gate automatically.
+
 ---
 
 ## 2. Repository Map & Sources of Truth
@@ -31,22 +33,28 @@ This file is the single source of truth for **all** coding agents (`agy`, `claud
 
 ## 3. End-to-End Workflow
 
-All non-trivial work follows a four-stage lifecycle with explicit human gates:
+All non-trivial work follows a four-stage lifecycle with explicit human gates. Task state follows ADR-0006: `main` only ever holds `pending` and `completed` tasks, in-flight state lives on task branches (`just active` shows it), and **nobody commits to local `main`**. Every change, including planning, reaches `main` through a PR.
 
 1. **Design (`brainstorm-spec` + Superpowers `brainstorming`)**
    * Clarify intent, edge cases, and non-goals before writing code.
    * Write the agreed spec to `docs/specs/NNNN-<slug>.md` (and draft an ADR in `docs/adr/` if architectural).
    * **Human Gate:** Wait for human approval of the spec before creating tasks.
-2. **Plan (`plan-tasks`)**
-   * Decompose the approved spec into atomic `taskmd` files in `tasks/`.
-   * Populate `dependencies` and `touches` accurately so `taskmd tracks` can compute conflict-free parallel tracks.
-   * **Human Gate:** Wait for human approval of the task list before autonomous execution.
+2. **Plan (`plan-tasks`, Captain only)**
+   * The **Captain** (the human or a dedicated captain pane) is the single dispatcher: it alone creates task files and allocates task IDs, on a `plan/<slug>` branch merged via PR.
+   * Decompose the approved spec into atomic `taskmd` files in `tasks/`, with accurate `dependencies` and `touches` so `taskmd tracks` can compute conflict-free parallel tracks.
+   * **Human Gate:** Wait for human approval of the task list (and merge of the `plan/<slug>` PR) before autonomous execution.
 3. **Execute ↔ Review Loop (`work-task`, `review-task`, `herdr-orchestrate`)**
-   * **Worker** (`worker` pane) claims a `pending` unblocked task, sets status to `in-progress`, implements with strict TDD, passes `just check`, then sets status to `in-review`, logs the handoff, **commits `tasks/` (including `tasks/.worklogs/`)**, and notifies the **Reviewer** (`reviewer` pane, `$REVIEWER_PANE_ID`) via Herdr.
-   * **Reviewer** operates in a fresh context from its own container-local clone (`$REVIEW_CLONE`, committed state only; ideally a different model/CLI), verifies spec compliance, architecture/ADR alignment, test quality, and doc updates, and replies to `$WORKER_PANE_ID`. Task state lives in the Worker's tree, so the Reviewer always reads and writes it with `taskmd -d "<worker-tree>/tasks" ...` and the Worker commits each verdict. On approval, the Reviewer keeps status `in-review` and adds the `approved` tag (`taskmd -d "<worker-tree>/tasks" set <id> --add-tag approved`)—never `completed`—so dependent tasks stay blocked until merge.
-   * **Circuit Breaker:** Maximum **3 review rounds** per task. If still unresolved after Round 3, set status to `blocked`, log the exact deadlock in the task worklog, and escalate to the human.
+   * **Captain** runs `taskmd next` / `taskmd tracks` on an up-to-date `main` and assigns each Worker an explicit task ID. Parallel Workers never self-claim; a single standalone Worker may run `taskmd next` only on an up-to-date `main`.
+   * **Worker** (`worker` pane) checks that `main` is fresh, branches `task/<id>-<slug>`, sets `in-progress` and commits the claim, implements with strict TDD, commits the code, then runs **`just handoff <id> <round>`**. That recipe re-runs the gate, sets `in-review`, logs the handoff, commits `tasks/` (worklogs included) and prints the `[HANDOFF:REVIEW]` envelope for the **Reviewer** (`$REVIEWER_PANE_ID`). Out-of-scope discoveries become `FOLLOW-UP: <description>` worklog entries, never new task files.
+   * **Reviewer** operates in a fresh context from its own container-local clone (`$REVIEW_CLONE`, committed state only; ideally a different model/CLI), verifies spec compliance, architecture/ADR alignment, test quality, and doc updates, then runs **`WORKER_TREE=<worktree> just verdict <id> <approve|changes|block> <round> "<summary>"`**. That recipe only writes task state into the Worker's tree (approve: tag `approved`, status stays `in-review`; changes: back to `in-progress`; block: `blocked`) and **never commits there**; the Reviewer sends the envelope it prints.
+   * **Worker** commits each verdict with **`just record-verdict <id>`**. On `[REVIEW:APPROVED]` it runs **`just record-verdict <id> complete`**, which sets `status: completed` (keeping tag `approved`) as the branch's final commit.
+   * **Circuit Breaker:** Maximum **3 review rounds** per task. If still unresolved after Round 3, the Reviewer runs `just verdict <id> block 3 "<deadlock summary>"` and escalates to the human.
 4. **Merge (Human Gate)**
-   * Once approved (`in-review` + tag `approved`), the human reviews and merges the branch to `main`, then marks the task `completed` (`taskmd set <id> --status completed`).
+   * The human pushes the branch, reviews, and merges the PR. Merging atomically marks the task `completed` on `main` (CI fails any PR that sets `completed` without `approved`). If the human requests changes on the PR, the Worker sets the task back to `in-progress` and removes the `approved` tag.
+   * After every merge, the human runs `git pull --ff-only` on the host so the next branch starts from a fresh `main` (required in Tier 0, where the container cannot fetch).
+   * The Captain promotes `FOLLOW-UP:` entries into new tasks on a `plan/<slug>` branch and logs `PROMOTED: <description> -> <new-id>` in the source worklog so nothing is promoted twice.
+
+**Fast Lane (ADR-0006 Decision 7):** a small fix or chore the human requests directly (no spec, no ADR or `docs/architecture.md` impact, no new dependency, one focused diff of roughly under 30 minutes) skips the task file. It goes on a `fix/<slug>` branch whose PR references the request, still needs a failing test first where behavior changes, a fresh passing gate, and **one** review round (Reviewer pane or the human on the PR). If that round finds blocking issues, it moves to the full flow with a task file.
 
 ---
 
@@ -70,11 +78,18 @@ Do **not** create `docs/plans/` checklists or use internal subagent loops when t
 
 ## 5. `taskmd` Conventions (`driangle/taskmd`)
 
+Lifecycle recipes (ADR-0006; prefer these over raw `taskmd` commands for transitions):
+* `just active` — read-only view of every local `task/*` branch and the task status committed on it
+* `just handoff <id> <round> ["<note>"]` — Worker: gate, `in-review`, worklog, commit `tasks/`, print `[HANDOFF:REVIEW]`
+* `just verdict <id> <approve|changes|block> <round> "<summary>"` — Reviewer: write the verdict into `$WORKER_TREE/tasks`, print the reply (never commits)
+* `just record-verdict <id> [complete]` — Worker: commit the verdict; `complete` sets `completed` on approval
+* `just check-task-approvals [base]` — the CI guard: no task becomes `completed` without `approved`
+
 Common commands:
-* `taskmd next` — pick the highest-priority unblocked `pending` task
+* `taskmd next` — pick the highest-priority unblocked `pending` task (Captain, on an up-to-date `main`; in `AgenticWork_Base` use `just next-template`)
 * `taskmd next-id` — get the next available task ID when planning
 * `taskmd list` / `taskmd list --status in-review` / `taskmd status` — inspect queue & active tasks
-* `taskmd tracks` — identify conflict-free parallel tracks based on `dependencies` & `touches`
+* `taskmd tracks` — identify conflict-free parallel tracks based on `dependencies` & `touches` (in `AgenticWork_Base`: `just tracks-template`)
 * `taskmd set <id> --status <status>` — update lifecycle state (`pending` → `in-progress` → `in-review` → `completed` | `blocked`)
 * `taskmd worklog <id> --add "<note>"` — append a timestamped entry to a task's worklog (stored in `tasks/.worklogs/<id>.md`; commit it together with the task file)
 * `taskmd -d <worker-tree>/tasks <command>` — operate on another checkout's task files (the Reviewer uses this for every status/tag/worklog change)
@@ -87,10 +102,10 @@ Every feature task must link to its parent spec (`docs/specs/...`); small standa
 
 ## 6. Hard Guardrails
 
-* **Never push directly to `main`** and never force-push shared branches. The tracked `.githooks/pre-push` guard (activated inside the devcontainer for repos under `/workspaces/` and `/tmp/herdr-review/` by `includeIf` rules in the base image's `/etc/gitconfig`, see ADR-0009) is a soft local check for all CLIs. The hard boundary is credentials: the container holds no `Contents: write` token unless `main` has server-side protection (see ADR-0005).
+* **Never commit to local `main` or push directly to `main`**, and never force-push shared branches. The tracked `.githooks/pre-push` guard (activated inside the devcontainer for repos under `/workspaces/` and `/tmp/herdr-review/` by `includeIf` rules in the base image's `/etc/gitconfig`, see ADR-0009) is a soft local check for all CLIs. The hard boundary is credentials: the container holds no `Contents: write` token unless `main` has server-side protection (see ADR-0005).
 * **Never merge PRs or delete repos** via `gh` — opening draft PRs and inspecting CI runs is fine only with a repo-scoped `GH_TOKEN` of the appropriate tier (`.env.example`), while merging to `main` is always a human gate.
-* **Never claim a task is done or ready for review** without freshly running `just check` and observing exit code 0 in the current session.
+* **Never claim a task is done or ready for review** without freshly running `just check` (`just check-template` in `AgenticWork_Base`) and observing exit code 0 in the current session.
 * **Never bypass or weaken tests/linters** to make a check pass.
 * **Never commit secrets**, `.env` files, or credentials.
 * **Keep docs in sync:** Structural changes require updating `docs/architecture.md` (and adding an ADR when a durable tradeoff is chosen).
-* **Stay scoped:** Only edit files relevant to your claimed task; log unrelated issues as new `pending` tasks in `tasks/` instead of expanding scope silently.
+* **Stay scoped:** Only edit files relevant to your claimed task; record unrelated issues as `FOLLOW-UP: <description>` entries in your task's worklog (only the Captain creates task files, ADR-0006) instead of expanding scope silently.

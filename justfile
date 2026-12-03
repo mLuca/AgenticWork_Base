@@ -86,6 +86,31 @@ board:
     taskmd web start
 
 # ==============================================================================
+# Task Lifecycle Helpers (ADR-0006; logic in scripts/task-workflow.sh)
+# ==============================================================================
+# Envelopes go to stdout; progress and gate output go to stderr.
+
+# Read-only: list local task/* branches and the task status committed on each (main holds only pending/completed)
+active base="main":
+    @bash ./scripts/task-workflow.sh active {{quote(base)}}
+
+# Worker: run the gate, set in-review, log the handoff, commit tasks/, print the [HANDOFF:REVIEW] envelope
+handoff id round note="":
+    @bash ./scripts/task-workflow.sh handoff {{quote(id)}} {{quote(round)}} {{quote(note)}}
+
+# Reviewer: write the verdict into $WORKER_TREE/tasks (never commits there) and print the reply envelope
+verdict id kind round summary:
+    @bash ./scripts/task-workflow.sh verdict {{quote(id)}} {{quote(kind)}} {{quote(round)}} {{quote(summary)}}
+
+# Worker: commit tasks/ after a verdict; `complete` sets status completed (keeping tag approved) on [REVIEW:APPROVED]
+record-verdict id mode="":
+    @bash ./scripts/task-workflow.sh record-verdict {{quote(id)}} {{quote(mode)}}
+
+# Fail if a task became `completed` since <base> without the `approved` tag (CI runs this on every PR)
+check-task-approvals base="origin/main":
+    @bash ./scripts/task-workflow.sh check-approvals {{quote(base)}}
+
+# ==============================================================================
 # Herdr Multi-Agent Workspace Helpers
 # ==============================================================================
 

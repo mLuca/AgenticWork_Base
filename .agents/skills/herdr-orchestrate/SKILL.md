@@ -65,40 +65,50 @@ herdr pane wait-output <pane_id> --match "[REVIEW:" --timeout 300000
 
 ## Task State Ownership
 
-* **Task state** (status, tags, worklog under `tasks/.worklogs/`) lives in the **Worker's working tree**. The Reviewer reads and writes it with `taskmd -d "<worker-tree>/tasks" ...`; the Worker commits `tasks/` as soon as a verdict arrives.
+* **Task state** (status, tags, worklog under `tasks/.worklogs/`) lives in the **Worker's working tree** on its task branch; `main` only holds `pending` and `completed` (ADR-0006). The Reviewer writes its verdict there with `just verdict` (built on `taskmd -d "<worker-tree>/tasks" ...`), which never commits; the Worker commits it with `just record-verdict` as soon as the verdict arrives.
+* `just active` shows every local `task/*` branch with the status committed on it: use it, not `taskmd status` on `main`, to see in-flight work.
 * **Code under review** is read from the Reviewer's clone (`$REVIEW_CLONE`) at the committed SHA in the handoff.
 * Always include the Worker's absolute tree path (`worktree=`) in handoffs so the Reviewer targets the right tree, including parallel Workers under `.worktrees/task-<id>`.
 
 ## Standard Handoff Message Envelopes
 
-Always send concise, single-paragraph structured messages (avoid massive code dumps—put details in the task's worklog and point the sibling agent to the file, branch, and commit!).
+Always send concise, single-paragraph structured messages (avoid massive code dumps—put details in the task's worklog and point the sibling agent to the file, branch, and commit!). Do not hand-write them: `just handoff` and `just verdict` print the exact envelope on stdout after recording and (for handoffs) committing the state, so capture and send it:
+```bash
+envelope="$(just handoff <id> <round> "<note>")"                       # Worker
+herdr agent wait "${REVIEWER_PANE_ID}" --until idle --until done --timeout 300000
+herdr agent prompt "${REVIEWER_PANE_ID}" "${envelope}"
+
+reply="$(WORKER_TREE=<worktree> just verdict <id> <kind> <round> "<summary>")"   # Reviewer
+herdr agent prompt "${WORKER_PANE_ID}" "${reply}"
+```
+The formats below are what the recipes print.
 
 ### Worker → Reviewer
 ```text
-[HANDOFF:REVIEW] task=<id> branch=task/<id>-<slug> commit=<sha> round=<N>/3 worktree=<abs path of Worker tree> — Please activate the review-task skill: read task state via `taskmd -d <worktree>/tasks`, review commit <sha> in your clone, verify just check passes, and reply to pane <worker_pane_id> with [REVIEW:APPROVED], [REVIEW:CHANGES_REQUESTED], or [ESCALATE:BLOCKED].
+[HANDOFF:REVIEW] task=<id> branch=task/<id>-<slug> commit=<sha> round=<N>/3 worktree=<abs path of Worker tree> — Please activate the review-task skill: read task state via `taskmd -d <worktree>/tasks`, review commit <sha> in your clone, verify `just <gate>` passes, record the verdict with `WORKER_TREE=<worktree> just verdict <id> <approve|changes|block> <N> "<summary>"`, and reply to pane <worker_pane_id> with the envelope it prints.
 ```
 
 ### Reviewer → Worker (Approved)
 ```text
-[REVIEW:APPROVED] task=<id> branch=task/<id>-<slug> round=<N>/3 — Verdict recorded in your tree (tasks/.worklogs + tag approved); please commit tasks/. Ready for human merge.
+[REVIEW:APPROVED] task=<id> branch=task/<id>-<slug> round=<N>/3 — Verdict recorded in your tree (worklog + tag approved). Run `just record-verdict <id> complete` to commit status completed as the branch's final commit; then it is ready for human merge.
 ```
 
 ### Reviewer → Worker (Changes Requested)
 ```text
-[REVIEW:CHANGES_REQUESTED] task=<id> branch=task/<id>-<slug> round=<N>/3 — Blocking items recorded in your tree's worklog for task <id> (Round <N>/3); please commit tasks/, fix, re-run just check, commit, and re-handoff to pane <reviewer_pane_id>.
+[REVIEW:CHANGES_REQUESTED] task=<id> branch=task/<id>-<slug> round=<N>/3 — Blocking items recorded in your tree's worklog for task <id> (Round <N>/3). Run `just record-verdict <id>`, fix them, then `just handoff <id> <N+1>` and send the new envelope to pane <reviewer_pane_id>.
 ```
 
 ### Reviewer → Worker and Human / Captain (Circuit Breaker Tripped)
-Send the same message to the Worker pane (so it commits `tasks/` with the `blocked` status and stops) and to the Captain/User pane.
+Send the same message to the Worker pane (so it commits the `blocked` status with `just record-verdict <id>` and stops) and to the Captain/User pane.
 ```text
-[ESCALATE:BLOCKED] task=<id> branch=task/<id>-<slug> round=3/3 — Max review rounds reached. Task marked blocked; deadlock summary recorded in the worklog for task <id> in your tree. Worker: commit tasks/ and stop. Human decision required.
+[ESCALATE:BLOCKED] task=<id> branch=task/<id>-<slug> round=3/3 — Task marked blocked; the deadlock summary is in the worklog for task <id> in your tree. Worker: run `just record-verdict <id>` and stop. Human decision required.
 ```
 
 ## Parallel Execution Pattern (Captain / Multi-Worker)
 
-When running more than one Worker concurrently:
-1. Run `taskmd tracks` to find tasks with zero dependency or `touches:` overlap.
-2. Assign **one task per track** to its own git worktree under `.worktrees/task-<id>` (never run two Workers in the same working tree!). Create and prune these worktrees from inside the container only: they record container-absolute paths, which host Git cannot resolve.
+When running more than one Worker concurrently, one **Captain** (the human or a dedicated captain pane) is the single dispatcher (ADR-0006):
+1. On an up-to-date `main` (the human runs `git pull --ff-only` on the host after every merge), run `taskmd tracks` (`just tracks-template` in `AgenticWork_Base`) to find tasks with zero dependency or `touches:` overlap, and `just active` to skip tasks already claimed on a branch.
+2. Assign **one explicit task ID per track** in the Worker's prompt; parallel Workers never self-claim with `taskmd next`. Give each assignment to its own git worktree under `.worktrees/task-<id>` (never run two Workers in the same working tree!). Create and prune these worktrees from inside the container only: they record container-absolute paths, which host Git cannot resolve.
 3. Spawn one Herdr pane per Worker (`cd .worktrees/task-<id>` before launching `agy`, `claude`, or `codex`).
 4. Keep **one dedicated Reviewer pane** (ideally using a different CLI/model than the Workers) processing `in-review` tasks sequentially in fresh context; it reads each Worker's tree path from the handoff.
 5. Check `herdr pane list` to monitor `working` / `idle` / `blocked` states before sending new messages to a pane—do not interrupt a pane while its state is `working`.
