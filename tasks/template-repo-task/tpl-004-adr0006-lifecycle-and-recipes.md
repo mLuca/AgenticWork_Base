@@ -1,11 +1,12 @@
 ---
 id: "tpl-004"
 title: "Implement ADR-0006 task-state lifecycle, handoff/verdict recipes, and CI approved-tag guard"
-status: pending
+status: in-progress
 priority: high
 dependencies: ["tpl-003"]
 touches:
   - "justfile"
+  - "scripts/task-workflow.sh"
   - ".github/workflows/ci.yml"
   - ".agents/skills/"
   - "AGENTS.md"
