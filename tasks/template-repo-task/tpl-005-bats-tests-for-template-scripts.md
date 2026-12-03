@@ -1,7 +1,7 @@
 ---
 id: "tpl-005"
 title: "Add bats test suite for hooks, version-bump guard, init-project, container init, and task workflow"
-status: in-progress
+status: in-review
 priority: medium
 dependencies: ["tpl-001", "tpl-002", "tpl-003", "tpl-004", "tpl-007"]
 touches:
