@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# Deterministic task-lifecycle helpers for the ADR-0006 Worker/Reviewer workflow.
+# Called by the `just active|handoff|verdict|record-verdict|check-task-approvals` recipes and by CI.
+#
+#   task-workflow.sh active [base]                                    read-only view of task/* branches
+#   task-workflow.sh handoff <id> <round> [note]                      Worker: gate, in-review, log, commit tasks/
+#   task-workflow.sh verdict <id> <approve|changes|block> <round> <summary>
+#                                                                     Reviewer: write state into $WORKER_TREE (never commits)
+#   task-workflow.sh record-verdict <id> [complete]                   Worker: commit tasks/ (and set completed)
+#   task-workflow.sh check-approvals <base>                           fail if a task became completed without `approved`
+#
+# Envelopes are the only output on stdout; progress and gate output go to stderr.
+set -euo pipefail
+
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+info() { printf '==> %s\n' "$*" >&2; }
+
+# --- frontmatter parsing (stdin = task file content) --------------------------
+
+# The YAML frontmatter between the first two `---` lines (CRLF tolerated).
+frontmatter() {
+    awk '{ sub(/\r$/, "") } NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } { print }'
+}
+
+# Value of a top-level scalar key, unquoted.
+fm_scalar() {
+    frontmatter | awk -v key="$1" -v q="'" '
+        index($0, key ":") == 1 {
+            v = substr($0, length(key) + 2)
+            gsub(/"/, "", v); gsub(q, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v)
+            print v; exit
+        }'
+}
+
+# One tag per line; accepts an inline `tags: [a, "b"]` list or a block `- a` list.
+fm_tags() {
+    frontmatter | awk -v q="'" '
+        function emit(s) { gsub(/"/, "", s); gsub(q, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s); if (s != "") print s }
+        intags && /^[ \t]*-/ { s = $0; sub(/^[ \t]*-/, "", s); emit(s); next }
+        intags { intags = 0 }
+        /^tags:/ {
+            rest = $0; sub(/^tags:[ \t]*/, "", rest)
+            if (rest == "") { intags = 1; next }
+            gsub(/^\[|\][ \t]*$/, "", rest)
+            n = split(rest, parts, ",")
+            for (i = 1; i <= n; i++) emit(parts[i])
+        }'
+}
+
+# has_tag <tag> < file; buffered so `grep -q` exiting early never trips pipefail.
+has_tag() {
+    local tags
+    tags="$(fm_tags)"
+    grep -Fxq -- "$1" <<<"${tags}"
+}
+
+# --- helpers -------------------------------------------------------------------
+
+# Task files (not README.md, not worklogs) under a directory.
+list_task_files() {
+    find "$1" -name .worklogs -prune -o -type f -name '*.md' ! -name README.md -print
+}
+
+# Path of the single task file whose frontmatter id is <id>.
+task_file() {
+    local dir="$1" id="$2" f
+    local -a matches=()
+    [ -d "${dir}" ] || die "task directory '${dir}' not found."
+    while IFS= read -r f; do
+        [ "$(fm_scalar id < "${f}")" = "${id}" ] && matches+=("${f}")
+    done < <(list_task_files "${dir}")
+    [ "${#matches[@]}" -gt 0 ] || die "no task with id '${id}' under ${dir}."
+    [ "${#matches[@]}" -eq 1 ] || die "task id '${id}' is defined more than once: ${matches[*]}"
+    printf '%s\n' "${matches[0]}"
+}
+
+worklog_file() { printf '%s/.worklogs/%s.md\n' "$(dirname "$1")" "$2"; }
+
+check_round() {
+    case "$1" in
+        1 | 2 | 3) ;;
+        *) die "round must be 1, 2 or 3 (3-round circuit breaker), got '$1'." ;;
+    esac
+}
+
+# Repository root of the current checkout; refuses main (ADR-0006 Decision 1).
+task_branch_root() {
+    local root branch
+    root="$(git rev-parse --show-toplevel)" || die "not inside a git checkout."
+    branch="$(git -C "${root}" symbolic-ref --quiet --short HEAD)" || die "detached HEAD: check out your task branch."
+    case "${branch}" in
+        main | master) die "refusing to commit task state on '${branch}' (ADR-0006: never commit to local main)." ;;
+    esac
+    printf '%s\n%s\n' "${root}" "${branch}"
+}
+
+# Uncommitted or untracked changes outside tasks/ (relative to the current repo root).
+dirty_outside_tasks() {
+    [ -n "$(git status --porcelain --untracked-files=all -- . ':(exclude)tasks')" ]
+}
+
+# Stage tasks/ (worklogs included) and commit only those paths.
+commit_tasks() {
+    git add -- tasks
+    if git diff --cached --quiet -- tasks; then
+        die "no task state changes to commit."
+    fi
+    git commit --quiet -m "$1" -- tasks
+}
+
+# AgenticWork_Base gates on check-template; derived projects (marker removed by init-project) on check.
+gate_recipe() {
+    if [ -f .agentic-template ]; then echo check-template; else echo check; fi
+}
+
+# --- commands ------------------------------------------------------------------
+
+cmd_active() {
+    local base="${1:-main}" branch mb f content id status tags updated found
+    local -a branches files
+    git rev-parse --verify --quiet "${base}^{commit}" >/dev/null || die "base ref '${base}' not found."
+    mapfile -t branches < <(git for-each-ref --format='%(refname:short)' refs/heads/task)
+    if [ "${#branches[@]}" -eq 0 ]; then
+        echo "No local task/* branches."
+        return 0
+    fi
+    printf '%-48s %-12s %-26s %-16s %s\n' BRANCH TASK STATUS UPDATED TAGS
+    for branch in "${branches[@]}"; do
+        mb="$(git merge-base "${base}" "${branch}" || true)"
+        [ -n "${mb}" ] || mb="${base}"
+        updated="$(git log -1 --format=%cr "${branch}")"
+        mapfile -t files < <(git diff --name-only "${mb}" "${branch}" -- tasks \
+            | grep -E '\.md$' | grep -vE '(^|/)\.worklogs/|(^|/)README\.md$' || true)
+        found=0
+        for f in "${files[@]}"; do
+            content="$(git show "${branch}:${f}" 2>/dev/null)" || continue # deleted on the branch
+            id="$(fm_scalar id <<<"${content}")"
+            status="$(fm_scalar status <<<"${content}")"
+            tags="$(fm_tags <<<"${content}" | paste -sd, -)"
+            printf '%-48s %-12s %-26s %-16s %s\n' "${branch}" "${id:-?}" "${status:-?}" "${updated}" "${tags}"
+            found=1
+        done
+        [ "${found}" -eq 1 ] || printf '%-48s %-12s %-26s %-16s %s\n' "${branch}" "-" "(no task state committed)" "${updated}" ""
+    done
+}
+
+cmd_handoff() {
+    [ "$#" -ge 2 ] || die "usage: handoff <id> <round> [note]"
+    local id="$1" round="$2" note="${3:-}" root branch file status gate code wl msg sha
+    check_round "${round}"
+    { read -r root; read -r branch; } < <(task_branch_root)
+    cd "${root}"
+    file="$(task_file tasks "${id}")"
+    status="$(fm_scalar status < "${file}")"
+    case "${status}" in
+        in-progress | in-review) ;;
+        *) die "task ${id} is '${status}'; a handoff needs in-progress (or in-review for a re-handoff)." ;;
+    esac
+    wl="$(worklog_file "${file}" "${id}")"
+    if [ -f "${wl}" ] && grep -Fq "Worker (Round ${round}/3)" "${wl}"; then
+        die "Round ${round}/3 was already handed off for ${id}; use the next round."
+    fi
+    dirty_outside_tasks && die "uncommitted changes outside tasks/: commit your code before handing off."
+
+    gate="$(gate_recipe)"
+    info "Running the verification gate: just ${gate}"
+    just "${gate}" >&2 || die "just ${gate} failed: fix it before handing off."
+
+    code="$(git rev-parse --short HEAD)"
+    if [ "${round}" -gt 1 ] && has_tag approved < "${file}"; then
+        taskmd set "${id}" --remove-tag approved >&2 # stale approval from an earlier round
+    fi
+    taskmd set "${id}" --status in-review >&2
+    msg="Worker (Round ${round}/3): branch=${branch}, worktree=${root}, code=${code}, just ${gate} passed (exit 0)."
+    [ -n "${note}" ] && msg="${msg} ${note}"
+    taskmd worklog "${id}" --add "${msg} Handed off to Reviewer." >&2
+    commit_tasks "chore(tasks): hand off task ${id} for review (round ${round}/3)"
+    sha="$(git rev-parse HEAD)"
+    info "Committed handoff ${sha}. Send the envelope below to the Reviewer (herdr agent prompt \"\$REVIEWER_PANE_ID\" ...)."
+    printf '[HANDOFF:REVIEW] task=%s branch=%s commit=%s round=%s/3 worktree=%s — Please activate the review-task skill: read task state via `taskmd -d %s/tasks`, review commit %s in your clone, verify `just %s` passes, record the verdict with `WORKER_TREE=%s just verdict %s <approve|changes|block> %s "<summary>"`, and reply to pane %s with the envelope it prints.\n' \
+        "${id}" "${branch}" "${sha}" "${round}" "${root}" "${root}" "${sha}" "${gate}" "${root}" "${id}" "${round}" "${HERDR_PANE_ID:-<worker_pane_id>}"
+}
+
+cmd_verdict() {
+    [ "$#" -ge 4 ] || die "usage: verdict <id> <approve|changes|block> <round> <summary>"
+    local id="$1" kind="$2" round="$3" summary="$4" tree tasks file status wl branch reviewer
+    check_round "${round}"
+    case "${kind}" in
+        approve | changes | block) ;;
+        *) die "verdict must be approve, changes or block, got '${kind}'." ;;
+    esac
+    [ -n "${summary}" ] || die "a verdict summary is required (numbered BLOCKING items for changes/block)."
+    if [ "${kind}" = changes ] && [ "${round}" -ge 3 ]; then
+        die "blocking issues on Round 3/3 trip the circuit breaker: use 'block', not 'changes'."
+    fi
+    tree="${WORKER_TREE:-${WORKER_REPO_ROOT:-}}"
+    [ -n "${tree}" ] || die "set WORKER_TREE to the worktree= path from the [HANDOFF:REVIEW] message."
+    tasks="${tree}/tasks"
+    file="$(task_file "${tasks}" "${id}")"
+    status="$(fm_scalar status < "${file}")"
+    [ "${status}" = in-review ] || die "task ${id} is '${status}' in ${tree}; expected in-review (did the Worker commit its handoff?)."
+    wl="$(worklog_file "${file}" "${id}")"
+    [ -f "${wl}" ] && grep -Fq "Worker (Round ${round}/3)" "${wl}" \
+        || die "no 'Worker (Round ${round}/3)' handoff in ${wl}: check the round number."
+    if grep -Fq "Reviewer (Round ${round}/3)" "${wl}"; then
+        die "a Round ${round}/3 verdict is already recorded for ${id}."
+    fi
+    branch="$(git -C "${tree}" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '?')"
+    reviewer="${HERDR_PANE_ID:-<reviewer_pane_id>}"
+
+    # State only: this command never stages or commits in the Worker's tree (ADR-0006 Decision 6).
+    case "${kind}" in
+        approve)
+            taskmd -d "${tasks}" worklog "${id}" --add "Reviewer (Round ${round}/3): APPROVED — ${summary}" >&2
+            taskmd -d "${tasks}" set "${id}" --add-tag approved >&2
+            printf '[REVIEW:APPROVED] task=%s branch=%s round=%s/3 — Verdict recorded in your tree (worklog + tag approved). Run `just record-verdict %s complete` to commit status completed as the branch'"'"'s final commit; then it is ready for human merge.\n' \
+                "${id}" "${branch}" "${round}" "${id}"
+            ;;
+        changes)
+            taskmd -d "${tasks}" worklog "${id}" --add "Reviewer (Round ${round}/3): CHANGES_REQUESTED — ${summary}" >&2
+            taskmd -d "${tasks}" set "${id}" --status in-progress >&2
+            printf '[REVIEW:CHANGES_REQUESTED] task=%s branch=%s round=%s/3 — Blocking items recorded in your tree'"'"'s worklog for task %s (Round %s/3). Run `just record-verdict %s`, fix them, then `just handoff %s %s` and send the new envelope to pane %s.\n' \
+                "${id}" "${branch}" "${round}" "${id}" "${round}" "${id}" "${id}" "$((round + 1))" "${reviewer}"
+            ;;
+        block)
+            taskmd -d "${tasks}" worklog "${id}" --add "Reviewer (Round ${round}/3): BLOCKED — ${summary}" >&2
+            taskmd -d "${tasks}" set "${id}" --status blocked >&2
+            printf '[ESCALATE:BLOCKED] task=%s branch=%s round=%s/3 — Task marked blocked; the deadlock summary is in the worklog for task %s in your tree. Worker: run `just record-verdict %s` and stop. Human decision required.\n' \
+                "${id}" "${branch}" "${round}" "${id}" "${id}"
+            ;;
+    esac
+}
+
+cmd_record_verdict() {
+    [ "$#" -ge 1 ] || die "usage: record-verdict <id> [complete]"
+    local id="$1" mode="${2:-}" root branch file status
+    case "${mode}" in
+        "" | complete) ;;
+        *) die "second argument must be 'complete' or empty, got '${mode}'." ;;
+    esac
+    { read -r root; read -r branch; } < <(task_branch_root)
+    cd "${root}"
+    file="$(task_file tasks "${id}")"
+    if [ "${mode}" = complete ]; then
+        has_tag approved < "${file}" || die "task ${id} has no 'approved' tag: only a [REVIEW:APPROVED] verdict allows completion."
+        status="$(fm_scalar status < "${file}")"
+        [ "${status}" = in-review ] || die "task ${id} is '${status}'; expected in-review + approved."
+        dirty_outside_tasks && die "uncommitted changes outside tasks/ were never reviewed: commit them and hand off a new round instead."
+        taskmd set "${id}" --status completed >&2
+        has_tag approved < "${file}" || die "taskmd dropped the 'approved' tag while completing ${id}."
+        taskmd worklog "${id}" --add "Worker: recorded [REVIEW:APPROVED]; status completed (tag approved kept) as the final commit on ${branch}, ready for human merge." >&2
+        commit_tasks "chore(tasks): complete task ${id} (approved)"
+        info "Task ${id} completed on ${branch}. Push the branch and open the PR; merging it marks ${id} completed on main."
+    else
+        commit_tasks "chore(tasks): record review verdict for task ${id}"
+        info "Committed the verdict for ${id} (status: $(fm_scalar status < "${file}"))."
+    fi
+}
+
+cmd_check_approvals() {
+    [ "$#" -ge 1 ] || die "usage: check-approvals <base-ref>"
+    local base="$1" mb f new old status checked=0 bad=0
+    local -a files
+    git rev-parse --verify --quiet "${base}^{commit}" >/dev/null \
+        || die "base ref '${base}' not found (fetch it first, e.g. git fetch origin main)."
+    mb="$(git merge-base "${base}" HEAD)" || die "no merge base between '${base}' and HEAD."
+    mapfile -t files < <(git diff --name-only --diff-filter=AMR "${mb}" HEAD -- tasks \
+        | grep -E '\.md$' | grep -vE '(^|/)\.worklogs/|(^|/)README\.md$' || true)
+    for f in "${files[@]}"; do
+        new="$(git show "HEAD:${f}")"
+        status="$(fm_scalar status <<<"${new}")"
+        [ "${status}" = completed ] || continue
+        old="$(git show "${mb}:${f}" 2>/dev/null || true)"
+        [ "$(fm_scalar status <<<"${old}")" = completed ] && continue # completed before this change
+        checked=$((checked + 1))
+        if has_tag approved <<<"${new}"; then
+            echo "ok: ${f} is completed with tag 'approved'."
+        elif [ -n "${old}" ] && has_tag human <<<"${old}"; then
+            echo "ok: ${f} is a human-gate task (tag 'human' predates this change)."
+        else
+            echo "ERROR: ${f} sets status: completed without the 'approved' tag (ADR-0006 Decision 4)." >&2
+            bad=1
+        fi
+    done
+    echo "Checked ${checked} newly completed task(s) since ${mb:0:12}."
+    return "${bad}"
+}
+
+main() {
+    [ "$#" -ge 1 ] || die "usage: task-workflow.sh <active|handoff|verdict|record-verdict|check-approvals> ..."
+    local cmd="$1"
+    shift
+    case "${cmd}" in
+        active) cmd_active "$@" ;;
+        handoff) cmd_handoff "$@" ;;
+        verdict) cmd_verdict "$@" ;;
+        record-verdict) cmd_record_verdict "$@" ;;
+        check-approvals) cmd_check_approvals "$@" ;;
+        *) die "unknown command '${cmd}'." ;;
+    esac
+}
+
+main "$@"
