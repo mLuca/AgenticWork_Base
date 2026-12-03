@@ -76,6 +76,13 @@ task_file() {
 
 worklog_file() { printf '%s/.worklogs/%s.md\n' "$(dirname "$1")" "$2"; }
 
+# Pathspecs such as `-- tasks` are relative to the current directory, so work from the repo root.
+cd_repo_root() {
+    local top
+    top="$(git rev-parse --show-toplevel)" || die "not inside a git checkout."
+    cd "${top}"
+}
+
 check_round() {
     case "$1" in
         1 | 2 | 3) ;;
@@ -118,6 +125,7 @@ gate_recipe() {
 cmd_active() {
     local base="${1:-main}" branch mb f content id status tags updated found
     local -a branches files
+    cd_repo_root
     git rev-parse --verify --quiet "${base}^{commit}" >/dev/null || die "base ref '${base}' not found."
     mapfile -t branches < <(git for-each-ref --format='%(refname:short)' refs/heads/task)
     if [ "${#branches[@]}" -eq 0 ]; then
@@ -146,9 +154,11 @@ cmd_active() {
 
 cmd_handoff() {
     [ "$#" -ge 2 ] || die "usage: handoff <id> <round> [note]"
-    local id="$1" round="$2" note="${3:-}" root branch file status gate code wl msg sha
+    local id="$1" round="$2" note="${3:-}" loc root branch file status gate code wl msg sha
     check_round "${round}"
-    { read -r root; read -r branch; } < <(task_branch_root)
+    loc="$(task_branch_root)" || exit 1 # not a process substitution: its failure must stop us
+    root="${loc%%$'\n'*}"
+    branch="${loc#*$'\n'}"
     cd "${root}"
     file="$(task_file tasks "${id}")"
     status="$(fm_scalar status < "${file}")"
@@ -177,7 +187,7 @@ cmd_handoff() {
     commit_tasks "chore(tasks): hand off task ${id} for review (round ${round}/3)"
     sha="$(git rev-parse HEAD)"
     info "Committed handoff ${sha}. Send the envelope below to the Reviewer (herdr agent prompt \"\$REVIEWER_PANE_ID\" ...)."
-    printf '[HANDOFF:REVIEW] task=%s branch=%s commit=%s round=%s/3 worktree=%s — Please activate the review-task skill: read task state via `taskmd -d %s/tasks`, review commit %s in your clone, verify `just %s` passes, record the verdict with `WORKER_TREE=%s just verdict %s <approve|changes|block> %s "<summary>"`, and reply to pane %s with the envelope it prints.\n' \
+    printf "[HANDOFF:REVIEW] task=%s branch=%s commit=%s round=%s/3 worktree=%s — Please activate the review-task skill: read task state via \`taskmd -d %s/tasks\`, review commit %s in your clone, verify \`just %s\` passes, record the verdict with \`WORKER_TREE=%s just verdict %s <approve|changes|block> %s \"<summary>\"\`, and reply to pane %s with the envelope it prints.\n" \
         "${id}" "${branch}" "${sha}" "${round}" "${root}" "${root}" "${sha}" "${gate}" "${root}" "${id}" "${round}" "${HERDR_PANE_ID:-<worker_pane_id>}"
 }
 
@@ -213,19 +223,19 @@ cmd_verdict() {
         approve)
             taskmd -d "${tasks}" worklog "${id}" --add "Reviewer (Round ${round}/3): APPROVED — ${summary}" >&2
             taskmd -d "${tasks}" set "${id}" --add-tag approved >&2
-            printf '[REVIEW:APPROVED] task=%s branch=%s round=%s/3 — Verdict recorded in your tree (worklog + tag approved). Run `just record-verdict %s complete` to commit status completed as the branch'"'"'s final commit; then it is ready for human merge.\n' \
+            printf "[REVIEW:APPROVED] task=%s branch=%s round=%s/3 — Verdict recorded in your tree (worklog + tag approved). Run \`just record-verdict %s complete\` to commit status completed as the branch's final commit; then it is ready for human merge.\n" \
                 "${id}" "${branch}" "${round}" "${id}"
             ;;
         changes)
             taskmd -d "${tasks}" worklog "${id}" --add "Reviewer (Round ${round}/3): CHANGES_REQUESTED — ${summary}" >&2
             taskmd -d "${tasks}" set "${id}" --status in-progress >&2
-            printf '[REVIEW:CHANGES_REQUESTED] task=%s branch=%s round=%s/3 — Blocking items recorded in your tree'"'"'s worklog for task %s (Round %s/3). Run `just record-verdict %s`, fix them, then `just handoff %s %s` and send the new envelope to pane %s.\n' \
+            printf "[REVIEW:CHANGES_REQUESTED] task=%s branch=%s round=%s/3 — Blocking items recorded in your tree's worklog for task %s (Round %s/3). Run \`just record-verdict %s\`, fix them, then \`just handoff %s %s\` and send the new envelope to pane %s.\n" \
                 "${id}" "${branch}" "${round}" "${id}" "${round}" "${id}" "${id}" "$((round + 1))" "${reviewer}"
             ;;
         block)
             taskmd -d "${tasks}" worklog "${id}" --add "Reviewer (Round ${round}/3): BLOCKED — ${summary}" >&2
             taskmd -d "${tasks}" set "${id}" --status blocked >&2
-            printf '[ESCALATE:BLOCKED] task=%s branch=%s round=%s/3 — Task marked blocked; the deadlock summary is in the worklog for task %s in your tree. Worker: run `just record-verdict %s` and stop. Human decision required.\n' \
+            printf "[ESCALATE:BLOCKED] task=%s branch=%s round=%s/3 — Task marked blocked; the deadlock summary is in the worklog for task %s in your tree. Worker: run \`just record-verdict %s\` and stop. Human decision required.\n" \
                 "${id}" "${branch}" "${round}" "${id}" "${id}"
             ;;
     esac
@@ -233,12 +243,14 @@ cmd_verdict() {
 
 cmd_record_verdict() {
     [ "$#" -ge 1 ] || die "usage: record-verdict <id> [complete]"
-    local id="$1" mode="${2:-}" root branch file status
+    local id="$1" mode="${2:-}" loc root branch file status
     case "${mode}" in
         "" | complete) ;;
         *) die "second argument must be 'complete' or empty, got '${mode}'." ;;
     esac
-    { read -r root; read -r branch; } < <(task_branch_root)
+    loc="$(task_branch_root)" || exit 1 # not a process substitution: its failure must stop us
+    root="${loc%%$'\n'*}"
+    branch="${loc#*$'\n'}"
     cd "${root}"
     file="$(task_file tasks "${id}")"
     if [ "${mode}" = complete ]; then
@@ -261,6 +273,7 @@ cmd_check_approvals() {
     [ "$#" -ge 1 ] || die "usage: check-approvals <base-ref>"
     local base="$1" mb f new old status checked=0 bad=0
     local -a files
+    cd_repo_root
     git rev-parse --verify --quiet "${base}^{commit}" >/dev/null \
         || die "base ref '${base}' not found (fetch it first, e.g. git fetch origin main)."
     mb="$(git merge-base "${base}" HEAD)" || die "no merge base between '${base}' and HEAD."
