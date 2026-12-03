@@ -1,7 +1,7 @@
 ---
 id: "tpl-004"
 title: "Implement ADR-0006 task-state lifecycle, handoff/verdict recipes, and CI approved-tag guard"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-003"]
 touches:
@@ -11,10 +11,11 @@ touches:
   - ".agents/skills/"
   - "AGENTS.md"
   - "tasks/README.md"
-tags: ["template-maintenance", "adr-0006", "workflow"]
+tags: ["template-maintenance", "adr-0006", "workflow", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-03
 ---
 
 # Implement ADR-0006 Task-State Lifecycle, Deterministic Recipes, and CI Guard
