@@ -61,11 +61,15 @@ REVIEWER_CMD="$(agent_cmd "${REVIEWER_AGENT}")"
 # VS Code Dev Containers configures a git credential helper that forwards requests over IPC to
 # the host's (usually account-wide) GitHub sign-in. The handles it needs are inherited from the
 # terminal this script runs in, so strip them from the Herdr server and from every pane.
-# This is a SOFT guard: it stops a benign agent from accidentally authenticating as the human,
-# not a prompt-injected one (same UID as VS Code). The hard boundary is the host-side VS Code
-# settings in ADR-0010, or not attaching VS Code during autonomous runs.
-FORWARDING_VARS=(REMOTE_CONTAINERS_IPC VSCODE_GIT_IPC_HANDLE GIT_ASKPASS SSH_ASKPASS SSH_AUTH_SOCK)
-FORWARDING_VARS_REGEX='^(REMOTE_CONTAINERS_IPC|VSCODE_GIT_IPC_HANDLE|GIT_ASKPASS|SSH_ASKPASS|SSH_AUTH_SOCK|VSCODE_GIT_ASKPASS_[A-Za-z0-9_]*)$'
+# VSCODE_IPC_HOOK_CLI (the `code` CLI's socket) is stripped too: it lets a process open files and
+# windows in the host VS Code, open any non-file URL on the host (browser, protocol handlers), and
+# manage extensions (ADR-0010 Decision 1, tpl-009).
+# This is a SOFT guard: it stops a benign agent from accidentally authenticating as the human or
+# driving the host window, not a prompt-injected one (same UID as VS Code; the sockets are
+# discoverable in /tmp). The hard boundary is the host-side VS Code settings in ADR-0010, or not
+# attaching VS Code during autonomous runs.
+FORWARDING_VARS=(REMOTE_CONTAINERS_IPC VSCODE_GIT_IPC_HANDLE VSCODE_IPC_HOOK_CLI GIT_ASKPASS SSH_ASKPASS SSH_AUTH_SOCK)
+FORWARDING_VARS_REGEX='^(REMOTE_CONTAINERS_IPC|VSCODE_GIT_IPC_HANDLE|VSCODE_IPC_HOOK_CLI|GIT_ASKPASS|SSH_ASKPASS|SSH_AUTH_SOCK|VSCODE_GIT_ASKPASS_[A-Za-z0-9_]*)$'
 
 # `env` arguments that remove every forwarding variable present in this script's environment.
 SANITIZE_ENV_ARGS=()
@@ -151,7 +155,7 @@ if herdr workspace list >/dev/null 2>&1; then
   SERVER_PIDS="$(pgrep -f '^([^ ]*/)?herdr server$' || true)"
   if [ -z "${SERVER_PIDS}" ]; then
     echo "ERROR: A Herdr server is reachable but its process could not be found to check its" >&2
-    echo "       environment for credential-forwarding variables. Run 'just herdr-stop' first." >&2
+    echo "       environment for VS Code IPC or credential-forwarding variables. Run 'just herdr-stop' first." >&2
     exit 1
   fi
   for pid in ${SERVER_PIDS}; do
@@ -161,14 +165,14 @@ if herdr workspace list >/dev/null 2>&1; then
     fi
     LEAKED="$(forwarding_vars_in_process "${pid}" | tr '\n' ' ' || true)"
     if [ -n "${LEAKED}" ]; then
-      echo "ERROR: The running Herdr server (PID ${pid}) carries credential-forwarding variables:" >&2
+      echo "ERROR: The running Herdr server (PID ${pid}) carries VS Code IPC or credential-forwarding variables:" >&2
       echo "       ${LEAKED}" >&2
       echo "       New panes would inherit them. Run 'just herdr-stop' first, then re-run this recipe." >&2
       exit 1
     fi
   done
 else
-  echo "==> Starting headless Herdr server (credential-forwarding variables removed)..."
+  echo "==> Starting headless Herdr server (VS Code IPC and credential-forwarding variables removed)..."
   nohup env "${SANITIZE_ENV_ARGS[@]}" herdr server >/dev/null 2>&1 &
   for _ in $(seq 1 30); do
     if herdr workspace list >/dev/null 2>&1; then

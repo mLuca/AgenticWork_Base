@@ -7,6 +7,7 @@ dependencies: ["tpl-008"]
 touches:
   - "scripts/herdr-start.sh"
   - "docs/adr/0010-vscode-credential-forwarding.md"
+  - "tests/"
 tags: ["template-maintenance", "security", "adr-0010"]
 verify:
   - type: bash
