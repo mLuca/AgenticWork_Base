@@ -1,7 +1,7 @@
 ---
 id: "tpl-009"
 title: "Assess and strip VSCODE_IPC_HOOK_CLI from the Herdr server and agent panes"
-status: in-review
+status: in-progress
 priority: medium
 dependencies: ["tpl-008"]
 touches:
