@@ -1,7 +1,7 @@
 ---
 id: "tpl-006"
 title: "Sync README (ADR-0008 caveats and runbook) and explainer/index.html with drift check"
-status: in-review
+status: in-progress
 priority: medium
 dependencies: ["tpl-003", "tpl-004", "tpl-008"]
 touches:
