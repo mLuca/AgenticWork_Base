@@ -5,8 +5,49 @@
 # derived project, which turns the import into a silent no-op.
 
 # Run checks on the template infrastructure itself (the verification gate of AgenticWork_Base)
-check-template: validate-tasks lint-shell validate-json hadolint check-image-pin check-ci-pins test-template
+check-template: validate-tasks lint-shell validate-json hadolint check-image-pin check-ci-pins check-explainer-drift test-template
     @echo "==> [just check-template] All template checks passed."
+
+# The explainer must name the Ubuntu release of base-image/Dockerfile and the image version of
+# base-image/VERSION (its next patch is allowed in upgrade examples), and no stale ones (tpl-006).
+check-explainer-drift:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    page=explainer/index.html
+    for f in base-image/Dockerfile base-image/VERSION "${page}"; do
+        [ -f "${f}" ] || { echo "ERROR: ${f} not found." >&2; exit 1; }
+    done
+    release="$(sed -n 's/^FROM[[:space:]].*ubuntu:\([0-9][0-9]\.[0-9][0-9]\).*/\1/p' base-image/Dockerfile | head -n 1)"
+    [ -n "${release}" ] || { echo "ERROR: could not read the Ubuntu release from the FROM line of base-image/Dockerfile." >&2; exit 1; }
+    version="$(tr -d '[:space:]' < base-image/VERSION)"
+    [[ "${version}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "ERROR: base-image/VERSION is not X.Y.Z: '${version}'." >&2; exit 1; }
+    next="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+    status=0
+    # Every Ubuntu release mentioned (Ubuntu 26.04, ubuntu:26.04, Ubuntu&nbsp;26.04) must be the current one.
+    ubuntu="$(grep -noiE 'ubuntu([[:space:]:]|&nbsp;)*[0-9]{2}\.[0-9]{2}' "${page}" || true)"
+    stale="$(grep -vE "[^0-9.]${release//./\\.}\$" <<< "${ubuntu}" | grep . || true)"
+    if [ -n "${stale}" ]; then
+        echo "ERROR: ${page} names an Ubuntu release other than ${release} (base-image/Dockerfile):" >&2
+        echo "${stale}" >&2
+        status=1
+    elif [ -z "${ubuntu}" ]; then
+        echo "ERROR: ${page} does not mention Ubuntu ${release} (base-image/Dockerfile)." >&2
+        status=1
+    fi
+    # Every image version (agentic-work-base:X.Y.Z, BASE_IMAGE_TAG=X.Y.Z, base-image/vX.Y.Z) must be current or next patch.
+    images="$(grep -noE '(agentic-work-base:|BASE_IMAGE_TAG=|base-image/v)[0-9]+\.[0-9]+\.[0-9]+' "${page}" || true)"
+    stale="$(grep -vE "[:=v](${version//./\\.}|${next//./\\.})\$" <<< "${images}" | grep . || true)"
+    if [ -n "${stale}" ]; then
+        echo "ERROR: ${page} names an image version other than ${version} (base-image/VERSION) or ${next}:" >&2
+        echo "${stale}" >&2
+        status=1
+    fi
+    if ! grep -qE "[:=v]${version//./\\.}\$" <<< "${images}"; then
+        echo "ERROR: ${page} does not mention the current image version ${version} (base-image/VERSION)." >&2
+        status=1
+    fi
+    [ "${status}" -eq 0 ] && echo "==> ${page} matches Ubuntu ${release} and image version ${version}."
+    exit "${status}"
 
 # Run the bats suite for the template's scripts and guardrails (tests/ is removed by init-project)
 test-template:

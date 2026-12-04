@@ -1,17 +1,19 @@
 ---
 id: "tpl-006"
 title: "Sync README (ADR-0008 caveats and runbook) and explainer/index.html with drift check"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-003", "tpl-004", "tpl-008"]
 touches:
   - "README.md"
   - "explainer/"
   - "template.just"
-tags: ["template-maintenance", "docs", "adr-0008"]
+  - "tests/"
+tags: ["template-maintenance", "docs", "adr-0008", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-04
 ---
 
 # Sync `README.md` and `explainer/index.html` with ADR-0006–0008 and Drift Check
