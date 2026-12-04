@@ -1,17 +1,18 @@
 ---
 id: "tpl-009"
 title: "Assess and strip VSCODE_IPC_HOOK_CLI from the Herdr server and agent panes"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-008"]
 touches:
   - "scripts/herdr-start.sh"
   - "docs/adr/0010-vscode-credential-forwarding.md"
   - "tests/"
-tags: ["template-maintenance", "security", "adr-0010"]
+tags: ["template-maintenance", "security", "adr-0010", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-04
 ---
 
 # Assess and Strip `VSCODE_IPC_HOOK_CLI` from Agent Panes
