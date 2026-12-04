@@ -1,7 +1,7 @@
 ---
 id: "tpl-010"
 title: "Give the devcontainer a persistent git identity and make the lifecycle recipes fail before changing task state"
-status: in-progress
+status: in-review
 priority: medium
 dependencies: ["tpl-004", "tpl-005", "tpl-006", "tpl-009"]
 touches:
