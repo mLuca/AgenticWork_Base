@@ -19,8 +19,10 @@ mkdir -p \
   "${HOME}/.gemini/antigravity-cli" \
   "${HOME}/.codex"
 
-if [ -d /opt/agent-skills ]; then
-  for skill_path in /opt/agent-skills/*; do
+# Source of the curated skills; overridable so tests can use a fixture instead of the image path.
+AGENT_SKILLS_DIR="${AGENT_SKILLS_DIR:-/opt/agent-skills}"
+if [ -d "${AGENT_SKILLS_DIR}" ]; then
+  for skill_path in "${AGENT_SKILLS_DIR}"/*; do
     [ -e "${skill_path}" ] || continue
     skill_name="$(basename "${skill_path}")"
     ln -sfn "${skill_path}" "${HOME}/.agents/skills/${skill_name}"
@@ -108,13 +110,57 @@ if command -v herdr >/dev/null 2>&1; then
 fi
 
 echo "==> [agent-container-init] Wiring workspace adapters in ${WORKSPACE_DIR}..."
-if [ -d "${WORKSPACE_DIR}/.agents/skills" ]; then
-  mkdir -p "${WORKSPACE_DIR}/.claude"
-  # Replace stale plain-text Windows symlink artifacts if any exist
-  if [ -e "${WORKSPACE_DIR}/.claude/skills" ] && [ ! -L "${WORKSPACE_DIR}/.claude/skills" ]; then
-    rm -rf "${WORKSPACE_DIR}/.claude/skills"
+
+# Loud, non-fatal: the workspace is a bind mount of the host folder, and some hosts (Windows
+# without Developer Mode) do not allow creating symlinks there. Only this link is tolerated
+# (tpl-011); every other step keeps failing loudly.
+warn_workspace_symlink() {
+  cat >&2 <<EOF
+
+############################################################################################
+WARNING: could not create the workspace link .claude/skills -> ../.agents/skills
+  in ${WORKSPACE_DIR}
+  Why:    the host folder behind this bind mount does not allow symlinks. On Windows this
+          usually means Developer Mode is off (ln said: ${1:-unknown error}).
+  Impact: Claude Code in this workspace will NOT load the repo skills in .agents/skills.
+          Everything else in the container works.
+  Fix:    on Windows, turn on Developer Mode (Settings > System > For developers >
+          Developer Mode), or keep the clone in the WSL2 filesystem instead of NTFS.
+          Then rebuild the container, or rerun: bash .devcontainer/post-create.sh
+############################################################################################
+
+EOF
+}
+
+link_workspace_skills() {
+  local claude_dir="${WORKSPACE_DIR}/.claude" target="../.agents/skills" link staging err
+  link="${claude_dir}/skills"
+  # Already correct: no probe, no relink.
+  if [ -L "${link}" ] && [ "$(readlink "${link}")" = "${target}" ]; then
+    return 0
   fi
-  ln -sfn "../.agents/skills" "${WORKSPACE_DIR}/.claude/skills"
+  mkdir -p "${claude_dir}"
+  # The staging link is also the probe: if the filesystem refuses symlinks, nothing has been
+  # touched yet, and an existing artifact (e.g. a plain-text Windows "symlink") stays in place.
+  staging="${claude_dir}/.skills.staging.$$"
+  if ! err="$(ln -s "${target}" "${staging}" 2>&1)"; then
+    rm -f "${staging}" 2>/dev/null || true
+    warn_workspace_symlink "${err}"
+    return 0
+  fi
+  # A directory artifact cannot be renamed over; remove it only now that a link is ready.
+  if [ -d "${link}" ] && [ ! -L "${link}" ]; then
+    rm -rf "${link}"
+  fi
+  if ! err="$(mv -fT "${staging}" "${link}" 2>&1)"; then
+    rm -f "${staging}" 2>/dev/null || true
+    warn_workspace_symlink "${err}"
+  fi
+  return 0
+}
+
+if [ -d "${WORKSPACE_DIR}/.agents/skills" ]; then
+  link_workspace_skills
 fi
 
 # Allow git operations cleanly inside mounted workspaces (uses -e to support both repos and git worktrees)

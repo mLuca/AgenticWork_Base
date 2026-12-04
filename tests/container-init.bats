@@ -15,6 +15,10 @@ setup() {
     printf '#!/usr/bin/env bash\necho "$*" >> "%s/herdr.log"\n' "${BATS_TEST_TMPDIR}" > "${STUBS}/herdr"
     chmod +x "${STUBS}/herdr"
     export PATH="${STUBS}:${PATH}"
+    # A fixture skill source, so the $HOME skill links are exercised on any runner (CI has no
+    # /opt/agent-skills) and never depend on the image's contents.
+    export AGENT_SKILLS_DIR="${BATS_TEST_TMPDIR}/agent-skills"
+    mkdir -p "${AGENT_SKILLS_DIR}/demo-skill"
     AGY="${HOME}/.gemini/antigravity-cli/settings.json"
     CODEX="${HOME}/.codex/config.toml"
 }
@@ -105,6 +109,117 @@ EOF
     [ "$(readlink "${WS}/.claude/skills")" = "../.agents/skills" ]
     init
     [ "$(readlink "${WS}/.claude/skills")" = "../.agents/skills" ]
+}
+
+# fail_under <cmd> <path-prefix>: shadow <cmd> on PATH so it fails like a symlink-less bind mount
+# (tpl-011) whenever its last argument (the destination) is under <path-prefix>, and runs the real
+# command otherwise. Every call's destination is logged to $BATS_TEST_TMPDIR/<cmd>.log.
+fail_under() {
+    local cmd="$1" prefix="$2" real
+    real="$(command -v "${cmd}")"
+    : > "${BATS_TEST_TMPDIR}/${cmd}.log"   # exists even if the command is never called
+    cat > "${STUBS}/${cmd}" <<EOF
+#!/usr/bin/env bash
+dest="\${!#}"
+printf '%s\n' "\${dest}" >> "${BATS_TEST_TMPDIR}/${cmd}.log"
+case "\${dest}" in
+    "${prefix}"*) echo "${cmd}: failed to create symbolic link '\${dest}': Permission denied" >&2; exit 1 ;;
+esac
+exec "${real}" "\$@"
+EOF
+    chmod +x "${STUBS}/${cmd}"
+}
+
+# The files in .claude/ other than settings.json, sorted: catches leftover staging links.
+claude_dir_entries() {
+    find "${WS}/.claude" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' '
+}
+
+# The $HOME skill links point at the fixture skill in all three agent skill folders.
+assert_home_skill_links() {
+    local d
+    for d in .agents/skills .claude/skills .gemini/config/skills; do
+        [ "$(readlink "${HOME}/${d}/demo-skill")" = "${AGENT_SKILLS_DIR}/demo-skill" ] \
+            || fail "HOME skill link ~/${d}/demo-skill missing or wrong"
+    done
+}
+
+@test "a workspace that cannot hold symlinks: warns, keeps the artifact and finishes the script" {
+    git_init "${WS}"
+    mkdir -p "${WS}/.agents/skills" "${WS}/.claude"
+    printf '../.agents/skills' > "${WS}/.claude/skills"   # what a Windows checkout leaves behind
+    fail_under ln "${WS}/"
+    run init
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "WARNING"
+    [ -f "${WS}/.claude/skills" ] && [ ! -L "${WS}/.claude/skills" ] || fail "artifact was replaced or removed"
+    [ "$(cat "${WS}/.claude/skills")" = "../.agents/skills" ]
+    [ "$(claude_dir_entries)" = "skills " ] || fail "leftovers in .claude/: $(claude_dir_entries)"
+    assert_home_skill_links
+    # Later steps still ran: the workspace is registered as a safe.directory.
+    [ "$(git config --global --get-all safe.directory)" = "${WS}" ]
+}
+
+@test "the symlink warning names the link, the cause, the impact and the remedy" {
+    mkdir -p "${WS}/.agents/skills"
+    fail_under ln "${WS}/"
+    run init
+    [ "${status}" -eq 0 ]
+    assert_output_contains ".claude/skills -> ../.agents/skills"
+    assert_output_contains "does not allow symlinks"
+    assert_output_contains "Developer Mode"
+    assert_output_contains "Claude Code"
+    assert_output_contains "WSL2"
+    assert_output_contains "bash .devcontainer/post-create.sh"
+    [ ! -e "${WS}/.claude/skills" ]
+    [ -z "$(claude_dir_entries)" ] || fail "leftovers in .claude/: $(claude_dir_entries)"
+}
+
+@test "a failure after the staging link still warns, keeps the artifact and leaves nothing behind" {
+    mkdir -p "${WS}/.agents/skills" "${WS}/.claude"
+    printf '../.agents/skills' > "${WS}/.claude/skills"
+    fail_under mv "${WS}/"
+    run init
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "WARNING"
+    [ -f "${WS}/.claude/skills" ] && [ ! -L "${WS}/.claude/skills" ] || fail "artifact was replaced or removed"
+    [ "$(claude_dir_entries)" = "skills " ] || fail "leftovers in .claude/: $(claude_dir_entries)"
+}
+
+@test "an already-correct .claude/skills link is left alone (no probe, no relink)" {
+    mkdir -p "${WS}/.agents/skills" "${WS}/.claude"
+    ln -s ../.agents/skills "${WS}/.claude/skills"
+    fail_under ln "${WS}/"   # any attempt to link inside the workspace would fail and warn
+    run init
+    [ "${status}" -eq 0 ]
+    assert_output_lacks "WARNING"
+    [ "$(readlink "${WS}/.claude/skills")" = "../.agents/skills" ]
+    run grep -c "^${WS}/" "${BATS_TEST_TMPDIR}/ln.log"
+    [ "${output}" = "0" ] || fail "ln was called for the workspace"
+}
+
+@test "replaces a link that points elsewhere and leaves no staging link behind" {
+    mkdir -p "${WS}/.agents/skills" "${WS}/.claude"
+    ln -s /somewhere/else "${WS}/.claude/skills"
+    run init
+    [ "${status}" -eq 0 ]
+    assert_output_lacks "WARNING"
+    [ "$(readlink "${WS}/.claude/skills")" = "../.agents/skills" ]
+    [ "$(claude_dir_entries)" = "skills " ] || fail "leftovers in .claude/: $(claude_dir_entries)"
+    assert_home_skill_links
+}
+
+@test "replaces a directory artifact once the link can be created, but keeps it when it cannot" {
+    mkdir -p "${WS}/.agents/skills" "${WS}/.claude/skills/old"
+    fail_under ln "${WS}/"
+    run init
+    [ "${status}" -eq 0 ]
+    [ -d "${WS}/.claude/skills/old" ] || fail "directory artifact removed although no link could be made"
+    rm -f "${STUBS}/ln"
+    run init
+    [ "${status}" -eq 0 ]
+    [ "$(readlink "${WS}/.claude/skills")" = "../.agents/skills" ]
+    [ "$(claude_dir_entries)" = "skills " ] || fail "leftovers in .claude/: $(claude_dir_entries)"
 }
 
 @test "does not create .claude/skills when the workspace has no .agents/skills" {
