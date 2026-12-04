@@ -6,6 +6,13 @@
 setup() {
     load test_helper
     cd "${BATS_TEST_TMPDIR}" || return 1
+    # Hermetic against a VS Code terminal: start from an environment without any of the handles
+    # under test; tests that need one set it explicitly.
+    local var
+    for var in REMOTE_CONTAINERS_IPC VSCODE_GIT_IPC_HANDLE VSCODE_IPC_HOOK_CLI GIT_ASKPASS SSH_ASKPASS SSH_AUTH_SOCK \
+               $(compgen -e | grep -E '^VSCODE_GIT_ASKPASS_' || true); do
+        unset "${var}"
+    done
     export HERDR_STUB_DIR="${BATS_TEST_TMPDIR}/stub"
     mkdir -p "${HERDR_STUB_DIR}" bin
     cat > bin/herdr <<'EOF'
@@ -35,25 +42,38 @@ EOF
 }
 
 teardown() {
-    [ -z "${FAKE_SERVER_PID}" ] || kill "${FAKE_SERVER_PID}" 2>/dev/null || true
+    if [ -n "${FAKE_SERVER_PID}" ]; then
+        kill "${FAKE_SERVER_PID}" 2>/dev/null || true
+        wait "${FAKE_SERVER_PID}" 2>/dev/null || true   # gone before the next test looks for servers
+    fi
 }
 
 start() {
     bash proj/scripts/herdr-start.sh
 }
 
-# A process whose command line is exactly `herdr server`, with the given extra environment.
+# A process whose command line is exactly `herdr server`, whose environment holds only PATH and
+# the given NAME=value pairs (nothing inherited from the caller's terminal).
 fake_running_server() {
     touch "${HERDR_STUB_DIR}/server-up"
     mkfifo server
-    env "$@" bash -c 'exec -a herdr cat server' &
+    env -i PATH="${PATH}" "$@" bash -c 'exec -a herdr cat server' &
     FAKE_SERVER_PID=$!
+    # Wait for this process's own exec, not for any `herdr server` in the container.
     local _
     for _ in $(seq 1 50); do
-        pgrep -f '^([^ ]*/)?herdr server$' >/dev/null && return 0
+        [ "$(tr '\0' ' ' < "/proc/${FAKE_SERVER_PID}/cmdline" 2>/dev/null)" = "herdr server " ] && return 0
         sleep 0.1
     done
     fail "fake herdr server did not appear"
+}
+
+# herdr-start.sh inspects every `herdr server` in the container, so a real one would decide the
+# outcome of the reuse test instead of the fake.
+skip_if_real_herdr_server() {
+    if pgrep -f '^([^ ]*/)?herdr server$' >/dev/null; then
+        skip "a real Herdr server is running in this container"
+    fi
 }
 
 @test "starts the Herdr server without VS Code IPC handles (CLI and credential forwarding)" {
@@ -98,6 +118,7 @@ fake_running_server() {
 }
 
 @test "reuses a clean running Herdr server" {
+    skip_if_real_herdr_server
     fake_running_server
     run start
     [ "${status}" -eq 0 ] || fail "${output}"
