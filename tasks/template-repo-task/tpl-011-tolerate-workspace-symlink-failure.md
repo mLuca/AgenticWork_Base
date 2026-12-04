@@ -1,7 +1,7 @@
 ---
 id: "tpl-011"
 title: "Keep post-create going when the workspace cannot hold symlinks, with a loud warning and the remedy"
-status: in-review
+status: in-progress
 priority: high
 dependencies: ["tpl-010"]
 touches:
