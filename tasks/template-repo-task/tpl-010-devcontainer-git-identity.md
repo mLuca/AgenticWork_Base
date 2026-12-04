@@ -11,6 +11,7 @@ touches:
   - "tests/"
   - "README.md"
   - "docs/adr/"
+  - "explainer/"
 tags: ["template-maintenance", "workflow", "adr-0006", "adr-0010"]
 verify:
   - type: bash

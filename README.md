@@ -13,7 +13,7 @@ A reusable, agent-agnostic project template and DevContainer base for structured
 | **5. Task Planning & Parallel Tracks** | [`driangle/taskmd`](https://github.com/driangle/taskmd) (one Markdown file per task in `tasks/` with `dependencies`, `touches`, and `verify:`) |
 | **6. Agent-Agnostic Core & CI** | Canonical `AGENTS.md` + `.agents/skills/` + `.githooks/pre-push` + `.github/workflows/ci.yml`, with thin adapters for **`agy`**, **`claude`**, and **`codex`** |
 
-See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0010`) for the full design rationale and security boundaries.
+See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0011`) for the full design rationale and security boundaries.
 
 > **New here?** Open [explainer/index.html](./explainer/index.html) in a browser for an interactive, self-contained tour: every part and how they connect, how to create a project, the Worker ↔ Reviewer workflow as an animation, and how to maintain and upgrade it. It needs no server or internet connection, and can be deleted from projects created from the template.
 
@@ -60,7 +60,7 @@ agy      # Google OAuth / Gemini API
 claude   # Anthropic OAuth / API key
 codex    # OpenAI OAuth / API key
 ```
-Auth state is stored in **per-project** named Docker volumes (`agenticwork-{agy,claude,codex}-state-${devcontainerId}`), so logins survive rebuilds of *this* project without sharing tokens, session history, or mutable hooks across different projects.
+Auth state is stored in **per-project** named Docker volumes (`agenticwork-{agy,claude,codex}-state-${devcontainerId}`; the git identity and shell history have their own), so logins survive rebuilds of *this* project without sharing tokens, session history, or mutable hooks across different projects.
 
 **Stop VS Code from forwarding your GitHub credentials (once per host, [ADR-0010](./docs/adr/0010-vscode-credential-forwarding.md)).** While VS Code is attached, Dev Containers installs a git credential helper that answers from your host's GitHub sign-in, which is usually **account-wide**, so an agent's `git push` could authenticate as you. In your VS Code **user** settings (not `devcontainer.json`, which the extension does not read for these) set:
 ```jsonc
@@ -69,6 +69,13 @@ Auth state is stored in **per-project** named Docker volumes (`agenticwork-{agy,
 "dev.containers.copyGitConfig": false     // optional
 ```
 `just herdr-start` also strips the forwarding variables from agent panes and refuses to start if a credential still answers, but that is a soft guard: a prompt-injected agent runs as the same user as VS Code and can reach its IPC socket. Whether that socket still answers once the settings above are in place is **not verified yet**, so until it is, the only certain boundary for autonomous runs is **not attaching VS Code**: start the container, then attach with `docker exec -it <container> herdr`.
+
+**Set a git identity for this project (once; it survives rebuilds, [ADR-0011](./docs/adr/0011-persistent-git-identity-volume.md)).** With `copyGitConfig` off, or when you attach with `docker exec`, nothing brings your host identity in, and `just handoff` / `just record-verdict` refuse to run (before touching any task state) until one is set. It lives on the per-project volume mounted at `~/.config/git`, holds only `user.name` and `user.email` (`post-create.sh` strips anything else there on every container creation), and carries no credentials:
+```bash
+git config --file ~/.config/git/config user.name "Your Name"
+git config --file ~/.config/git/config user.email "you@example.com"
+```
+If VS Code still copies your host `~/.gitconfig`, the first container creation seeds the volume from it automatically.
 
 > **GitHub auth isolation (`gh`):** Do **not** mount a shared `~/.config/gh` volume across containers (an account-wide OAuth token breaks project isolation). Keep full `gh` auth on your host. By default the container gets **no `GH_TOKEN`**, but that only means "no GitHub credentials" if VS Code's credential forwarding is switched off (above) or VS Code is not attached while agents run. Without that, an attached VS Code hands agents your account-wide sign-in. In Tier 0 you push, open PRs, and merge from the host. For CI inspection, pass a single-repo, **read-only** Fine-Grained PAT via `.env`; only add `Contents: write` and `Pull requests: write` (so agents can open draft PRs) when `main` has **server-side** protection. GitHub Free **private** repositories cannot enable branch protection or rulesets (the API returns HTTP 403), so there a write token would let an agent push to `main` directly (`git push --no-verify` skips the local hook). The three tiers are documented in [.env.example](./.env.example) and [ADR-0005](./docs/adr/0005-github-token-tiers-and-pin-automation.md).
 

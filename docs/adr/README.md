@@ -26,3 +26,4 @@ Create an ADR (using `0000-template.md`) whenever you:
 * [0008-outbound-network-egress-and-mitigations.md](./0008-outbound-network-egress-and-mitigations.md) — Accepted (threat model partially superseded by ADR-0010 once accepted)
 * [0009-system-gitconfig-scoped-hooks.md](./0009-system-gitconfig-scoped-hooks.md) — Proposed (supersedes ADR-0004 §2 in part)
 * [0010-vscode-credential-forwarding.md](./0010-vscode-credential-forwarding.md) — Proposed (amends ADR-0005 Tier 0 and the ADR-0008 threat model)
+* [0011-persistent-git-identity-volume.md](./0011-persistent-git-identity-volume.md) — Proposed (per-project git identity volume; recipes check the identity before changing task state)

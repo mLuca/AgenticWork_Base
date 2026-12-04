@@ -149,6 +149,17 @@ commit_tasks() {
     git commit --quiet -m "$1" -- tasks
 }
 
+# Both identities `git commit` needs must resolve before anything changes task state (tpl-010):
+# a commit that fails after `taskmd set` / `taskmd worklog` leaves a half-done handoff behind.
+# Checking author and committer separately means a GIT_COMMITTER_*-only environment cannot pass.
+require_git_identity() {
+    if ! git var GIT_AUTHOR_IDENT >/dev/null 2>&1 || ! git var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
+        die "no git identity: git cannot commit as this user, so nothing was changed. Set it once per project; inside the devcontainer it lives on a per-project volume and survives rebuilds (README Quick Start, ADR-0011):
+       git config --file ~/.config/git/config user.name \"Your Name\"
+       git config --file ~/.config/git/config user.email \"you@example.com\""
+    fi
+}
+
 # AgenticWork_Base gates on check-template; derived projects (marker removed by init-project) on check.
 gate_recipe() {
     if [ -f .agentic-template ]; then echo check-template; else echo check; fi
@@ -194,6 +205,7 @@ cmd_handoff() {
     root="${loc%%$'\n'*}"
     branch="${loc#*$'\n'}"
     cd "${root}"
+    require_git_identity
     file="$(task_file tasks "${id}")"
     status="$(fm_scalar status < "${file}")"
     case "${status}" in
@@ -287,6 +299,7 @@ cmd_record_verdict() {
     root="${loc%%$'\n'*}"
     branch="${loc#*$'\n'}"
     cd "${root}"
+    require_git_identity
     file="$(task_file tasks "${id}")"
     if [ "${mode}" = complete ]; then
         has_tag approved < "${file}" || die "task ${id} has no 'approved' tag: only a [REVIEW:APPROVED] verdict allows completion."
