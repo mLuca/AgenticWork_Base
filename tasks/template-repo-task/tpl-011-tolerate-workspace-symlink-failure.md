@@ -1,7 +1,7 @@
 ---
 id: "tpl-011"
 title: "Keep post-create going when the workspace cannot hold symlinks, with a loud warning and the remedy"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-010"]
 touches:
@@ -11,10 +11,11 @@ touches:
   - "tests/container-init.bats"
   - "explainer/"
   - "README.md"
-tags: ["template-maintenance", "devcontainer", "windows"]
+tags: ["template-maintenance", "devcontainer", "windows", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-04
 ---
 
 # Keep Post-Create Going When the Workspace Cannot Hold Symlinks
