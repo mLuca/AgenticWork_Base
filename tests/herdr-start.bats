@@ -1,0 +1,127 @@
+#!/usr/bin/env bats
+# scripts/herdr-start.sh host-IPC guard (ADR-0010, tpl-009): the Herdr server and every pane must
+# not carry VS Code's forwarding handles, and a running server that does is refused.
+# `herdr` is a stub that records the server's environment (names only) and each pane command.
+
+setup() {
+    load test_helper
+    cd "${BATS_TEST_TMPDIR}" || return 1
+    # Hermetic against a VS Code terminal: start from an environment without any of the handles
+    # under test; tests that need one set it explicitly.
+    local var
+    for var in REMOTE_CONTAINERS_IPC VSCODE_GIT_IPC_HANDLE VSCODE_IPC_HOOK_CLI GIT_ASKPASS SSH_ASKPASS SSH_AUTH_SOCK \
+               $(compgen -e | grep -E '^VSCODE_GIT_ASKPASS_' || true); do
+        unset "${var}"
+    done
+    export HERDR_STUB_DIR="${BATS_TEST_TMPDIR}/stub"
+    mkdir -p "${HERDR_STUB_DIR}" bin
+    cat > bin/herdr <<'EOF'
+#!/usr/bin/env bash
+d="${HERDR_STUB_DIR}"
+case "$1:${2:-}" in
+    workspace:list) [ -f "${d}/server-up" ] || exit 1; echo '{"result":{"workspaces":[]}}' ;;
+    server:) env | cut -d= -f1 | sort > "${d}/server-env"; touch "${d}/server-up" ;;
+    workspace:create) echo '{"result":{"root_pane":{"pane_id":"p1"}}}' ;;
+    pane:split) n=$(( $(cat "${d}/splits" 2>/dev/null || echo 1) + 1 )); echo "${n}" > "${d}/splits"
+                echo "{\"result\":{\"pane\":{\"pane_id\":\"p${n}\"}}}" ;;
+    pane:rename) ;;
+    pane:run) printf '%s\n' "$4" >> "${d}/pane-runs" ;;
+    *) echo "herdr stub: unexpected: $*" >&2; exit 2 ;;
+esac
+EOF
+    chmod +x bin/herdr
+    export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+    # A throw-away project so REPO_ROOT (derived from the script's path) is not the real repo.
+    git_init proj
+    mkdir proj/scripts
+    cp "${REPO_ROOT}/scripts/herdr-start.sh" proj/scripts/
+    (cd proj && commit_all "init")
+    export AGENTIC_WORK_CONTAINER=1 WORKER_AGENT=shell REVIEWER_AGENT=shell
+    export REVIEW_CLONE="${BATS_TEST_TMPDIR}/review-clone"
+    FAKE_SERVER_PID=""
+}
+
+teardown() {
+    if [ -n "${FAKE_SERVER_PID}" ]; then
+        kill "${FAKE_SERVER_PID}" 2>/dev/null || true
+        wait "${FAKE_SERVER_PID}" 2>/dev/null || true   # gone before the next test looks for servers
+    fi
+}
+
+start() {
+    bash proj/scripts/herdr-start.sh
+}
+
+# A process whose command line is exactly `herdr server`, whose environment holds only PATH and
+# the given NAME=value pairs (nothing inherited from the caller's terminal).
+fake_running_server() {
+    touch "${HERDR_STUB_DIR}/server-up"
+    mkfifo server
+    env -i PATH="${PATH}" "$@" bash -c 'exec -a herdr cat server' &
+    FAKE_SERVER_PID=$!
+    # Wait for this process's own exec, not for any `herdr server` in the container.
+    local _
+    for _ in $(seq 1 50); do
+        [ "$(tr '\0' ' ' < "/proc/${FAKE_SERVER_PID}/cmdline" 2>/dev/null)" = "herdr server " ] && return 0
+        sleep 0.1
+    done
+    fail "fake herdr server did not appear"
+}
+
+# herdr-start.sh inspects every `herdr server` in the container, so a real one would decide the
+# outcome of the reuse test instead of the fake.
+skip_if_real_herdr_server() {
+    if pgrep -f '^([^ ]*/)?herdr server$' >/dev/null; then
+        skip "a real Herdr server is running in this container"
+    fi
+}
+
+@test "starts the Herdr server without VS Code IPC handles (CLI and credential forwarding)" {
+    export VSCODE_IPC_HOOK_CLI=/tmp/vscode-ipc-test.sock REMOTE_CONTAINERS_IPC=/tmp/rc.sock
+    run start
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ -f "${HERDR_STUB_DIR}/server-env" ] || fail "server was not started"
+    run grep -xE 'VSCODE_IPC_HOOK_CLI|REMOTE_CONTAINERS_IPC' "${HERDR_STUB_DIR}/server-env"
+    [ "${status}" -ne 0 ] || fail "server inherited: ${output}"
+}
+
+@test "every pane unsets VSCODE_IPC_HOOK_CLI before anything else runs" {
+    run start
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(wc -l < "${HERDR_STUB_DIR}/pane-runs")" -eq 3 ]
+    local cmd prefix
+    while IFS= read -r cmd; do
+        prefix="${cmd%% && echo *}"
+        [ "${prefix}" != "${cmd}" ] || fail "unexpected pane command: ${cmd}"
+        run env VSCODE_IPC_HOOK_CLI=/tmp/x VSCODE_GIT_ASKPASS_NODE=/tmp/y bash -c "${prefix}; env | cut -d= -f1"
+        [ "${status}" -eq 0 ] || fail "${output}"
+        assert_output_lacks "VSCODE_IPC_HOOK_CLI"
+        assert_output_lacks "VSCODE_GIT_ASKPASS_NODE"
+        assert_output_contains "WORKER_PANE_ID"
+    done < "${HERDR_STUB_DIR}/pane-runs"
+}
+
+@test "refuses to reuse a running Herdr server that carries VSCODE_IPC_HOOK_CLI" {
+    fake_running_server VSCODE_IPC_HOOK_CLI=/tmp/vscode-ipc-test.sock
+    run start
+    [ "${status}" -ne 0 ]
+    assert_output_contains "VSCODE_IPC_HOOK_CLI"
+    assert_output_contains "just herdr-stop"
+    [ ! -f "${HERDR_STUB_DIR}/pane-runs" ] || fail "panes were started"
+}
+
+@test "still refuses a running server that carries credential-forwarding variables" {
+    fake_running_server REMOTE_CONTAINERS_IPC=/tmp/rc.sock
+    run start
+    [ "${status}" -ne 0 ]
+    assert_output_contains "REMOTE_CONTAINERS_IPC"
+}
+
+@test "reuses a clean running Herdr server" {
+    skip_if_real_herdr_server
+    fake_running_server
+    run start
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ ! -f "${HERDR_STUB_DIR}/server-env" ] || fail "started a second server"
+    [ "$(wc -l < "${HERDR_STUB_DIR}/pane-runs")" -eq 3 ]
+}
