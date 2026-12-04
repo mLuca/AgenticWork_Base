@@ -10,7 +10,7 @@
 
 # BASE_IMAGE names the image; switching to a published registry image later (ADR-0007) only changes it.
 ARG BASE_IMAGE=agentic-work-base
-ARG BASE_IMAGE_TAG=0.2.1
+ARG BASE_IMAGE_TAG=0.2.2
 FROM ${BASE_IMAGE}:${BASE_IMAGE_TAG}
 
 # Mount point of the per-project git identity volume (devcontainer.json, ADR-0011). Created as
