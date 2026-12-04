@@ -1,7 +1,7 @@
 ---
 id: "tpl-010"
 title: "Give the devcontainer a persistent git identity and make the lifecycle recipes fail before changing task state"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-004", "tpl-005", "tpl-006", "tpl-009"]
 touches:
@@ -11,12 +11,14 @@ touches:
   - "tests/"
   - "README.md"
   - "docs/adr/"
-tags: ["template-maintenance", "workflow", "adr-0006", "adr-0010"]
+  - "explainer/"
+tags: ["template-maintenance", "workflow", "adr-0006", "adr-0010", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: assert
     check: "After a devcontainer rebuild with VS Code's dev.containers.copyGitConfig set to false (or with the container attached via docker exec instead of VS Code), `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT` succeed as dev in /workspaces/<project>, and `just handoff` / `just record-verdict` commit without any manual git config or GIT_* environment variables"
+completed_at: 2026-12-04
 ---
 
 # Give the Devcontainer a Persistent Git Identity; Make Recipes Fail Before Changing State

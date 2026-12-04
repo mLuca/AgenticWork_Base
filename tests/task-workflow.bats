@@ -326,6 +326,53 @@ complete_t1() {
     assert_output_contains "Round 1/3 was already handed off"
 }
 
+# Run task-workflow.sh without a git identity: identity variables removed and config-only identity
+# (no auto-detection from passwd/hostname), so the result does not depend on the machine. Extra
+# NAME=value arguments before `--` are added to the environment.
+tw_no_ident() {
+    local extra=()
+    while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do extra+=("$1"); shift; done
+    shift
+    env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL \
+        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true \
+        "${extra[@]}" bash "${REPO_ROOT}/scripts/task-workflow.sh" "$@"
+}
+
+@test "handoff: without a git identity fails before the gate and before any task state change" {
+    claim
+    local head
+    head="$(git rev-parse HEAD)"
+    run tw_no_ident -- handoff t-1 1
+    [ "${status}" -eq 1 ]
+    assert_output_contains "no git identity"
+    assert_output_contains "~/.config/git/config"
+    [ ! -e "${BATS_TEST_TMPDIR}/gate.log" ] || fail "the gate ran"
+    [ "$(fm "${T1}" status)" = "in-progress" ]
+    [ ! -e "${WL1}" ]
+    [ "$(git rev-parse HEAD)" = "${head}" ]
+    [ -z "$(git status --porcelain)" ]
+}
+
+@test "handoff: a committer-only or author-only identity is not enough" {
+    claim
+    run tw_no_ident GIT_COMMITTER_NAME=c GIT_COMMITTER_EMAIL=c@example.invalid -- handoff t-1 1
+    [ "${status}" -eq 1 ]
+    assert_output_contains "no git identity"
+    run tw_no_ident GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid -- handoff t-1 1
+    [ "${status}" -eq 1 ]
+    assert_output_contains "no git identity"
+    [ "$(fm "${T1}" status)" = "in-progress" ]
+    [ ! -e "${WL1}" ]
+}
+
+@test "handoff: an identity from global config is accepted" {
+    claim
+    printf '[user]\n\tname = cfg\n\temail = cfg@example.invalid\n' > "${BATS_TEST_TMPDIR}/gitconfig"
+    run tw_no_ident GIT_CONFIG_GLOBAL="${BATS_TEST_TMPDIR}/gitconfig" -- handoff t-1 1
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(git log -1 --format='%an <%ae>|%cn <%ce>')" = "cfg <cfg@example.invalid>|cfg <cfg@example.invalid>" ]
+}
+
 @test "handoff: a later round removes a stale approved tag" {
     claim
     tw handoff t-1 1 >/dev/null 2>&1
@@ -435,6 +482,31 @@ complete_t1() {
     run tw record-verdict t-1
     [ "${status}" -eq 1 ]
     assert_output_contains "no task state changes to commit"
+}
+
+@test "record-verdict: without a git identity fails and leaves the verdict uncommitted" {
+    advance_to_round 1 2>/dev/null
+    verdict t-1 changes 1 "items" >/dev/null 2>&1
+    local head before
+    head="$(git rev-parse HEAD)"
+    before="$(git status --porcelain; cat "${WL1}")"
+    run tw_no_ident -- record-verdict t-1
+    [ "${status}" -eq 1 ]
+    assert_output_contains "no git identity"
+    [ "$(git rev-parse HEAD)" = "${head}" ]
+    [ "$(git status --porcelain; cat "${WL1}")" = "${before}" ]
+}
+
+@test "record-verdict complete: without a git identity fails before setting completed" {
+    advance_to_round 1 2>/dev/null
+    verdict t-1 approve 1 "ok" >/dev/null 2>&1
+    local before
+    before="$(cat "${T1}" "${WL1}")"
+    run tw_no_ident -- record-verdict t-1 complete
+    [ "${status}" -eq 1 ]
+    assert_output_contains "no git identity"
+    [ "$(fm "${T1}" status)" = "in-review" ]
+    [ "$(cat "${T1}" "${WL1}")" = "${before}" ]
 }
 
 @test "record-verdict: rejects a bogus mode" {

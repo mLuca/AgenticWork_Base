@@ -22,7 +22,11 @@ if [ -d "${REPO_ROOT}/tasks" ]; then
   taskmd validate "${REPO_ROOT}/tasks"
 fi
 
-# 3. Print quick environment readiness summary
+# 3. Persistent per-project git identity on the ~/.config/git volume (ADR-0011): identity only,
+#    seeded once from a VS Code-copied ~/.gitconfig; warns (never fails) when it is missing.
+bash "${REPO_ROOT}/.devcontainer/git-identity.sh"
+
+# 4. Print quick environment readiness summary
 echo ""
 echo "============================================================"
 echo " AgenticWork DevContainer Ready"
@@ -37,6 +41,7 @@ done
 echo ""
 echo "Quick start:"
 echo "  1. Authenticate any CLI once for this project: agy | claude | codex"
+echo "     (and set a git identity if warned above:   git config --file ~/.config/git/config user.name|user.email ...)"
 echo "  2. Launch Worker + Reviewer panes in Herdr:    just herdr-start"
 echo "  3. Inspect tasks / parallel tracks:            just tasks | just tracks"
 echo "  4. Run deterministic verification gate:        just check"

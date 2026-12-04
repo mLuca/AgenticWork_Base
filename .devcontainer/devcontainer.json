@@ -22,7 +22,9 @@
     "source=agenticwork-agy-state-${devcontainerId},target=/home/dev/.gemini,type=volume",
     "source=agenticwork-claude-state-${devcontainerId},target=/home/dev/.claude,type=volume",
     "source=agenticwork-codex-state-${devcontainerId},target=/home/dev/.codex,type=volume",
-    "source=agenticwork-bash-history-${devcontainerId},target=/home/dev/.local/share/bash-history,type=volume"
+    "source=agenticwork-bash-history-${devcontainerId},target=/home/dev/.local/share/bash-history,type=volume",
+    // Git identity (user.name/user.email only, kept that way by git-identity.sh; ADR-0011).
+    "source=agenticwork-git-identity-${devcontainerId},target=/home/dev/.config/git,type=volume"
   ],
   "forwardPorts": [8080],
   "portsAttributes": {
