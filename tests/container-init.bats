@@ -15,6 +15,10 @@ setup() {
     printf '#!/usr/bin/env bash\necho "$*" >> "%s/herdr.log"\n' "${BATS_TEST_TMPDIR}" > "${STUBS}/herdr"
     chmod +x "${STUBS}/herdr"
     export PATH="${STUBS}:${PATH}"
+    # A fixture skill source, so the $HOME skill links are exercised on any runner (CI has no
+    # /opt/agent-skills) and never depend on the image's contents.
+    export AGENT_SKILLS_DIR="${BATS_TEST_TMPDIR}/agent-skills"
+    mkdir -p "${AGENT_SKILLS_DIR}/demo-skill"
     AGY="${HOME}/.gemini/antigravity-cli/settings.json"
     CODEX="${HOME}/.codex/config.toml"
 }
@@ -113,6 +117,7 @@ EOF
 fail_under() {
     local cmd="$1" prefix="$2" real
     real="$(command -v "${cmd}")"
+    : > "${BATS_TEST_TMPDIR}/${cmd}.log"   # exists even if the command is never called
     cat > "${STUBS}/${cmd}" <<EOF
 #!/usr/bin/env bash
 dest="\${!#}"
@@ -130,12 +135,13 @@ claude_dir_entries() {
     find "${WS}/.claude" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' '
 }
 
-# The $HOME skill links are created from /opt/agent-skills, which exists in the image only.
+# The $HOME skill links point at the fixture skill in all three agent skill folders.
 assert_home_skill_links() {
-    [ -d /opt/agent-skills ] || return 0
-    local first
-    first="$(find /opt/agent-skills -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | head -n 1)"
-    [ -L "${HOME}/.claude/skills/${first}" ] || fail "HOME skill link ${first} missing"
+    local d
+    for d in .agents/skills .claude/skills .gemini/config/skills; do
+        [ "$(readlink "${HOME}/${d}/demo-skill")" = "${AGENT_SKILLS_DIR}/demo-skill" ] \
+            || fail "HOME skill link ~/${d}/demo-skill missing or wrong"
+    done
 }
 
 @test "a workspace that cannot hold symlinks: warns, keeps the artifact and finishes the script" {

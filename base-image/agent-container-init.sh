@@ -19,8 +19,10 @@ mkdir -p \
   "${HOME}/.gemini/antigravity-cli" \
   "${HOME}/.codex"
 
-if [ -d /opt/agent-skills ]; then
-  for skill_path in /opt/agent-skills/*; do
+# Source of the curated skills; overridable so tests can use a fixture instead of the image path.
+AGENT_SKILLS_DIR="${AGENT_SKILLS_DIR:-/opt/agent-skills}"
+if [ -d "${AGENT_SKILLS_DIR}" ]; then
+  for skill_path in "${AGENT_SKILLS_DIR}"/*; do
     [ -e "${skill_path}" ] || continue
     skill_name="$(basename "${skill_path}")"
     ln -sfn "${skill_path}" "${HOME}/.agents/skills/${skill_name}"
