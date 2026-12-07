@@ -28,11 +28,13 @@ Agents have no Docker access, so the image must be built on the host, and the fi
 
 **Owner: the human, on the host.** No Worker or Reviewer picks up this task.
 
+**Do not rebuild the devcontainer between the `tpl-013` and `tpl-015` merges.** Once `tpl-013` merges, `main` pins `BASE_IMAGE_TAG=0.2.3`, an image that is never built locally, so a rebuild would fail. Keep using the running `0.2.2` container until this gate.
+
 In scope (on the host, after `git pull --ff-only` on `main`):
 1. Tag `0.2.3` without building it: `git tag base-image/v0.2.3 <tpl-013 merge commit>`.
 2. Build the image: `.\scripts\build-base-image.ps1` (or `./scripts/build-base-image.sh`), which produces `0.2.4` and `latest`.
 3. Tag `0.2.4`: `git tag base-image/v0.2.4 <tpl-015 merge commit>`, then push both tags from the host.
-4. **Dev Containers: Rebuild Container**. In a new terminal, run `git status` and `git worktree list`: both must work without adding `safe.directory` by hand. Start the pair with `just herdr-start` and confirm the panes run.
+4. **Dev Containers: Rebuild Container**. In a new terminal, run `git status` and `git worktree list`: both must work without adding `safe.directory` by hand. Also run `HOME=$(mktemp -d) git status`, which proves the fix works from `/etc/gitconfig` alone and not only because the ADR-0010 setting `dev.containers.copyGitConfig: false` stopped VS Code overwriting `~/.gitconfig`. Start the pair with `just herdr-start` and confirm the panes run.
 5. Set this task to `completed` through the next `plan/<slug>` PR (ADR-0006: no direct commits to `main`).
 
 Out of scope:
@@ -42,7 +44,7 @@ Out of scope:
 
 - [ ] Git tags `base-image/v0.2.3` (at the `tpl-013` merge commit) and `base-image/v0.2.4` (at the `tpl-015` merge commit) exist on `origin`.
 - [ ] `docker image inspect agentic-work-base:0.2.4` shows `org.opencontainers.image.revision` equal to the `tpl-015` merge commit.
-- [ ] After a rebuild on `0.2.4`, `git status` and `git worktree list` work in a fresh terminal with no manual `safe.directory`, and the Herdr panes start.
+- [ ] After a rebuild on `0.2.4`, `git status`, `git worktree list` and `HOME=$(mktemp -d) git status` work in a fresh terminal with no manual `safe.directory`, and the Herdr panes start.
 
 ## Verification
 
