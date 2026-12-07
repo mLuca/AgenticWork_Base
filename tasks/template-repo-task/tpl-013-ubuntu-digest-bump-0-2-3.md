@@ -1,7 +1,7 @@
 ---
 id: "tpl-013"
 title: "Land the Dependabot Ubuntu digest bump (PR #23) as base image 0.2.3"
-status: in-progress
+status: in-review
 priority: medium
 dependencies: ["tpl-012"]
 touches:
