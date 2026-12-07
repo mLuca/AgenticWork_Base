@@ -1,7 +1,7 @@
 ---
 id: "tpl-013"
 title: "Land the Dependabot Ubuntu digest bump (PR #23) as base image 0.2.3"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-012"]
 touches:
@@ -9,10 +9,11 @@ touches:
   - "base-image/VERSION"
   - ".devcontainer/Dockerfile"
   - "explainer/"
-tags: ["template-maintenance", "base-image", "dependencies"]
+tags: ["template-maintenance", "base-image", "dependencies", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-07
 ---
 
 # Land the Dependabot Ubuntu Digest Bump (PR #23) as Base Image `0.2.3`
