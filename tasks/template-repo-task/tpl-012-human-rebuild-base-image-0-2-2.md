@@ -1,11 +1,12 @@
 ---
 id: "tpl-012"
 title: "Human gate: build, tag, and adopt base image 0.2.2 after tpl-011 merges; verify the symlink warning live"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-011"]
 touches: []
 tags: ["template-maintenance", "base-image", "human"]
+completed_at: 2026-12-07
 verify:
   - type: assert
     check: "agentic-work-base:0.2.2 exists locally with org.opencontainers.image.revision equal to the tpl-011 merge commit, git tag base-image/v0.2.2 points at that commit on origin, and on the Windows host without Developer Mode a devcontainer rebuild completes postCreateCommand (exit 0) with the symlink WARNING and remedy in its output, followed by the git-identity step"
@@ -37,9 +38,9 @@ Out of scope:
 
 ## Acceptance Criteria
 
-- [ ] `docker image inspect agentic-work-base:0.2.2` shows `org.opencontainers.image.revision` equal to the `tpl-011` merge commit.
-- [ ] Git tag `base-image/v0.2.2` exists on `origin`.
-- [ ] Without Developer Mode, a devcontainer rebuild on 0.2.2 completes `postCreateCommand`, prints the symlink warning and remedy, and runs the git identity step.
+- [x] `docker image inspect agentic-work-base:0.2.2` shows `org.opencontainers.image.revision` equal to the `tpl-011` merge commit.
+- [x] Git tag `base-image/v0.2.2` exists on `origin`.
+- [x] Without Developer Mode, a devcontainer rebuild on 0.2.2 completes `postCreateCommand`, prints the symlink warning and remedy, and runs the git identity step.
 
 ## Verification
 
