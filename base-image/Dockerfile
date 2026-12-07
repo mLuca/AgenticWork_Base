@@ -205,6 +205,20 @@ RUN printf '%s\n' \
     && git config --system includeIf.gitdir:/tmp/herdr-review/.path /etc/gitconfig-agentic-hooks \
     && git config --system --list --show-origin
 
+# 10b. Trust repositories under /workspaces/ despite their owner (tpl-015). Windows bind mounts report
+#      every file as root-owned, so git refuses them as `dubious ownership` for `dev`. A global
+#      ~/.gitconfig entry is lost when Dev Containers copy the host ~/.gitconfig over it after
+#      post-create; the root-owned system config survives (VS Code only edits keys in it, ADR-0010).
+#      The entry must be top level: git ignores safe.directory inside includeIf. A trailing `/*` is
+#      a recursive prefix match since git 2.46 (project roots and their .worktrees/<name>), so the
+#      build fails on an older git. Never a bare `*`: other repositories keep the ownership check.
+RUN git_version="$(git --version | awk '{print $3}')" \
+    && if [ "$(printf '%s\n' 2.46.0 "${git_version}" | sort -V | head -n 1)" != "2.46.0" ]; then \
+         echo "git ${git_version} is older than 2.46: safe.directory '/workspaces/*' would not match" >&2; exit 1; \
+       fi \
+    && git config --system --add safe.directory '/workspaces/*' \
+    && git config --system --list --show-origin
+
 # 11. Install container runtime initializer (runs on postCreate to populate mounted volumes)
 COPY agent-container-init.sh /usr/local/bin/agent-container-init
 RUN chmod 0755 /usr/local/bin/agent-container-init
