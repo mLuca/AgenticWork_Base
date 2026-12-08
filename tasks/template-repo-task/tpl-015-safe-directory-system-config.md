@@ -1,7 +1,7 @@
 ---
 id: "tpl-015"
 title: "Register agent workspaces as git safe.directory in the image's /etc/gitconfig, so VS Code cannot wipe it"
-status: in-progress
+status: in-review
 priority: high
 dependencies: ["tpl-013"]
 touches:
