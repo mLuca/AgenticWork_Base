@@ -1,7 +1,7 @@
 ---
 id: "tpl-014"
 title: "Human gate: tag 0.2.3, then build, tag, and adopt base image 0.2.4 after tpl-013 and tpl-015 merge"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-013", "tpl-015"]
 touches: []
@@ -9,6 +9,7 @@ tags: ["template-maintenance", "base-image", "human"]
 verify:
   - type: assert
     check: "git tag base-image/v0.2.3 points at the tpl-013 merge commit and base-image/v0.2.4 at the tpl-015 merge commit, both on origin; agentic-work-base:0.2.4 exists locally with org.opencontainers.image.revision equal to the tpl-015 merge commit; after a devcontainer rebuild on the Windows host, `git status` and `git worktree list` work in a fresh terminal without any manual safe.directory step, and the Herdr panes start"
+completed_at: 2026-12-08
 ---
 
 # Human Gate: Tag `0.2.3`, Then Build, Tag, and Adopt Base Image `0.2.4`
@@ -42,9 +43,17 @@ Out of scope:
 
 ## Acceptance Criteria
 
-- [ ] Git tags `base-image/v0.2.3` (at the `tpl-013` merge commit) and `base-image/v0.2.4` (at the `tpl-015` merge commit) exist on `origin`.
-- [ ] `docker image inspect agentic-work-base:0.2.4` shows `org.opencontainers.image.revision` equal to the `tpl-015` merge commit.
-- [ ] After a rebuild on `0.2.4`, `git status`, `git worktree list` and `HOME=$(mktemp -d) git status` work in a fresh terminal with no manual `safe.directory`, and the Herdr panes start.
+- [x] Git tags `base-image/v0.2.3` (at the `tpl-013` merge commit) and `base-image/v0.2.4` (at the `tpl-015` merge commit) exist on `origin`.
+- [ ] `docker image inspect agentic-work-base:0.2.4` shows `org.opencontainers.image.revision` equal to the `tpl-015` merge commit. **Waived**, see the Completion Note.
+- [x] After a rebuild on `0.2.4`, `git status`, `git worktree list` and `HOME=$(mktemp -d) git status` work in a fresh terminal with no manual `safe.directory`, and the Herdr panes start.
+
+## Completion Note (2026-12-08)
+
+* Tags: `base-image/v0.2.3` is at `d28791c` (the `tpl-013` merge) and `base-image/v0.2.4` is at `11c27e6` (the `tpl-015` merge), both on `origin`.
+* The local image `agentic-work-base:0.2.4` carries `org.opencontainers.image.revision=15536c269fd3d843dd718b59f006b0ba1ad9f645`, not `11c27e6`. It was built from `main` after PR #28 merged, and the build script stamps the checkout's `HEAD`. Step 2 did not say to build from the `tpl-015` merge commit.
+* `git diff 11c27e6 15536c2 -- base-image scripts/build-base-image.sh scripts/build-base-image.ps1` is empty: PR #28 changed only docs and task files. The image content is therefore exactly what `base-image/v0.2.4` describes.
+* The human decided to keep the label as is rather than rebuild for a cosmetic difference. Anyone tracing this image should read revision `15536c2` as equivalent to `11c27e6` for the build inputs.
+* The live checks in step 4 passed.
 
 ## Verification
 
