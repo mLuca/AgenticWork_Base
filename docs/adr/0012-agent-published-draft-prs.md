@@ -1,6 +1,6 @@
 # ADR-0012: Agents Publish Draft PRs and Clean Up After Merge (Tier 2 With Verified Protection)
 
-* **Status:** Proposed
+* **Status:** Accepted (2026-12-08)
 * **Date:** 2026-12-08
 * **Related Spec:** `docs/specs/0001-agent-published-prs.md`
 * **Amends:** ADR-0005 (Tier 2 conditions, permissions and token delivery) and ADR-0006 (Worker lifecycle after approval, task pick-up, cleanup)

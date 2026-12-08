@@ -1,8 +1,8 @@
 # Spec 0001: Agent-Driven Task Pick-Up, Draft PRs, and Post-Merge Cleanup
 
-* **Status:** Draft
+* **Status:** Approved (2026-12-08)
 * **Date:** 2026-12-08
-* **Related ADRs:** `docs/adr/0012-agent-published-draft-prs.md` (Proposed; amends ADR-0005 and ADR-0006), ADR-0002, ADR-0007, ADR-0008, ADR-0010, ADR-0011
+* **Related ADRs:** `docs/adr/0012-agent-published-draft-prs.md` (Accepted; amends ADR-0005 and ADR-0006), ADR-0002, ADR-0007, ADR-0008, ADR-0010, ADR-0011
 
 ---
 
@@ -249,7 +249,7 @@ If agents ever need to triage external issues or PRs, that is the ADR-0008 trigg
 
 ## 6. Architecture & ADR Impact
 
-* **New ADR:** `docs/adr/0012-agent-published-draft-prs.md` (Proposed). It amends ADR-0005 (Tier 2 becomes the mode when preconditions are verified mechanically, the token is read only by recipes, and the Workflows and Administration permissions are excluded) and ADR-0006 (Workers publish after completion, mandatory worktrees, `pick`, `reopen`, post-merge cleanup). On acceptance, ADR-0005 and ADR-0006 get "amended by ADR-0012" status notes.
+* **New ADR:** `docs/adr/0012-agent-published-draft-prs.md` (Accepted). It amends ADR-0005 (Tier 2 becomes the mode when preconditions are verified mechanically, the token is read only by recipes, and the Workflows and Administration permissions are excluded) and ADR-0006 (Workers publish after completion, mandatory worktrees, `pick`, `reopen`, post-merge cleanup). On acceptance, ADR-0005 and ADR-0006 get "amended by ADR-0012" status notes.
 * `AGENTS.md` §3 and §6, the `work-task`, `review-task`, `herdr-orchestrate` and `plan-tasks` skills, `README.md` (Quick Start and Workflow), `explainer/index.html` (workflow diagram and recipe table), `.env.example` (Tier 2 permission table and the `.env`-only delivery), `.claude/settings.json` (`.env` reads), and `tasks/README.md` are updated to match.
 * The `agy` `.env` deny rules change `base-image/agent-container-init.sh`, which needs an image version bump and a human rebuild. They become a separate base-image task bundled with the next bump, not part of this spec's other tasks.
 * `docs/architecture.md` is still the template placeholder in this repository, so there is no change there.

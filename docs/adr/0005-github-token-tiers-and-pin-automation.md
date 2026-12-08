@@ -1,6 +1,6 @@
 # ADR-0005: GitHub Token Tiers Without Server-Side Branch Protection, and Automated Pin Updates
 
-* **Status:** Accepted (partially superseded by ADR-0010: Tier 0 "no write credentials" also requires host credential forwarding to be disabled)
+* **Status:** Accepted (partially superseded by ADR-0010: Tier 0 "no write credentials" also requires host credential forwarding to be disabled; amended by ADR-0012: Tier 2 conditions, permissions and token delivery)
 * **Date:** 2026-11-29
 * **Supersedes (in part):** ADR-0002 (`GH_TOKEN` guidance) and the "hard remote boundary" wording in ADR-0003 and ADR-0004
 
