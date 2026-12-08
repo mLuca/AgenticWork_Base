@@ -1,7 +1,7 @@
 ---
 id: "tpl-015"
 title: "Register agent workspaces as git safe.directory in the image's /etc/gitconfig, so VS Code cannot wipe it"
-status: completed
+status: in-progress
 priority: high
 dependencies: ["tpl-013"]
 touches:
@@ -13,13 +13,12 @@ touches:
   - "tests/container-init.bats"
   - "explainer/"
   - "docs/adr/0009-system-gitconfig-scoped-hooks.md"
-tags: ["template-maintenance", "base-image", "devcontainer", "git", "approved"]
+tags: ["template-maintenance", "base-image", "devcontainer", "git"]
 verify:
   - type: bash
     run: "just check-template"
   - type: assert
     check: "In a container built from the new image, `git config --system --get-all safe.directory` lists `/workspaces/*` (top level, not behind an includeIf); as `dev` with an empty HOME, a root-owned repository under /workspaces/ (including a nested .worktrees/<name> path) works, and a root-owned repository outside /workspaces/ still fails with dubious ownership"
-completed_at: 2026-12-08
 ---
 
 # Register Agent Workspaces as `safe.directory` in `/etc/gitconfig`
