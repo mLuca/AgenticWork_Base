@@ -103,6 +103,14 @@ use_system_safe_dirs() {
     [ "$(git config --global --get-all safe.directory)" = "${WS}" ]
 }
 
+@test "ignores system entries under GIT_CONFIG_NOSYSTEM, as git does, and still adds the global one" {
+    git_init "${WS}"
+    use_system_safe_dirs "*"
+    export GIT_CONFIG_NOSYSTEM=1   # git skips the system file, so only the global entry can help
+    init
+    [ "$(git config --global --get-all safe.directory)" = "${WS}" ]
+}
+
 @test "a bare '*' system entry covers every workspace, as it does for git" {
     git_init "${WS}"
     use_system_safe_dirs "*"

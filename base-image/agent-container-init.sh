@@ -185,8 +185,13 @@ safe_dir_covers() {
 # (tpl-015, ADR-0009 update). The global entry remains a fallback for older base images and for
 # workspaces outside /workspaces/; it is skipped when the system config already covers the workspace.
 if [ -e "${WORKSPACE_DIR}/.git" ]; then
-  known_safe_dirs="$(git config --system --get-all safe.directory 2>/dev/null || true)"
-  known_safe_dirs+=$'\n'"$(git config --global --get-all safe.directory 2>/dev/null || true)"
+  # No explicit --system/--global: `git config --system` reads /etc/gitconfig even under
+  # GIT_CONFIG_NOSYSTEM, while git's ownership check does not. Reading without a scope applies
+  # git's own rules; keep only the scopes git trusts for safe.directory (never repo-local config).
+  # Run from / so no repository's local config is consulted.
+  known_safe_dirs="$(git -C / config --show-scope --get-all safe.directory 2>/dev/null \
+    | awk -F '\t' '$1 == "system" || $1 == "global" || $1 == "command" { sub(/^[^\t]*\t/, ""); print }' \
+    || true)"
   if ! safe_dir_covers "${WORKSPACE_DIR}" "${known_safe_dirs}"; then
     git config --global --add safe.directory "${WORKSPACE_DIR}"
   fi
