@@ -20,10 +20,11 @@ Create an ADR (using `0000-template.md`) whenever you:
 * [0002-github-cli-isolation.md](./0002-github-cli-isolation.md) — Accepted (`GH_TOKEN` guidance partially superseded by ADR-0005)
 * [0003-strict-isolation-and-hardening.md](./0003-strict-isolation-and-hardening.md) — Accepted (partially superseded by ADR-0004, ADR-0005, and ADR-0006)
 * [0004-reviewer-clone-env-hooks-versioned-image.md](./0004-reviewer-clone-env-hooks-versioned-image.md) — Accepted (hard-boundary wording clarified by ADR-0005; §2 hook wiring superseded by ADR-0009 once accepted)
-* [0005-github-token-tiers-and-pin-automation.md](./0005-github-token-tiers-and-pin-automation.md) — Accepted (Tier 0 wording partially superseded by ADR-0010 once accepted)
-* [0006-task-state-and-merge-completion.md](./0006-task-state-and-merge-completion.md) — Accepted
+* [0005-github-token-tiers-and-pin-automation.md](./0005-github-token-tiers-and-pin-automation.md) — Accepted (Tier 0 wording partially superseded by ADR-0010 once accepted; Tier 2 amended by ADR-0012)
+* [0006-task-state-and-merge-completion.md](./0006-task-state-and-merge-completion.md) — Accepted (lifecycle after approval, pick-up and cleanup amended by ADR-0012)
 * [0007-template-project-split-and-init.md](./0007-template-project-split-and-init.md) — Accepted
 * [0008-outbound-network-egress-and-mitigations.md](./0008-outbound-network-egress-and-mitigations.md) — Accepted (threat model partially superseded by ADR-0010 once accepted)
 * [0009-system-gitconfig-scoped-hooks.md](./0009-system-gitconfig-scoped-hooks.md) — Proposed (supersedes ADR-0004 §2 in part)
 * [0010-vscode-credential-forwarding.md](./0010-vscode-credential-forwarding.md) — Proposed (amends ADR-0005 Tier 0 and the ADR-0008 threat model)
 * [0011-persistent-git-identity-volume.md](./0011-persistent-git-identity-volume.md) — Proposed (per-project git identity volume; recipes check the identity before changing task state)
+* [0012-agent-published-draft-prs.md](./0012-agent-published-draft-prs.md) — Accepted (agents publish draft PRs under verified Tier 2 and clean up after merge; amends ADR-0005 and ADR-0006)
