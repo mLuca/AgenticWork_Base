@@ -106,6 +106,45 @@ jobs:
           echo "All image invariants hold."
           EOF
 
+      - name: Verify system safe.directory trusts root-owned repositories under /workspaces/ only
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        # Runs as root to create root-owned repositories (what a Windows bind mount reports), then checks
+        # them as `dev` with an empty HOME, so only /etc/gitconfig can grant trust: this is the state
+        # after VS Code replaces ~/.gitconfig (tpl-015, ADR-0009 update).
+        run: |
+          docker run --rm -i --user root --tmpfs /workspaces:mode=1777 "${IMAGE}" bash -euo pipefail <<'EOF'
+          fail() { echo "FAIL: $*" >&2; exit 1; }
+
+          git_version="$(git --version | awk '{print $3}')"
+          [ "$(printf '%s\n' 2.46.0 "${git_version}" | sort -V | head -n 1)" = "2.46.0" ] \
+            || fail "git ${git_version} is older than 2.46 (no '/*' prefix match for safe.directory)"
+          safe_dirs="$(git config --system --get-all safe.directory)" || fail "no system safe.directory"
+          echo "system safe.directory: ${safe_dirs}"
+          grep -Fxq '/workspaces/*' <<<"${safe_dirs}" || fail "system safe.directory lacks '/workspaces/*'"
+          if grep -Fxq '*' <<<"${safe_dirs}"; then fail "system safe.directory has a bare '*'"; fi
+          git config --system --list --name-only | grep -Fxq 'safe.directory' \
+            || fail "safe.directory is not a top-level system key"
+
+          # Root-owned fixtures: a project, a real worktree of it (.git file + commondir), and a repo outside.
+          git init -q -b main /workspaces/proj
+          git -C /workspaces/proj -c user.name=smoke -c user.email=smoke@example.invalid \
+            commit -q --allow-empty -m init
+          git -C /workspaces/proj worktree add -q /workspaces/proj/.worktrees/wt
+          git init -q /tmp/outside
+          [ "$(stat -c %u /workspaces/proj/.worktrees/wt/.git)" = "0" ] || fail "fixtures are not root-owned"
+
+          as_dev() { su -s /bin/bash dev -c "export HOME=\$(mktemp -d) && $1" 2>&1; }
+          for dir in /workspaces/proj /workspaces/proj/.worktrees/wt; do
+            out="$(as_dev "git -C ${dir} status --short")" || fail "dev cannot use root-owned ${dir}: ${out}"
+          done
+          if out="$(as_dev "git -C /tmp/outside status --short")"; then
+            fail "root-owned repo outside /workspaces/ passed the ownership check"
+          fi
+          grep -q 'dubious ownership' <<<"${out}" || fail "expected 'dubious ownership', got: ${out}"
+          echo "safe.directory scoping holds."
+          EOF
+
       - name: Smoke-test herdr workspace create and the jq pane-ID paths used by scripts/herdr-start.sh
         env:
           IMAGE: ${{ steps.image.outputs.ref }}

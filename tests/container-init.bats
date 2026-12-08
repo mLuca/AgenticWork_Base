@@ -45,6 +45,80 @@ MANAGED_DENY='["command(git push --force)","command(git push -f)","command(git p
     [ -z "${output}" ]
 }
 
+# use_system_safe_dirs <value>...: point git's system config at a temp file holding these
+# safe.directory values (tpl-015), so the tests never read or write the real /etc/gitconfig.
+use_system_safe_dirs() {
+    export GIT_CONFIG_SYSTEM="${BATS_TEST_TMPDIR}/system-gitconfig"
+    unset GIT_CONFIG_NOSYSTEM
+    : > "${GIT_CONFIG_SYSTEM}"
+    local v
+    for v in "$@"; do
+        git config --file "${GIT_CONFIG_SYSTEM}" --add safe.directory "${v}"
+    done
+}
+
+@test "adds no global safe.directory when a system entry names the workspace exactly" {
+    git_init "${WS}"
+    use_system_safe_dirs "${WS}"
+    init
+    init
+    run git config --global --get-all safe.directory
+    [ "${status}" -ne 0 ] || fail "global entry added: ${output}"
+    [ "$(git config --system --get-all safe.directory)" = "${WS}" ] || fail "system file changed"
+}
+
+@test "adds no global safe.directory when a system '/*' entry covers the workspace as a prefix" {
+    WS="${BATS_TEST_TMPDIR}/workspaces/proj/.worktrees/wt"   # nested, like a task worktree
+    mkdir -p "${WS}"
+    git_init "${WS}"
+    use_system_safe_dirs "/somewhere/else" "${BATS_TEST_TMPDIR}/workspaces/*"
+    init
+    run git config --global --get-all safe.directory
+    [ "${status}" -ne 0 ] || fail "global entry added: ${output}"
+}
+
+@test "still adds the global safe.directory once when no system entry covers the workspace" {
+    git_init "${WS}"
+    use_system_safe_dirs "${WS}-other" "${WS}/sub/*"
+    init
+    init
+    [ "$(git config --global --get-all safe.directory)" = "${WS}" ]
+}
+
+@test "a '/*' system entry does not cover a sibling path that only shares its prefix" {
+    WS="${BATS_TEST_TMPDIR}/workspaces-other/proj"
+    mkdir -p "${WS}"
+    git_init "${WS}"
+    use_system_safe_dirs "${BATS_TEST_TMPDIR}/workspaces/*"
+    init
+    [ "$(git config --global --get-all safe.directory)" = "${WS}" ]
+}
+
+@test "a '/*' system entry does not cover its own parent directory" {
+    WS="${BATS_TEST_TMPDIR}/workspaces"
+    mkdir -p "${WS}"
+    git_init "${WS}"
+    use_system_safe_dirs "${BATS_TEST_TMPDIR}/workspaces/*"
+    init
+    [ "$(git config --global --get-all safe.directory)" = "${WS}" ]
+}
+
+@test "ignores system entries under GIT_CONFIG_NOSYSTEM, as git does, and still adds the global one" {
+    git_init "${WS}"
+    use_system_safe_dirs "*"
+    export GIT_CONFIG_NOSYSTEM=1   # git skips the system file, so only the global entry can help
+    init
+    [ "$(git config --global --get-all safe.directory)" = "${WS}" ]
+}
+
+@test "a bare '*' system entry covers every workspace, as it does for git" {
+    git_init "${WS}"
+    use_system_safe_dirs "*"
+    init
+    run git config --global --get-all safe.directory
+    [ "${status}" -ne 0 ] || fail "global entry added: ${output}"
+}
+
 @test "seeds agy settings with the managed defaults on first run" {
     init
     [ "$(jq -r .agentMode "${AGY}")" = "auto" ]

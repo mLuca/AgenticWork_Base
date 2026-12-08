@@ -163,10 +163,36 @@ if [ -d "${WORKSPACE_DIR}/.agents/skills" ]; then
   link_workspace_skills
 fi
 
-# Allow git operations cleanly inside mounted workspaces (uses -e to support both repos and git worktrees)
+# safe_dir_covers <path> <values>: true when one of the newline-separated safe.directory values
+# lets git trust <path>. Mirrors git (2.46+): `*` trusts everything, a value ending in `/*` is a
+# path prefix (`/workspaces/*` covers `/workspaces/a` and `/workspaces/a/b`, but neither
+# `/workspaces` nor `/workspaces-other/a`), and any other value matches only itself.
+safe_dir_covers() {
+  local path="$1" value
+  while IFS= read -r value; do
+    [ -n "${value}" ] || continue
+    case "${value}" in
+      "*") return 0 ;;
+      */\*) [[ "${path}" == "${value%\*}"?* ]] && return 0 ;;
+      *) [ "${path}" = "${value}" ] && return 0 ;;
+    esac
+  done <<<"$2"
+  return 1
+}
+
+# Allow git operations cleanly inside mounted workspaces (uses -e to support both repos and git worktrees).
+# Images >= 0.2.4 trust /workspaces/* in the root-owned /etc/gitconfig, which VS Code cannot replace
+# (tpl-015, ADR-0009 update). The global entry remains a fallback for older base images and for
+# workspaces outside /workspaces/; it is skipped when the system config already covers the workspace.
 if [ -e "${WORKSPACE_DIR}/.git" ]; then
-  known_safe_dirs="$(git config --global --get-all safe.directory || true)"
-  if ! grep -Fxq -- "${WORKSPACE_DIR}" <<<"${known_safe_dirs}"; then
+  # No explicit --system/--global: `git config --system` reads /etc/gitconfig even under
+  # GIT_CONFIG_NOSYSTEM, while git's ownership check does not. Reading without a scope applies
+  # git's own rules; keep only the scopes git trusts for safe.directory (never repo-local config).
+  # Run from / so no repository's local config is consulted.
+  known_safe_dirs="$(git -C / config --show-scope --get-all safe.directory 2>/dev/null \
+    | awk -F '\t' '$1 == "system" || $1 == "global" || $1 == "command" { sub(/^[^\t]*\t/, ""); print }' \
+    || true)"
+  if ! safe_dir_covers "${WORKSPACE_DIR}" "${known_safe_dirs}"; then
     git config --global --add safe.directory "${WORKSPACE_DIR}"
   fi
 fi
