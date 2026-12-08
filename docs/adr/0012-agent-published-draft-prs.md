@@ -27,7 +27,7 @@
    * Single-repository fine-grained token with Metadata read, Contents read/write, Pull requests read/write and Actions read, expiring within 90 days.
    * **No Workflows** permission, so workflow definitions (triggers, `permissions:`, secrets access, pinned actions) can't change without a human push. This doesn't stop a PR from weakening the scripts the checks run (Decision 8).
    * **No Administration** permission, so rulesets and settings stay out of agents' reach.
-   * The token lives in the gitignored `.env` and **only the recipes read it**, without sourcing the file, passing it to the `gh` and `git` processes they start. No agent pane has it in its environment, the `runArgs --env-file` line stays commented out, and Git uses the token only through a per-command credential helper. Denying `.env` reads in the agent CLI settings is a soft guard on top.
+   * The token lives in the gitignored `.env` and **only the recipes read it**, without sourcing the file, passing it to the `gh` and `git` processes they start. No agent pane has it in its environment, the `runArgs --env-file` line stays commented out, and Git uses the token only through a per-command credential helper. Denying `.env` reads in the agent CLI settings is a soft guard on top. For `agy` that deny list is baked into the base image, so its rule ships with the next image bump.
 3. **Server-side hardening that accompanies Tier 2 (human, once per project):** make `Completed tasks carry the approved tag` a required check, protect `refs/tags/base-image/v*` against update and deletion (template only), and enable automatic deletion of merged head branches.
    * Rulesets and repository settings are not copied to repositories created from the template, so these steps are a host-side command, `just setup-github`.
    * It applies tracked definitions from `.github/rulesets/` with the human's own admin `gh` login, finding rulesets by name and replacing them by id, and reads each one back to confirm it is active with no bypass actors. It has a dry-run mode, refuses inside the container, and never handles a token.
@@ -76,5 +76,6 @@
   * Workflow-touching branches still need one human push.
 * **Follow-up / Doc Impact:**
   * Add `.github/rulesets/` (`main.json` plus the template-only `template-*.json`), `scripts/setup-github.sh` and the `just setup-github` step in task `001`; `just init-project` deletes the template-only rulesets.
-  * Update `AGENTS.md` §3 and §6, the `work-task`, `review-task`, `herdr-orchestrate` and `plan-tasks` skills, `README.md`, `explainer/index.html`, `.env.example`, the agent CLI deny lists, and `tasks/README.md`.
+  * Update `AGENTS.md` §3 and §6, the `work-task`, `review-task`, `herdr-orchestrate` and `plan-tasks` skills, `README.md`, `explainer/index.html`, `.env.example`, `.claude/settings.json`, and `tasks/README.md`.
+  * Add the `agy` `.env` deny rules to `base-image/agent-container-init.sh` in a separate task bundled with the next image version bump.
   * On acceptance, add "amended by ADR-0012" status notes to ADR-0005 and ADR-0006.
