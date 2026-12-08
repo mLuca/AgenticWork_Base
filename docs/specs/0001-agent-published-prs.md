@@ -56,7 +56,7 @@ A **fine-grained personal access token** scoped to this single repository, passe
 
 Git authenticates with the token only through the recipes, using `git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push ...`. Nothing is written to `~/.gitconfig`, which VS Code replaces anyway (see `tpl-015`), or to `/etc/gitconfig`. The `herdr-start` self-test (ADR-0010) keeps passing because it removes `GH_TOKEN` before checking for forwarded credentials. The ADR-0010 host settings remain required, so agents only ever hold this narrow token and never the human's account-wide sign-in.
 
-### 4.2 Server-side preconditions (human, one-time; verified by the recipes)
+### 4.2 Server-side preconditions (human, once per project via `just setup-github`, 4.9; verified by the recipes)
 
 * Ruleset on `main`, already in place: pull request required, `non_fast_forward`, `deletion`, required checks, no bypass actors.
 * **Add** `Completed tasks carry the approved tag` to the required status checks, so the ADR-0006 guard is enforced and not just reported.
@@ -133,6 +133,26 @@ A token with `Contents: write` and `Pull requests: write` **can** merge a PR who
 | D3 | PR state after green CI | Mark ready for review (`gh pr ready`), so "draft" means the agent is still working | Leave it as a draft; the human marks it ready |
 | D4 | Continue before merge | Yes: the Worker picks the next eligible task once its PR is ready, with at most 2 open agent PRs at a time | Stop after each PR until the human merges |
 
+### 4.9 `just setup-github`: one command for the per-project GitHub setup (human, on the host)
+
+GitHub doesn't copy rulesets or repository settings to repositories created from a template, so every project needs the 4.2 setup. The VS Code settings are per host, not per project. Everything except the token can be done through the API, so one host-side command replaces the manual clicks.
+
+* **Entry points:** `scripts/setup-github.sh`, wrapped by `just setup-github [--dry-run]`. The script needs only `bash`, `git` and `gh`, using `gh`'s built-in `--jq` and no separate `jq`, so it also runs from Git Bash on a Windows host without `just`. There is no PowerShell twin, so there is nothing to drift.
+* **Where it runs:** on the host, with the human's own `gh` login, which must have admin rights on the repository. It refuses inside the container (`AGENTIC_WORK_CONTAINER=1`): the agents' token deliberately has no Administration permission, and the human's admin login never enters the container.
+* **Source of truth:** ruleset definitions are tracked files, so changes to them go through PRs like any other change.
+  * `.github/rulesets/main.json`: the `main` ruleset of 4.2, with the required checks `Workflow & Tooling Checks` and `Completed tasks carry the approved tag`. Derived projects adjust the check names when their CI changes.
+  * `.github/rulesets/base-image-tags.json`, **template only**: blocks updates and deletion of `refs/tags/base-image/v*`. The script applies it only when `.agentic-template` exists, and `just init-project` deletes the file.
+  * In `AgenticWork_Base`, `main.json` also lists `Base Image Pin & Version Checks`. That check name comes from `template-ci.yml`, so `just init-project` removes it from derived projects' `main.json`.
+* **Behaviour:**
+  1. It resolves `owner/repo` from `gh repo view` and confirms the login has admin rights. If not, it stops before changing anything.
+  2. It looks each ruleset up by `name`. If the ruleset is missing, it creates it (POST). If it differs from the tracked file, it updates it (PUT). If it matches, it does nothing. It prints `created`, `updated` or `unchanged` per ruleset. Rulesets with other names are never modified or deleted.
+  3. It enables `delete_branch_on_merge` on the repository (PATCH), unless that is already set.
+  4. It warns about any required check name that has never reported a result on `main`'s latest commit, because a typo there would block every PR.
+  5. Finally, it prints the token instructions: the permission table from 4.1, the restriction to this single repository, the 90-day expiry, the `.env` and `runArgs` steps, and the link to GitHub's fine-grained token page. Fine-grained tokens can only be created in the web UI, so this one step stays manual. The script never reads, asks for, or stores a token.
+  6. With `--dry-run`, it prints what it would create, update or change, and makes no write calls.
+* **Plans without rulesets:** on a private repository on GitHub Free, the rulesets API returns 403. The script still applies the repository setting, then explains that the project stays on Tier 0 and exits with code 3. `just publish` reaches the same conclusion by itself (4.2).
+* **Onboarding:** `tasks/001-configure-project-toolchain.md` gains a step after `just init-project`: run `just setup-github` on the host, create the token as printed, and enable `.env`. The step is marked as a human action.
+
 ## 5. Edge Cases & Failure Modes
 
 | Scenario | Expected Behavior |
@@ -150,14 +170,20 @@ A token with `Contents: write` and `Pull requests: write` **can** merge a PR who
 | PR closed without merge | `cleanup-merged` leaves the branch and worktree and lists them for the human. |
 | Token expired or revoked | `gh` fails with 401. Recipes report "token invalid or expired, see `.env.example`" and fall back to Tier 0 output. |
 | Token leaks (ADR-0008 egress) | Blast radius: this repository's non-`main` branches, PRs, and creating new tags. Runbook: revoke the token, check the repository's branches, PRs and tags, and rotate it. |
-| Derived project from the template | Starts on Tier 0. It gets Tier 2 only after the human adds a token and server-side protection, which `publish` verifies. |
+| Derived project from the template | Starts on Tier 0. It gets Tier 2 only after the human runs `just setup-github` and adds a token, which `publish` verifies. |
+| `setup-github` run inside the container | Refuses with "run on the host with your own `gh` login (needs admin)". |
+| `setup-github` without admin rights, or `gh` not logged in | Stops before any write and says which login it found. |
+| `setup-github` on a private GitHub Free repo | Applies `delete_branch_on_merge`, explains that rulesets need a public repo or a paid plan (Tier 0 stays), and exits 3. |
+| A required check name in `main.json` has never run | Ruleset is still applied, with a loud warning naming the check, because a typo there blocks every PR. |
+| Ruleset edited by hand in the GitHub UI | The next `setup-github` reports `updated` and restores the tracked definition. `--dry-run` shows the difference first. |
 
 ## 6. Architecture & ADR Impact
 
 * **New ADR:** `docs/adr/0012-agent-published-draft-prs.md` (Proposed). It amends ADR-0005 (Tier 2 becomes the mode when preconditions are verified mechanically, and the Workflows and Administration permissions are excluded) and ADR-0006 (Workers publish after completion, mandatory worktrees, `pick`, post-merge cleanup, and the CI-red loop). On acceptance, ADR-0005 and ADR-0006 get "amended by ADR-0012" status notes.
 * `AGENTS.md` §3 (Execute and Merge stages), the four workflow skills, `README.md` (Quick Start and Workflow), `.env.example` (Tier 2 permission table) and `tasks/README.md` are updated to match.
 * `docs/architecture.md` is still the template placeholder in this repository, so there is no change there.
-* `just init-project` keeps ADR-0012 (it describes machinery derived projects use) and deletes this spec as template history.
+* `just init-project` keeps ADR-0012 (it describes machinery derived projects use) and deletes this spec as template history. It also deletes `.github/rulesets/base-image-tags.json` and removes the template-only `Base Image Pin & Version Checks` entry from `.github/rulesets/main.json`.
+* `tasks/001-configure-project-toolchain.md` gains the `just setup-github` onboarding step (4.9).
 
 ## 7. Acceptance Criteria
 
@@ -167,6 +193,8 @@ A token with `Contents: write` and `Pull requests: write` **can** merge a PR who
 * [ ] `just pick` never returns a `human` task, an in-flight task, or (in `AgenticWork_Base`) derived-project task `001`.
 * [ ] A red CI run takes the task back through a review round that counts toward the circuit breaker.
 * [ ] Tier 0 behaviour is unchanged: without a token, every recipe that needs GitHub prints host commands and exits 3.
+* [ ] `just setup-github` on the host creates or updates the tracked rulesets and enables `delete_branch_on_merge`. A second run reports everything `unchanged`, `--dry-run` makes no write calls, and the script refuses inside the container. It applies the tag ruleset only in `AgenticWork_Base`, and never touches rulesets with other names or handles a token.
+* [ ] In a fresh derived project, `just init-project` followed by `just setup-github` and the printed token steps is the whole per-project GitHub setup, and task `001` describes it.
 * [ ] ADR-0012 is accepted, and `AGENTS.md`, the skills, `README.md` and `.env.example` describe the same lifecycle.
 * [ ] `just check-template` passes.
 
@@ -178,8 +206,10 @@ A token with `Contents: write` and `Pull requests: write` **can** merge a PR who
   * `pick` (human, in-flight and `001` filters; the exit message);
   * `publish` (all refusals, the push target and the absence of `--force`, PR reuse, the envelope, no commit after completion, the workflow-file push rejection);
   * `pr-status` (green, red and timeout outputs; `gh pr ready` only on green);
-  * `cleanup-merged` (squash-merged branch removed, dirty worktree kept, open/closed PR branches untouched).
+  * `cleanup-merged` (squash-merged branch removed, dirty worktree kept, open/closed PR branches untouched);
+  * `setup-github`: refusal in the container and without admin; create, update and unchanged paths; `--dry-run` with no write calls; the 403 private-repo path with exit 3; the tag ruleset only with `.agentic-template`; other rulesets untouched; no token in its output or calls. The tests also check that `main.json` and `base-image-tags.json` are valid JSON, and that every required check name in `main.json` matches a job `name:` in `.github/workflows/`.
+* **`init-project` bats:** extend the existing tests to check that the tag ruleset file is deleted and that the template-only check name is removed from `main.json`.
 * **Live dry run (human):**
-  * Create the token and the 4.2 settings, start a pair, let it run one small template task to a ready PR, merge, and confirm `cleanup-merged` leaves only `main`.
+  * Run `just setup-github --dry-run`, then `just setup-github` on the host, and confirm that a second run reports everything `unchanged`. Create the token as printed, start a pair, let it run one small template task to a ready PR, merge, and confirm `cleanup-merged` leaves only `main`.
   * Confirm the tag ruleset by attempting `git push origin :refs/tags/base-image/v0.2.2` from the container with the token. It must be rejected.
   * Confirm `gh pr merge` is denied by the agent CLI settings.

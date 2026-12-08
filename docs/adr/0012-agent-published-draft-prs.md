@@ -18,7 +18,10 @@
 
 1. **Tier 2 is the operating mode wherever its preconditions hold, and recipes verify them.** Agents push `task/*`, `plan/*` and `fix/*` branches and open **draft** PRs only through `just publish`. Before every push, `just publish` checks via the branch-rules API that `main` has active `pull_request`, `non_fast_forward` and `deletion` rules, and it falls back to printing Tier 0 host commands when the token is missing or the check fails. Projects without server-side protection therefore stay on Tier 0 automatically.
 2. **Token permissions:** single-repository fine-grained token with Metadata read, Contents read/write, Pull requests read/write and Actions read. **No Workflows** permission, so branches that change `.github/workflows/` need a human push, because agents must not be able to change the CI that gates them without the human seeing it first. **No Administration** permission, so rulesets and settings stay out of agents' reach. Expiry of 90 days at most. Git uses the token only through the recipes' per-command credential helper, never through a persisted helper config.
-3. **Server-side hardening that accompanies Tier 2 (human, one-time):** make `Completed tasks carry the approved tag` a required check, protect `refs/tags/base-image/v*` against update and deletion, and enable automatic deletion of merged head branches.
+3. **Server-side hardening that accompanies Tier 2 (human, once per project):** make `Completed tasks carry the approved tag` a required check, protect `refs/tags/base-image/v*` against update and deletion (template only), and enable automatic deletion of merged head branches.
+   * Rulesets and repository settings are not copied to repositories created from the template, so these steps are a host-side command, `just setup-github`.
+   * It applies tracked definitions from `.github/rulesets/` with the human's own admin `gh` login. It is idempotent, has a dry-run mode, refuses inside the container, and never handles a token.
+   * Creating the fine-grained token stays a manual web-UI step that the command explains.
 4. **Worker lifecycle after approval (amends ADR-0006 Decision 4):**
    * Run `just record-verdict <id> complete`, `just publish <id>`, then `just pr-status <id>`.
    * Neither recipe writes task state, so completion stays the branch's final reviewed commit.
@@ -56,5 +59,6 @@
   * The merge boundary is soft (Decision 8).
   * Workflow-touching branches still need one human push.
 * **Follow-up / Doc Impact:**
+  * Add `.github/rulesets/`, `scripts/setup-github.sh` and the `just setup-github` step in task `001`; `just init-project` strips the template-only tag ruleset.
   * Update `AGENTS.md` §3 and §6, the `work-task`, `review-task`, `herdr-orchestrate` and `plan-tasks` skills, `README.md`, `.env.example`, and `tasks/README.md`.
   * On acceptance, add "amended by ADR-0012" status notes to ADR-0005 and ADR-0006.
