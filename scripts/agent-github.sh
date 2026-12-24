@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# Shared GitHub helpers for the agent recipes (spec 0001 §4.1, §4.2, §4.6; ADR-0012 Decisions 1-2).
+# Source it from a script that runs under `set -euo pipefail`; it defines functions and runs nothing:
+#
+#   . "$(dirname "${BASH_SOURCE[0]}")/agent-github.sh"
+#   agh_set_host_fallback publish "git push -u origin ${branch}" "gh pr create --draft ..."
+#   agh_verify_main_rules                     # before every push
+#   agh_push -u origin "${branch}"
+#   url="$(agh_gh pr view --json url --jq .url)"
+#
+# Contract of every function:
+#   * Failures are returned as AGH_ERROR or AGH_NEEDS_HOST, so an unhandled one ends a `set -e` caller
+#     with the exit code the recipes share. Only agh_tier0 exits by itself.
+#   * Results go to stdout; messages, host commands and git's push output go to stderr.
+#   * The token stays in a non-exported variable and reaches only the `gh` and `git` processes started
+#     here. Functions that touch it switch xtrace off, so `bash -x` does not print it.
+
+# Exit codes shared by all agent recipes (spec 0001 §4.3).
+# shellcheck disable=SC2034 # used by the scripts that source this file
+{
+    AGH_OK=0         # success
+    AGH_ERROR=1      # error
+    AGH_IDLE=2       # nothing to do, or waiting on the human
+    AGH_NEEDS_HOST=3 # the human has to run the printed commands on the host
+}
+
+# CI job (ci.yml) that must be a required check on main before agents may push.
+AGH_APPROVAL_CHECK="Completed tasks carry the approved tag"
+
+_AGH_TOKEN=""
+_AGH_FALLBACK_ACTION="this step"
+_AGH_FALLBACK_COMMANDS=()
+
+_agh_error() {
+    printf 'ERROR: %s\n' "$*" >&2
+    return "${AGH_ERROR}"
+}
+
+# --- Tier 0 fallback ------------------------------------------------------------
+
+# agh_tier0 <action> <reason> [<host command>...]: print what the human has to run, then exit 3.
+# Call it in a subshell to print the commands and carry on.
+agh_tier0() {
+    local action="$1" reason="$2"
+    shift 2
+    {
+        printf '==> Needs host (%s): %s\n' "${action}" "${reason}"
+        if [ "$#" -gt 0 ]; then
+            printf 'Run on the host, in the main checkout of this repository:\n'
+            printf '    %s\n' "$@"
+        fi
+    } >&2
+    exit "${AGH_NEEDS_HOST}"
+}
+
+# agh_set_host_fallback <action> [<host command>...]: the commands every helper below prints when it
+# has to give up with exit 3 (no token, 401, unverified rules, workflow-file push). Set it first.
+agh_set_host_fallback() {
+    _AGH_FALLBACK_ACTION="$1"
+    shift
+    _AGH_FALLBACK_COMMANDS=("$@")
+}
+
+# Print the registered fallback with <reason> and return 3.
+_agh_needs_host() {
+    (agh_tier0 "${_AGH_FALLBACK_ACTION}" "$1" "${_AGH_FALLBACK_COMMANDS[@]}") || return "$?"
+}
+
+_agh_token_rejected() { _agh_needs_host "token invalid or expired, see .env.example"; }
+
+# --- repository and token -------------------------------------------------------
+
+# Absolute path of the main worktree, from any directory of any linked worktree.
+agh_main_root() {
+    local common
+    common="$(git rev-parse --git-common-dir 2>/dev/null)" || {
+        _agh_error "not inside a git checkout."
+        return
+    }
+    # Relative (`.git`, `../.git`) inside the main checkout; CDPATH must not reinterpret it.
+    (CDPATH='' cd -- "${common}" && cd .. && pwd)
+}
+
+# Load the token from the main worktree's .env (never sourced), else from GH_TOKEN in the environment.
+# Returns 3 without a message when there is none, so callers can choose a mode that needs no token.
+agh_load_token() {
+    local -
+    set +x
+    local root value=""
+    root="$(agh_main_root)" || return
+    if [ -f "${root}/.env" ]; then
+        value="$({ grep -aE '^[[:space:]]*GH_TOKEN=' "${root}/.env" || true; } | tail -n 1 | cut -d= -f2-)"
+        value="${value%$'\r'}"
+        case "${value}" in
+            \"*\" | \'*\')
+                value="${value#?}"
+                value="${value%?}"
+                ;;
+        esac
+    fi
+    _AGH_TOKEN="${value:-${GH_TOKEN:-}}"
+    export -n _AGH_TOKEN # not even when the caller runs with allexport
+    [ -n "${_AGH_TOKEN}" ] || return "${AGH_NEEDS_HOST}"
+}
+
+_agh_require_token() {
+    local -
+    set +x
+    local rc=0
+    [ -z "${_AGH_TOKEN}" ] || return 0
+    agh_load_token || rc=$?
+    [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || _agh_needs_host "no GH_TOKEN in the main checkout's .env (Tier 0), see .env.example" || return
+    return "${rc}"
+}
+
+# Print captured output on stderr with the token masked.
+_agh_show_masked() {
+    local -
+    set +x
+    [ -z "$1" ] || printf '%s\n' "${1//"${_AGH_TOKEN}"/***}" >&2
+}
+
+# --- gh -------------------------------------------------------------------------
+
+# agh_gh <gh arguments>: run gh with the token for this one call. A 401 returns 3 with the fallback;
+# every other failure returns 1, so gh's own exit codes never read as "idle" or "needs host".
+agh_gh() {
+    local -
+    set +x
+    local err rc=0
+    _agh_require_token || return
+    # stdout streams through; only stderr is captured.
+    { err="$(GH_TOKEN="${_AGH_TOKEN}" gh "$@" 2>&1 >&3 3>&-)" || rc=$?; } 3>&1
+    _agh_show_masked "${err}"
+    [ "${rc}" -ne 0 ] || return 0
+    if grep -qE 'HTTP 401|Bad credentials' <<<"${err}"; then
+        _agh_token_rejected
+        return
+    fi
+    return "${AGH_ERROR}"
+}
+
+# --- origin ---------------------------------------------------------------------
+
+# Print <owner>/<repo> of origin. Only plain HTTPS GitHub URLs pass: the credential helper does not
+# apply to SSH, and pushes must go to the repository whose rules were checked.
+agh_origin_repo() {
+    local url push repo
+    url="$(git remote get-url origin 2>/dev/null)" || {
+        _agh_error "no 'origin' remote."
+        return
+    }
+    if [[ "${url}" =~ ^(ssh://)?[^/@]+@github\.com(:[0-9]+/|[:/])(.+)$ ]]; then
+        repo="${BASH_REMATCH[3]%.git}"
+        _agh_error "origin uses SSH, but the token only works over HTTPS. Switch it with:
+    git remote set-url origin https://github.com/${repo}.git"
+        return
+    fi
+    if [[ "${url}" =~ ^https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)$ ]]; then
+        repo="${BASH_REMATCH[1]%.git}"
+    fi
+    if [ -z "${repo:-}" ] || [ "${repo%/}" != "${repo}" ]; then
+        # Any user:password@ part stays out of the message.
+        _agh_error "origin must be https://github.com/<owner>/<repo>(.git), got '$(sed -E 's#//[^/@]*@#//***@#' <<<"${url}")'."
+        return
+    fi
+    push="$(git remote get-url --push --all origin)" || return "${AGH_ERROR}"
+    if [ "${push}" != "${url}" ]; then
+        _agh_error "origin has a different push URL (remote.origin.pushurl or url.*.pushInsteadOf). Remove it, so pushes go to ${url}."
+        return
+    fi
+    printf '%s\n' "${repo}"
+}
+
+# --- branch rules of main -------------------------------------------------------
+
+# All active rules of main as one JSON array. The endpoint omits bypass actors (ADR-0012 Decision 1).
+_agh_main_rules() {
+    local json
+    json="$(agh_gh api --paginate "repos/$1/rules/branches/main")" || return
+    jq -cs 'if all(.[]; type == "array") then add // [] else error("unexpected answer") end' \
+        <<<"${json}" 2>/dev/null || _agh_error "unexpected answer from the branch rules API."
+}
+
+# Verify that main is protected as spec 0001 §4.2 requires. Anything else, including an API failure,
+# is "not verified": it prints the reason and the fallback and returns 3. agh_push does not call this.
+agh_verify_main_rules() {
+    local repo rules missing rc=0
+    _agh_require_token || return # first: Tier 0 hosts often have an SSH origin (§4.6)
+    repo="$(agh_origin_repo)" || return
+    rules="$(_agh_main_rules "${repo}")" || rc=$?
+    [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || return "${rc}" # already explained by agh_gh
+    if [ "${rc}" -ne 0 ] || ! missing="$(jq -r --arg check "${AGH_APPROVAL_CHECK}" '
+            (["pull_request", "non_fast_forward", "deletion"] - map(.type) | .[] | "rule \(.)"),
+            (map(select(.type == "required_status_checks") | .parameters.required_status_checks[].context)
+                | if index([$check]) then empty else "required check \"\($check)\"" end)
+        ' <<<"${rules}" 2>/dev/null)"; then
+        _agh_needs_host "protection of main not verified: could not read its branch rules"
+        return
+    fi
+    [ -z "${missing}" ] || _agh_needs_host "protection of main not verified, missing: $(paste -sd, - <<<"${missing}" | sed 's/,/, /g')"
+}
+
+# Print the names of main's required checks, one per line. None is an error: a caller waiting for
+# "all required checks" must not take an empty list for green.
+agh_required_checks() {
+    local repo rules names
+    _agh_require_token || return
+    repo="$(agh_origin_repo)" || return
+    rules="$(_agh_main_rules "${repo}")" || return
+    names="$(jq -r 'map(select(.type == "required_status_checks") | .parameters.required_status_checks[].context)
+        | unique | .[]' <<<"${rules}" 2>/dev/null)" || names=""
+    [ -n "${names}" ] || {
+        _agh_error "no required checks found in the branch rules of main."
+        return
+    }
+    printf '%s\n' "${names}"
+}
+
+# --- push -----------------------------------------------------------------------
+
+# agh_push [-u|--set-upstream] [-d|--delete] origin <branch>
+# Push (or delete) one task/*, plan/* or fix/* branch, fast-forward only. This is an allow list, so
+# force options, main/master, tags, HEAD and src:dst refspecs are all refused.
+# Returns 3 with the fallback for a rejected token or a workflow-file change, 1 for other failures.
+agh_push() {
+    local -
+    set +x
+    local branch out rc=0 delete=0
+    local -a options=()
+    while [[ "${1:-}" == -* ]]; do
+        case "$1" in
+            -u | --set-upstream) options+=(-u) ;;
+            -d | --delete) delete=1 ;;
+            *)
+                _agh_error "refusing push option '$1': only -u and --delete are allowed, never a force push."
+                return
+                ;;
+        esac
+        shift
+    done
+    if [ "$#" -ne 2 ] || [ "$1" != origin ]; then
+        _agh_error "refusing to push '$*': expected 'origin <branch>'."
+        return
+    fi
+    branch="$2"
+    # check-ref-format rejects ':' and globs, so no refspec syntax gets past the prefix match.
+    if [[ ! "${branch}" =~ ^(task|plan|fix)/ ]] || ! git check-ref-format "refs/heads/${branch}"; then
+        _agh_error "refusing to push '${branch}': agents push only task/*, plan/* and fix/* branches, never main."
+        return
+    fi
+    _agh_require_token || return
+    agh_origin_repo >/dev/null || return
+
+    # A full refspec, because remote.origin.push could map a bare branch name to another target.
+    if [ "${delete}" -eq 1 ]; then
+        options=(origin ":refs/heads/${branch}")
+    else
+        options+=(origin "refs/heads/${branch}:refs/heads/${branch}")
+    fi
+    # The empty helper clears configured ones, and prompts are off: only our token can authenticate.
+    out="$(GH_TOKEN="${_AGH_TOKEN}" GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' LC_ALL=C \
+        git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+        push "${options[@]}" 2>&1)" || rc=$?
+    _agh_show_masked "${out}"
+    [ "${rc}" -ne 0 ] || return 0
+    if grep -qE 'refusing to allow .*workflow' <<<"${out}"; then
+        _agh_needs_host "needs host push (workflow files changed)"
+    elif grep -qE 'Authentication failed|Invalid username or token|could not read (Username|Password)' <<<"${out}"; then
+        _agh_token_rejected
+    else
+        _agh_error "git push of '${branch}' failed."
+    fi
+}
