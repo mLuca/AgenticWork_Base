@@ -20,7 +20,7 @@ This file is the single source of truth for **all** coding agents (`agy`, `claud
 
 | Path | Role | Update Cadence |
 | :--- | :--- | :--- |
-| `docs/architecture.md` | Living current truth of components, data flow, and invariants | Whenever structure or invariants change |
+| `docs/architecture.md` | Living current truth of components, data flow, and invariants (a placeholder in `AgenticWork_Base`; see §6) | Whenever structure or invariants change |
 | `docs/adr/` | Append-only Architecture Decision Records (*why* decisions were made) | Whenever a significant technical choice is made or reversed |
 | `docs/specs/` | Feature design specs (goals, non-goals, edge cases, acceptance criteria) | Before planning tasks for a feature |
 | `tasks/` | Git-tracked `driangle/taskmd` task files (one Markdown file per task) | Continuously during planning, work, and review |
@@ -107,5 +107,5 @@ Every feature task must link to its parent spec (`docs/specs/...`); small standa
 * **Never claim a task is done or ready for review** without freshly running `just check` (`just check-template` in `AgenticWork_Base`) and observing exit code 0 in the current session.
 * **Never bypass or weaken tests/linters** to make a check pass.
 * **Never commit secrets**, `.env` files, or credentials.
-* **Keep docs in sync:** Structural changes require updating `docs/architecture.md` (and adding an ADR when a durable tradeoff is chosen).
+* **Keep docs in sync:** Structural changes require updating `docs/architecture.md` (and adding an ADR when a durable tradeoff is chosen). In `AgenticWork_Base` itself, `docs/architecture.md` stays a placeholder for derived projects: update `README.md` ("Architecture at a Glance") and `explainer/index.html` instead.
 * **Stay scoped:** Only edit files relevant to your claimed task; record unrelated issues as `FOLLOW-UP: <description>` entries in your task's worklog (only the Captain creates task files, ADR-0006) instead of expanding scope silently.
