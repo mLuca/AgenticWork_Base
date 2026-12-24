@@ -42,6 +42,7 @@ In scope:
 * `README.md` (Quick Start and Daily Workflow), `explainer/index.html` (workflow diagram and recipe table), `tasks/README.md`.
 * The agent GitHub layer itself, in README's "Architecture at a Glance" and in the explainer: the scripts (`scripts/agent-github.sh` as the shared library, `scripts/agent-flow.sh`, `scripts/agent-pr.sh`, `scripts/setup-github.sh`), that only recipes read the token from `.env` and no pane has it in its environment, the push allow list, the fail-closed rule check, and the exit codes (0, 1, 2 idle, 3 needs host). In `AgenticWork_Base` these two files play the role `docs/architecture.md` plays in derived projects, which stays a placeholder here (spec 0001 §6). Promoted from `tpl-016`'s worklog.
 * `.env.example`: Tier 2 permission table, `.env`-only delivery read by recipes (`runArgs` stays commented), `just setup-github` as the per-project step, Tier 0 fallback and exit 3.
+* The Tier 0 workflow for a private repository without a token (spec 0001 §4.6): `sync-main` exits 3, the human runs `git pull --ff-only` on the host, then the Worker uses `just start-task --offline` and `just pick --offline`. Document it in `work-task`, `herdr-orchestrate`, README and `.env.example`.
 
 Out of scope:
 * ADR status lines (done when ADR-0012 was accepted).

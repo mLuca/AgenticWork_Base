@@ -34,7 +34,7 @@ In scope:
   * `git fetch --prune` in the Reviewer clone (`$REVIEW_CLONE` when set, else the path `scripts/herdr-start.sh` uses) and delete its local branches whose upstream is gone;
   * `git worktree prune`.
 * Skip with a warning a branch whose tip differs from the merged PR's head. List and keep branches whose PR is open, closed-unmerged or missing.
-* Tier 0 (no token): remove only branches contained in `origin/main` (`git merge-base --is-ancestor`), and list the rest for the human.
+* Tier 0 (no token): remove only branches contained in `origin/main` (`git merge-base --is-ancestor`), and list the rest for the human. It never fetches `origin` itself: the check uses `origin/main` as last fetched by `sync-main` or by the host's `git pull`, so it also works on a private repository without a token (spec 0001 §4.6).
 * Print a summary: removed, kept (with reason), skipped.
 
 Out of scope:

@@ -1,6 +1,6 @@
 # Spec 0001: Agent-Driven Task Pick-Up, Draft PRs, and Post-Merge Cleanup
 
-* **Status:** Approved (2026-12-08)
+* **Status:** Approved (2026-12-08); amended 2026-12-24 (follow-ups from `tpl-017`: local `main` ref update, offline option for a private remote without a token, credential helper cleared on tokenless fetches)
 * **Date:** 2026-12-08
 * **Related ADRs:** `docs/adr/0012-agent-published-draft-prs.md` (Accepted; amends ADR-0005 and ADR-0006), ADR-0002, ADR-0007, ADR-0008, ADR-0010, ADR-0011
 
@@ -84,14 +84,16 @@ All recipes are idempotent and never force-push. `publish`, `pr-status` and `reo
 
 * **`just sync-main`**: `git fetch --prune origin`, then fast-forwards local `main` to `origin/main`.
   * If `main` is checked out in any worktree (`git worktree list --porcelain`), it runs `git merge --ff-only origin/main` there. It requires no staged or unstaged changes to tracked files first; untracked files are fine unless Git itself refuses.
-  * If `main` is checked out nowhere, it updates the ref with `git fetch origin main:main`. That command fails whenever `main` is checked out, which is why the recipe checks first.
-  * It refuses on divergence and never creates a commit on `main`. Fetching needs no token on a public repository; on a private one it uses the token as in 4.1.
-* **`just start-task <id> [<base>]`**: precondition is a fresh `main` (it runs `sync-main`).
+  * If `main` is checked out nowhere, it moves the ref locally to the `origin/main` it just fetched, with no second fetch: `git update-ref -m "sync-main: fast-forward to origin/main" refs/heads/main <target> <old>`, where `<target>` is read once and `<old>` is the current value, or empty when `refs/heads/main` doesn't exist yet. The old-value check makes the update atomic, and the divergence check below guarantees it is a fast-forward.
+  * It refuses on divergence and never creates a commit on `main`.
+  * **Fetching** goes through the library (`agh_fetch` in `scripts/agent-github.sh`), like pushing. The first attempt is tokenless and runs with `credential.helper` cleared, so a public origin is fetched anonymously and no helper configured elsewhere (for example VS Code's in `/etc/gitconfig`) can answer for a private one. Only if origin asks for a credential does it check for an HTTPS `origin` and retry with the token as in 4.1. Git's output is shown with the token masked when one is loaded. Without a token, a private origin gives exit 3 with the host commands.
+* **Offline option (`--offline`)** for `start-task` and `pick`: it skips `sync-main` and prints a warning that keeping `main` fresh is the human's job (the host ran `git pull --ff-only`). It exists for a private repository without a token (Tier 0), where `sync-main` can't fetch and would otherwise always stop with exit 3. It is never chosen automatically. Even offline, both recipes `cd` to the main checkout and require `refs/heads/main` to exist, which `sync-main` otherwise ensures. The flag comes first: `just start-task --offline <id> [<base>]`, `just pick --offline`.
+* **`just start-task [--offline] <id> [<base>]`**: precondition is a fresh `main` (it runs `sync-main`, unless `--offline`).
   * It creates the worktree `.worktrees/task-<id>` on `task/<id>-<slug>` from `main`, or from `<base>` when given, for example `origin/dependabot/...` for `tpl-013`. The task file names the base in prose, and the Worker or Captain passes it.
   * It links `.claude/skills` with the same non-fatal warning as `agent-container-init.sh`, because the link can fail on a Windows host without Developer Mode.
   * If the worktree already exists on that branch, it reuses it and prints its path. If the branch exists without a worktree, it attaches one. If the branch is checked out elsewhere, it refuses.
   * It prints the worktree path. Claiming stays in `work-task`.
-* **`just pick`**: replaces ad-hoc `taskmd next` for agents. It runs `sync-main`, then walks **every** unblocked `pending` task in `taskmd`'s priority order, not only the first, and returns the first one that passes all filters. It skips:
+* **`just pick [--offline]`**: replaces ad-hoc `taskmd next` for agents. It runs `sync-main` (unless `--offline`), then walks **every** unblocked `pending` task in `taskmd`'s priority order, not only the first, and returns the first one that passes all filters. It skips:
   * tasks tagged `human`;
   * tasks already in flight: a local or remote `task/<id>-*` branch, or an open PR from one;
   * tasks whose `touches:` overlap the `touches:` of any in-flight task, read from the task file on that task's branch, so two open PRs never edit the same paths. Overlap is path-prefix-aware: `scripts/` overlaps `scripts/task-workflow.sh`, and equal paths overlap;
@@ -153,7 +155,7 @@ The Reviewer is unchanged, apart from `just cleanup-merged` pruning its clone. I
 
 ### 4.6 Fallback in Tier 0
 
-Without a token, or when the 4.2 check fails, `publish`, `pr-status`, `reopen`'s GitHub steps, `close-superseded` and the remote parts of `cleanup-merged` print the exact host commands and exit 3. `sync-main`, `start-task`, `pick` and the local part of `cleanup-merged` still work, read-only against a public remote. Without the API, `cleanup-merged` removes only branches that `git merge-base --is-ancestor` shows are contained in `origin/main`. That covers merge-commit merges, which this repository uses; squash-merged branches are listed for the human.
+Without a token, or when the 4.2 check fails, `publish`, `pr-status`, `reopen`'s GitHub steps, `close-superseded` and the remote parts of `cleanup-merged` print the exact host commands and exit 3. `sync-main`, `start-task`, `pick` and the local part of `cleanup-merged` still work, read-only against a public remote. Against a private remote, `sync-main` exits 3 with the host commands; after the human pulls on the host, `start-task --offline` and `pick --offline` carry on without fetching. `cleanup-merged` never fetches `origin` itself, so its ancestry check against `origin/main` as last fetched works in both cases. Without the API, `cleanup-merged` removes only branches that `git merge-base --is-ancestor` shows are contained in `origin/main`. That covers merge-commit merges, which this repository uses; squash-merged branches are listed for the human.
 
 ### 4.7 The merge boundary and residual risks (Decision D1)
 
@@ -237,6 +239,9 @@ If agents ever need to triage external issues or PRs, that is the ADR-0008 trigg
 | `start-task` for a worktree that already exists | Reuses it on the expected branch, and refuses if the branch is checked out elsewhere. |
 | `.claude/skills` link fails (Windows host without Developer Mode) | `start-task` warns and continues, as `agent-container-init.sh` does. |
 | `main` checkout has tracked changes during `sync-main` | Refuses and names the files. |
+| Private remote, no token (Tier 0) | `sync-main` exits 3 with the host commands. After the host pulls, `start-task --offline` and `pick --offline` work and warn that freshness is the human's job. |
+| Tokenless fetch with a credential helper configured elsewhere | The helper is cleared for that attempt, so it can't authenticate; a private origin falls through to the token or to exit 3. |
+| `--offline` from a linked worktree or another directory | The recipe still works from the main checkout and refuses if `refs/heads/main` is missing. |
 | Token expired or revoked | `gh` fails with 401. Recipes report "token invalid or expired, see `.env.example`" and fall back to Tier 0 output. |
 | Token leaks (ADR-0008 egress) | Blast radius: this repository's non-`main` branches and PRs, creating new tags, and **merging PRs whose required checks pass into `main`**. It can't push to `main` directly, change rulesets, or change workflow files. Runbook: revoke the token, check `main`'s recent merges, the branches, PRs and tags, revert anything unwanted, and rotate the token. |
 | A ruleset gains a bypass actor through the UI | `publish` can't see it (4.2). The next `setup-github` run resets `bypass_actors` to empty. |
@@ -274,8 +279,10 @@ If agents ever need to triage external issues or PRs, that is the ADR-0008 trigg
 ## 8. Verification Plan
 
 * **`bats`** (temp repos, with a stub `gh` on `PATH` that records calls and returns canned JSON; real `git` and `taskmd`):
-  * `sync-main`: fast-forward when `main` is checked out in the main checkout, in another worktree, or nowhere; refusal on divergence and on tracked changes.
-  * `start-task`: worktree path, skills link and its non-fatal failure, explicit base, reuse of an existing worktree, refusal when the branch is checked out elsewhere.
+  * `sync-main`: fast-forward when `main` is checked out in the main checkout, in another worktree, or nowhere (the last with a single fetch and `update-ref`, including the reflog message and a missing `refs/heads/main`); refusal on divergence and on tracked changes.
+  * `agh_fetch`: the tokenless attempt clears `credential.helper` (a stub helper is never called); the HTTPS check only on the token retry, so local-path remotes in fixtures still work; masked output with and without a loaded token.
+  * `start-task`: worktree path, skills link and its non-fatal failure, explicit base, reuse of an existing worktree, refusal when the branch is checked out elsewhere; `--offline` skips the fetch, warns, works from another directory, and refuses without `refs/heads/main`.
+  * `pick --offline`: no fetch, the same warning.
   * `pick`: the `human`, in-flight, `touches:` overlap and `001` filters; a later task chosen when the first is filtered; the 2-PR cap counting only `task/*` heads; exit 2 messages.
   * Token delivery: the token is read from `.env` without sourcing it (a `.env` containing `$(...)` runs nothing); CRLF line endings, quotes, comments and `=` inside the value are handled; it works from a linked worktree; it reaches the stub `gh` and the credential helper but not the recipe's caller environment.
   * `pick`'s overlap check: a directory prefix overlaps a file under it, and unrelated paths don't.
