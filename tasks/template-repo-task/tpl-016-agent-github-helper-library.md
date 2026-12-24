@@ -1,7 +1,7 @@
 ---
 id: "tpl-016"
 title: "Add the shared GitHub helper library for agent recipes (token from .env, rule check, credential-helper push, Tier 0 fallback)"
-status: in-review
+status: completed
 priority: high
 dependencies: []
 touches:
@@ -9,12 +9,13 @@ touches:
   - "tests/agent-github.bats"
   - "tests/stub-gh.bash"
   - ".claude/settings.json"
-tags: ["template-maintenance", "agent-prs", "github"]
+tags: ["template-maintenance", "agent-prs", "github", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-github.bats"
+completed_at: 2026-12-24
 ---
 
 # Shared GitHub Helper Library for Agent Recipes
