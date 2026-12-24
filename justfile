@@ -111,6 +111,19 @@ check-task-approvals base="origin/main":
     @bash ./scripts/task-workflow.sh check-approvals {{quote(base)}}
 
 # ==============================================================================
+# Agent Task Pick-Up (ADR-0012; logic in scripts/agent-flow.sh)
+# ==============================================================================
+# Exit codes: 0 success, 1 error, 3 needs host.
+
+# Fetch origin and fast-forward local main, wherever it is checked out (never commits)
+sync-main:
+    @bash ./scripts/agent-flow.sh sync-main
+
+# Sync main, then create or reuse .worktrees/task-<id> on task/<id>-<slug>; prints the worktree path last
+start-task id base="":
+    @bash ./scripts/agent-flow.sh start-task {{quote(id)}} {{quote(base)}}
+
+# ==============================================================================
 # Herdr Multi-Agent Workspace Helpers
 # ==============================================================================
 

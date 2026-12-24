@@ -1,19 +1,20 @@
 ---
 id: "tpl-017"
 title: "Add just sync-main and just start-task (container-side main fast-forward and per-task worktrees)"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-016"]
 touches:
   - "scripts/agent-flow.sh"
   - "tests/agent-flow.bats"
   - "justfile"
-tags: ["template-maintenance", "agent-prs", "worktrees"]
+tags: ["template-maintenance", "agent-prs", "worktrees", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-flow.bats"
+completed_at: 2026-12-24
 ---
 
 # `just sync-main` and `just start-task`
