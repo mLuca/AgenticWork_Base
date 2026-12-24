@@ -1,7 +1,7 @@
 ---
 id: "tpl-016"
 title: "Add the shared GitHub helper library for agent recipes (token from .env, rule check, credential-helper push, Tier 0 fallback)"
-status: in-review
+status: in-progress
 priority: high
 dependencies: []
 touches:
