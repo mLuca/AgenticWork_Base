@@ -1,7 +1,7 @@
 ---
 id: "tpl-017"
 title: "Add just sync-main and just start-task (container-side main fast-forward and per-task worktrees)"
-status: in-progress
+status: in-review
 priority: high
 dependencies: ["tpl-016"]
 touches:
