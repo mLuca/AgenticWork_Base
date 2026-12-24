@@ -179,13 +179,14 @@ _agh_main_rules() {
     local json
     json="$(agh_gh api --paginate "repos/$1/rules/branches/main")" || return
     jq -cs 'if all(.[]; type == "array") then add // [] else error("unexpected answer") end' \
-        <<<"${json}" 2>/dev/null || return "${AGH_ERROR}"
+        <<<"${json}" 2>/dev/null || _agh_error "unexpected answer from the branch rules API."
 }
 
 # Verify that main is protected as spec 0001 §4.2 requires. Anything else, including an API failure,
 # is "not verified": it prints the reason and the fallback and returns 3. agh_push does not call this.
 agh_verify_main_rules() {
     local repo rules missing rc=0
+    _agh_require_token || return # first: Tier 0 hosts often have an SSH origin (§4.6)
     repo="$(agh_origin_repo)" || return
     rules="$(_agh_main_rules "${repo}")" || rc=$?
     [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || return "${rc}" # already explained by agh_gh
@@ -204,6 +205,7 @@ agh_verify_main_rules() {
 # "all required checks" must not take an empty list for green.
 agh_required_checks() {
     local repo rules names
+    _agh_require_token || return
     repo="$(agh_origin_repo)" || return
     rules="$(_agh_main_rules "${repo}")" || return
     names="$(jq -r 'map(select(.type == "required_status_checks") | .parameters.required_status_checks[].context)
@@ -247,8 +249,8 @@ agh_push() {
         _agh_error "refusing to push '${branch}': agents push only task/*, plan/* and fix/* branches, never main."
         return
     fi
-    agh_origin_repo >/dev/null || return
     _agh_require_token || return
+    agh_origin_repo >/dev/null || return
 
     # A full refspec, because remote.origin.push could map a bare branch name to another target.
     if [ "${delete}" -eq 1 ]; then

@@ -5,8 +5,9 @@
 #     stub_gh_setup
 #     stub_gh_respond 'api *rules/branches/main' "${RULES_JSON}"
 #
-# Nothing here reaches GitHub: the stub is first on PATH, and a call without a canned response fails
-# loudly. Test files add responses with stub_gh_respond, so they never need to edit this file.
+# Nothing here reaches GitHub: the stub is first on PATH, a call without a canned response fails
+# loudly, and git is limited to local repositories. Test files add responses with
+# stub_gh_respond, so they never need to edit this file.
 #
 #   $STUB_GH_LOG     one line per call: `token=set|unset <arguments>` (newlines written as \n)
 #   $STUB_GIT_LOG    the same for `git push`, plus the prompt settings (after stub_git_push_setup)
@@ -46,6 +47,8 @@ exit 99
 STUB
     chmod +x "${STUB_GH_DIR}/bin/gh"
     export PATH="${STUB_GH_DIR}/bin:${PATH}"
+    # Real git may only use local repositories: a push that misses the wrapper fails, never connects.
+    export GIT_ALLOW_PROTOCOL=file
 }
 
 # stub_gh_respond [--once] [--rc N] [--stderr TEXT] <pattern> [stdout]
@@ -89,12 +92,13 @@ stub_git_push_setup() {
     : > "${STUB_GIT_LOG}"
     cat > "${STUB_GH_DIR}/bin/git" <<'STUB'
 #!/usr/bin/env bash
-opts=()
-for a in "$@"; do
-    [ "${a}" != push ] || break
-    opts+=("${a}")
+# Global options come before the subcommand; -c and -C take a separate value.
+n=1
+while [[ "${!n:-}" == -* ]]; do
+    case "${!n}" in -c | -C) n=$((n + 2)) ;; *) n=$((n + 1)) ;; esac
 done
-[ "${#opts[@]}" -lt "$#" ] || exec "${STUB_GIT_REAL}" "$@"
+[ "${!n:-}" = push ] || exec "${STUB_GIT_REAL}" "$@"
+opts=("${@:1:n-1}")
 printf 'token=%s prompt=%s askpass=%s %s\n' "$([ -n "${GH_TOKEN:-}" ] && echo set || echo unset)" \
     "${GIT_TERMINAL_PROMPT-unset}" "${GIT_ASKPASS-unset}" "$*" >> "${STUB_GIT_LOG}"
 printf 'protocol=https\nhost=github.com\n\n' \
@@ -107,6 +111,7 @@ url="$("${STUB_GIT_REAL}" config --get remote.origin.url)"
 exec "${STUB_GIT_REAL}" -c "url.${STUB_GIT_BARE}.insteadOf=${url}" "$@"
 STUB
     chmod +x "${STUB_GH_DIR}/bin/git"
+    hash -r # the test's shell may have cached the path of the real git
 }
 
 # stub_git_push_reject <text>: every following push fails with this output.

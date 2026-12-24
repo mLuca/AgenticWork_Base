@@ -383,6 +383,15 @@ push_setup() {
     [ "${output}" = "Completed tasks carry the approved tag"$'\n'"Template checks" ]
 }
 
+@test "required checks: an answer that is not a rule list is an error with a message" {
+    printf 'GH_TOKEN=tok\n' > .env
+    stub_gh_respond "${RULES_CALL}" '{"message":"Not Found"}'
+    run --separate-stderr agh 'agh_required_checks'
+    [ "${status}" -eq 1 ]
+    [ -z "${output}" ]
+    [[ "${stderr}" == *"unexpected answer"* ]]
+}
+
 @test "required checks: none, or an API error, is a failure and never an empty success" {
     printf 'GH_TOKEN=tok\n' > .env
     stub_gh_respond --once "${RULES_CALL}" "$(rules pull_request)"
@@ -394,6 +403,24 @@ push_setup() {
     run --separate-stderr agh 'agh_required_checks'
     [ "${status}" -eq 1 ]
     [ -z "${output}" ]
+}
+
+# --- git stub -------------------------------------------------------------------
+
+@test "git stub: only the push subcommand is intercepted" {
+    push_setup
+    git -C "${R}" -c user.name=x commit -q --allow-empty -m push
+    [ ! -s "${STUB_GIT_LOG}" ]
+    [ "$(git log -1 --format=%s)" = push ]
+    git -C "${R}" -c user.name=x push -q origin task/t-1-one
+    [ "$(wc -l < "${STUB_GIT_LOG}")" -eq 1 ]
+}
+
+@test "git stub: git cannot reach the network, even when the push wrapper is bypassed" {
+    push_setup
+    run "${STUB_GIT_REAL}" -c protocol.https.allow=always push origin task/t-1-one
+    [ "${status}" -ne 0 ]
+    assert_output_contains "transport 'https' not allowed"
 }
 
 # --- push helper ----------------------------------------------------------------
@@ -533,6 +560,32 @@ fatal: Authentication failed for 'https://github.com/acme/widgets.git/'"
     [ "${status}" -eq 1 ]
     assert_output_contains "git remote set-url origin https://github.com/acme/widgets.git"
     [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+# --- Tier 0 before the origin check ----------------------------------------------
+
+@test "tier 0: without a token an SSH origin still gives the host commands and exit 3" {
+    push_setup
+    rm .env
+    git remote set-url origin git@github.com:acme/widgets.git
+    for call in agh_verify_main_rules agh_required_checks 'agh_push -u origin task/t-1-one'; do
+        run agh "agh_set_host_fallback publish 'git push -u origin task/t-1-one'; ${call}"
+        [ "${status}" -eq 3 ] || fail "${call}: exit ${status}" "${output}"
+        assert_output_contains "no GH_TOKEN"
+        assert_output_lacks "origin uses SSH"
+        [ "$(grep -c '^    git push -u origin task/t-1-one' <<<"${output}")" -eq 1 ]
+    done
+    [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+@test "push: forbidden pushes stay an error without a token" {
+    push_setup
+    rm .env
+    for args in '--force origin task/t-1-one' 'origin main'; do
+        run agh "agh_push ${args}"
+        [ "${status}" -eq 1 ] || fail "${args}: exit ${status}"
+        assert_output_contains "refusing"
+    done
 }
 
 # --- agent CLI settings (soft guard) --------------------------------------------
