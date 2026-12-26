@@ -120,16 +120,25 @@ slugify() {
 }
 
 # Name of the task's existing branch, local or else on origin, whatever its slug: titles change, and
-# branches made by hand have their own slugs. Empty when there is none.
+# branches made by hand have their own slugs. Empty when there is none. Call it after load_task_title.
 find_task_branch() {
-    local prefix
+    local prefix ref other longer
     local -a found=()
+    # task/t-1-b-slug belongs to task t-1-b when there is one, not to t-1 (the same rule as in pick).
+    longer="$(taskmd -d "${TASKS_TMP}/tasks" --worktree-scope isolated list --format json \
+        | jq -r --arg id "$1" '.[].id | select(startswith($id + "-"))')" || die "taskmd could not read the tasks of main."
     for prefix in refs/heads/ refs/remotes/origin/; do
-        mapfile -t found < <(git for-each-ref --format='%(refname)' "${prefix}task/$1-*")
+        while IFS= read -r ref; do
+            [ -n "${ref}" ] || continue
+            while IFS= read -r other; do
+                [ -z "${other}" ] || [[ "${ref}" != "${prefix}task/${other}-"* ]] || continue 2
+            done <<<"${longer}"
+            found+=("${ref#"${prefix}"}")
+        done < <(git for-each-ref --format='%(refname)' "${prefix}task/$1-*")
         [ "${#found[@]}" -eq 0 ] || break
     done
-    [ "${#found[@]}" -le 1 ] || die "task $1 has more than one branch: ${found[*]#"${prefix}"}. Delete or rename the wrong ones."
-    [ "${#found[@]}" -eq 0 ] || printf '%s\n' "${found[0]#"${prefix}"}"
+    [ "${#found[@]}" -le 1 ] || die "task $1 has more than one branch: ${found[*]}. Delete or rename the wrong ones."
+    [ "${#found[@]}" -eq 0 ] || printf '%s\n' "${found[0]}"
 }
 
 # Same tolerance as link_workspace_skills in base-image/agent-container-init.sh: warn, never fail.
@@ -247,9 +256,12 @@ export_tasks() {
 
 # One line per in-flight branch: its name, a tab, and the ref to read its task file from.
 in_flight_branches() {
-    local head
+    local head ref sha
     git for-each-ref --format='%(refname:lstrip=2)%09%(refname)' refs/heads/task/
-    git for-each-ref --format='%(refname:lstrip=3)%09%(refname)' refs/remotes/origin/task/
+    while read -r sha head ref; do
+        # A pushed branch counts once, unless its local and remote versions differ.
+        [ "$(git rev-parse --verify --quiet "refs/heads/${head}")" = "${sha}" ] || printf '%s\t%s\n' "${head}" "${ref}"
+    done < <(git for-each-ref --format='%(objectname) %(refname:lstrip=3) %(refname)' refs/remotes/origin/task/)
     for head in "${AGENT_PRS[@]}"; do
         # A PR whose branch was not fetched: main has the only version of the task file.
         ref_exists "refs/heads/${head}" || ref_exists "refs/remotes/origin/${head}" || printf '%s\trefs/heads/main\n' "${head}"
@@ -266,10 +278,10 @@ in_flight_tasks() {
         dir="$(export_tasks "${ref}")"
         # The longest matching id, so that task/t-1-b-slug belongs to t-1-b rather than t-1.
         entry="$(jq -nc --arg branch "${branch}" --slurpfile own "${dir}/list.json" --slurpfile main "${main_list}" '
-            def owner: map(select(.id as $id | $branch | startswith("task/\($id)-"))) | max_by(.id | length);
-            (($own[0] | owner) // ($main[0] | owner)) as $task
-            | any($main[0][]; .id == $task.id and .status == "completed") as $done
-            | {branch: $branch, id: $task.id, touches: (if $done then [] else $task.touches // [] end)}')"
+            ($own[0] + $main[0] | map(.id | select(. as $id | $branch | startswith("task/\($id)-"))) | max_by(length)) as $id
+            | ([$own[0][], $main[0][] | select(.id == $id)][0]) as $task # the version on the branch, if any
+            | any($main[0][]; .id == $id and .status == "completed") as $done
+            | {branch: $branch, id: $id, touches: (if $done then [] else $task.touches // [] end)}')"
         [ "$(jq -r '.id' <<<"${entry}")" != null ] || info "WARNING: no task found for ${branch}, so overlaps with it cannot be checked."
         printf '%s\n' "${entry}"
     done <<<"${branches}"
@@ -304,7 +316,7 @@ cmd_pick() {
         INDEX($list[0][]; .id) as $tasks
         | $next[0][] | .id as $id
         | ($tasks[$id].tags // []) as $tags | ($tasks[$id].touches // []) as $touches
-        | [$flight[] | select(.branch | startswith("task/\($id)-")) | .branch] as $own
+        | [$flight[] | select(.id == $id) | .branch] as $own
         | [$flight[] | .branch as $branch | .touches[] as $theirs | $touches[] | select(overlaps($theirs))
             | "\(.) overlaps \($theirs) of \($branch)"] as $overlaps
         | if $template and (any($tags[]; . == "template-maintenance") | not) then empty

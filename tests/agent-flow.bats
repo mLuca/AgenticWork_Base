@@ -356,6 +356,19 @@ STUB
     [ "$(git -C "${WT}" rev-parse HEAD)" = "${head}" ]
 }
 
+@test "start-task: does not take the branch of a task whose id starts with this one" {
+    task_md t-1-b 'Another' > "${SEED}/tasks/grp/t-1-b.md"
+    git -C "${SEED}" add -A
+    git -C "${SEED}" commit -q -m "t-1-b"
+    git -C "${SEED}" push -q origin main main:refs/heads/task/t-1-b-slug
+    run --separate-stderr flow start-task t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    [ "$(git -C "${WT}" symbolic-ref --short HEAD)" = "${BRANCH}" ]
+    run --separate-stderr flow start-task t-1-b
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    [ "$(git -C "${output}" symbolic-ref --short HEAD)" = task/t-1-b-slug ]
+}
+
 @test "start-task: continues a branch that exists only on origin" {
     git -C "${SEED}" switch -q -c "${BRANCH}"
     git -C "${SEED}" commit -q --allow-empty -m "pushed work"
@@ -599,10 +612,32 @@ assert_idle() {
 }
 
 @test "pick: a branch belongs to the task with the longest matching id" {
-    seed_tasks 't-1 high docs/' 't-1-b high src/' 't-2 medium src/' 't-3 low docs/'
+    seed_tasks 't-2 critical src/' 't-1-b high src/' 't-1 medium docs/'
     in_flight task/t-1-b-slug
     run --separate-stderr flow pick
-    assert_pick t-3
+    assert_pick t-1
+    for id in t-2 t-1-b; do
+        [[ "${stderr}" == *"Skipping ${id}: "*task/t-1-b-slug* ]] || fail "${id}:" "${stderr}"
+    done
+    in_flight task/t-1-slug
+    run --separate-stderr flow pick
+    assert_idle "no eligible task"
+}
+
+@test "pick: the longest id counts even if the branch is older than that task" {
+    seed_tasks 't-1 medium docs/'
+    in_flight task/t-1-b-slug
+    seed_tasks 't-2 critical src/' 't-1-b high src/' 't-1 medium docs/'
+    run --separate-stderr flow pick
+    assert_pick t-1
+}
+
+@test "pick: a pushed branch is examined once" {
+    in_flight task/spike
+    git push -q origin task/spike
+    run --separate-stderr flow pick
+    assert_pick t-1
+    [ "$(grep -c 'no task found for task/spike' <<<"${stderr}")" -eq 1 ] || fail "${stderr}"
 }
 
 @test "pick: main's .taskmd.yaml decides the order" {
