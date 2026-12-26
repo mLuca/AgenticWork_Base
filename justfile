@@ -130,6 +130,19 @@ pick offline="":
     @bash ./scripts/agent-flow.sh pick {{offline}}
 
 # ==============================================================================
+# Agent Pull Requests (ADR-0012; logic in scripts/agent-pr.sh)
+# ==============================================================================
+# Run them in the branch's worktree. Exit codes: 0 success, 1 error, 3 needs host.
+
+# Verify main's rules, run the gate, push the branch, open or refresh its draft PR; prints [PR:OPENED] (id: only for tasks)
+publish id="":
+    @bash ./scripts/agent-pr.sh publish {{ if id == "" { "" } else { quote(id) } }}
+
+# Close PR <pr>, which the task file must name, with a comment pointing at the task's own PR
+close-superseded id pr:
+    @bash ./scripts/agent-pr.sh close-superseded {{quote(id)}} {{quote(pr)}}
+
+# ==============================================================================
 # Herdr Multi-Agent Workspace Helpers
 # ==============================================================================
 
