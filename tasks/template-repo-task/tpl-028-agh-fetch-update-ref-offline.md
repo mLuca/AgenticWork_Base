@@ -1,7 +1,7 @@
 ---
 id: "tpl-028"
 title: "Move the authenticated fetch into agh_fetch, update main locally in sync-main, and add start-task --offline"
-status: pending
+status: in-progress
 priority: high
 dependencies: ["tpl-017"]
 touches:
