@@ -1,7 +1,7 @@
 ---
 id: "tpl-020"
 title: "Add just pr-status (head-SHA-aware CI watch, ready on green) and just reopen (next round or block)"
-status: pending
+status: in-progress
 priority: high
 dependencies: ["tpl-019"]
 touches:
