@@ -113,7 +113,7 @@ check-task-approvals base="origin/main":
 # ==============================================================================
 # Agent Task Pick-Up (ADR-0012; logic in scripts/agent-flow.sh)
 # ==============================================================================
-# Exit codes: 0 success, 1 error, 3 needs host.
+# Exit codes: 0 success, 1 error, 2 nothing to pick, 3 needs host.
 
 # Fetch origin and fast-forward local main, wherever it is checked out (never commits)
 sync-main:
@@ -123,6 +123,11 @@ sync-main:
 [arg("offline", long="offline", value="--offline", help="skip sync-main (private origin without a token); keeping main fresh is then the human's job")]
 start-task id base="" offline="":
     @bash ./scripts/agent-flow.sh start-task {{offline}} {{quote(id)}} {{quote(base)}}
+
+# Sync main, then print the id of the next task an agent may take (exit 2 with the reason when there is none)
+[arg("offline", long="offline", value="--offline", help="skip sync-main (private origin without a token); keeping main fresh is then the human's job")]
+pick offline="":
+    @bash ./scripts/agent-flow.sh pick {{offline}}
 
 # ==============================================================================
 # Herdr Multi-Agent Workspace Helpers

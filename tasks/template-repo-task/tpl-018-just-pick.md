@@ -1,19 +1,20 @@
 ---
 id: "tpl-018"
 title: "Add just pick (eligible-task selection with in-flight, touches-overlap and PR-cap filters)"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-017", "tpl-028"]
 touches:
   - "scripts/agent-flow.sh"
   - "tests/agent-flow.bats"
   - "justfile"
-tags: ["template-maintenance", "agent-prs", "taskmd"]
+tags: ["template-maintenance", "agent-prs", "taskmd", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-flow.bats"
+completed_at: 2026-12-26
 ---
 
 # `just pick`

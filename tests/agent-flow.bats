@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# scripts/agent-flow.sh: `just sync-main` and `just start-task` (spec 0001 §4.3, §5, §8).
+# scripts/agent-flow.sh: `just sync-main`, `just start-task` and `just pick` (spec 0001 §4.3, §5, §8).
 # Every test works in its own clone of a local bare origin; `gh` is the stub from stub-gh.bash.
 
 bats_require_minimum_version 1.5.0
@@ -356,6 +356,19 @@ STUB
     [ "$(git -C "${WT}" rev-parse HEAD)" = "${head}" ]
 }
 
+@test "start-task: does not take the branch of a task whose id starts with this one" {
+    task_md t-1-b 'Another' > "${SEED}/tasks/grp/t-1-b.md"
+    git -C "${SEED}" add -A
+    git -C "${SEED}" commit -q -m "t-1-b"
+    git -C "${SEED}" push -q origin main main:refs/heads/task/t-1-b-slug
+    run --separate-stderr flow start-task t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    [ "$(git -C "${WT}" symbolic-ref --short HEAD)" = "${BRANCH}" ]
+    run --separate-stderr flow start-task t-1-b
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    [ "$(git -C "${output}" symbolic-ref --short HEAD)" = task/t-1-b-slug ]
+}
+
 @test "start-task: continues a branch that exists only on origin" {
     git -C "${SEED}" switch -q -c "${BRANCH}"
     git -C "${SEED}" commit -q --allow-empty -m "pushed work"
@@ -467,6 +480,301 @@ STUB
     [ ! -e "${WT}" ]
 }
 
+# --- pick ------------------------------------------------------------------------
+
+# write_task <id> <priority> [<touches>] [<tags>] [<dependencies>] [<status>]
+# Write tasks/grp/<id>.md in the current directory; the lists are YAML flow list bodies.
+write_task() {
+    mkdir -p tasks/grp
+    printf -- '---\nid: "%s"\ntitle: "Task %s"\npriority: %s\ntouches: [%s]\ntags: [%s]\ndependencies: [%s]\nstatus: %s\n---\n\n# Task\n' \
+        "$1" "$1" "$2" "${3:-}" "${4:-}" "${5:-}" "${6:-pending}" > "tasks/grp/$1.md"
+}
+
+# Replace origin's tasks: every argument holds the arguments of one write_task call, quoted for the shell.
+seed_tasks() {
+    local spec
+    rm -rf "${SEED}/tasks"
+    for spec in "$@"; do
+        (cd "${SEED}" && eval "write_task ${spec}")
+    done
+    git -C "${SEED}" add -A
+    git -C "${SEED}" commit -q -m tasks
+    git -C "${SEED}" push -q origin main
+}
+
+# in_flight <branch> [<write_task arguments>]: a branch in the caller's repository, cut from the
+# current origin/main, optionally with its own version of a task file.
+in_flight() {
+    git fetch -q origin
+    git worktree add -q --no-track -b "$1" "${BATS_TEST_TMPDIR}/wt" origin/main
+    if [ "$#" -gt 1 ]; then
+        (cd "${BATS_TEST_TMPDIR}/wt" && write_task "${@:2}" && commit_all "claim")
+    fi
+    git worktree remove --force "${BATS_TEST_TMPDIR}/wt"
+}
+
+# prs <head>[:fork]... -> the answer of `gh pr list`
+prs() {
+    local head sep="" out="["
+    for head in "$@"; do
+        out+="${sep}{\"headRefName\":\"${head%:fork}\",\"isCrossRepository\":$([[ "${head}" == *:fork ]] && echo true || echo false)}"
+        sep=,
+    done
+    printf '%s]\n' "${out}"
+}
+
+PR_CALL='pr list *acme/widgets*'
+
+with_token() {
+    private_origin
+    printf 'GH_TOKEN=tok-good\n' > .env
+}
+
+# assert_pick <id>: the last `run --separate-stderr` picked <id> and printed nothing else on stdout.
+assert_pick() {
+    [ "${status}" -eq 0 ] || fail "exit ${status}" "${output}" "${stderr}"
+    [ "${output}" = "$1" ] || fail "picked '${output}', expected '$1'" "${stderr}"
+}
+
+# assert_idle <reason>: exit 2, an empty stdout and the reason on stderr.
+assert_idle() {
+    [ "${status}" -eq 2 ] || fail "exit ${status}" "${output}" "${stderr}"
+    [ -z "${output}" ] || fail "stdout: ${output}"
+    [[ "${stderr}" == *"$1"* ]] || fail "expected '$1' in:" "${stderr}"
+}
+
+@test "pick: prints the id of the highest-priority unblocked pending task on a freshly synced main" {
+    seed_tasks 't-2 medium' 't-3 critical "" "" t-2' 't-4 critical' 't-5 critical "" "" "" completed'
+    run --separate-stderr flow pick
+    assert_pick t-4
+    assert_main_synced
+    [ "$(git worktree list | wc -l)" -eq 1 ]
+}
+
+@test "pick: walks past any number of filtered tasks" {
+    seed_tasks h-{1..12}' high "" human' 't-9 low'
+    run --separate-stderr flow pick
+    assert_pick t-9
+}
+
+@test "pick: skips human tasks, and names them when nothing else is left" {
+    seed_tasks 't-1 high "" human' 't-2 low'
+    run --separate-stderr flow pick
+    assert_pick t-2
+    seed_tasks 't-1 high "" human' 't-2 low "" human' 't-3 high "" "" t-1'
+    run --separate-stderr flow pick
+    assert_idle "next step needs the human: t-1, t-2"
+}
+
+@test "pick: skips a task with a local branch, whatever its slug" {
+    seed_tasks 't-1 high' 't-10 medium' 't-2 low'
+    in_flight task/t-1-any-slug
+    run --separate-stderr flow pick
+    assert_pick t-10
+}
+
+@test "pick: skips a task whose branch exists only on origin" {
+    seed_tasks 't-1 high' 't-2 low'
+    git -C "${SEED}" push -q origin main:refs/heads/task/t-1-elsewhere
+    run --separate-stderr flow pick
+    assert_pick t-2
+}
+
+@test "pick: skips a task with an open PR even without a branch, and tasks that overlap it" {
+    seed_tasks 't-1 high src/' 't-2 medium src/a.txt' 't-3 low docs/'
+    with_token
+    stub_gh_respond "${PR_CALL}" "$(prs task/t-1-x)"
+    run --separate-stderr flow pick
+    assert_pick t-3
+}
+
+@test "pick: overlap is path-prefix-aware in both directions" {
+    seed_tasks 't-1 high "scripts/, docs/a.md"' 't-2 medium scripts/x.sh' 't-3 medium docs/' \
+        't-4 medium docs/a.md' 't-5 medium ./scripts' 't-6 low "scripts-old/, docs/a.md.txt, script"'
+    in_flight task/t-1-x
+    run --separate-stderr flow pick
+    assert_pick t-6
+    for id in t-2 t-3 t-4 t-5; do
+        [[ "${stderr}" == *"Skipping ${id}: "*task/t-1-x* ]] || fail "${id}:" "${stderr}"
+    done
+}
+
+@test "pick: an in-flight task's touches are read from its branch, not from main" {
+    seed_tasks 't-1 high src/' 't-2 medium src/' 't-3 low docs/'
+    in_flight task/t-1-x t-1 high docs/ "" "" in-progress
+    run --separate-stderr flow pick
+    assert_pick t-2
+    # The same for a branch that exists only on origin.
+    git push -q origin task/t-1-x
+    git branch -q -D task/t-1-x
+    run --separate-stderr flow pick
+    assert_pick t-2
+}
+
+@test "pick: a branch belongs to the task with the longest matching id" {
+    seed_tasks 't-2 critical src/' 't-1-b high src/' 't-1 medium docs/'
+    in_flight task/t-1-b-slug
+    run --separate-stderr flow pick
+    assert_pick t-1
+    for id in t-2 t-1-b; do
+        [[ "${stderr}" == *"Skipping ${id}: "*task/t-1-b-slug* ]] || fail "${id}:" "${stderr}"
+    done
+    in_flight task/t-1-slug
+    run --separate-stderr flow pick
+    assert_idle "no eligible task"
+}
+
+@test "pick: the longest id counts even if the branch is older than that task" {
+    seed_tasks 't-1 medium docs/'
+    in_flight task/t-1-b-slug
+    seed_tasks 't-2 critical src/' 't-1-b high src/' 't-1 medium docs/'
+    run --separate-stderr flow pick
+    assert_pick t-1
+}
+
+@test "pick: a pushed branch is examined once" {
+    in_flight task/spike
+    git push -q origin task/spike
+    run --separate-stderr flow pick
+    assert_pick t-1
+    [ "$(grep -c 'no task found for task/spike' <<<"${stderr}")" -eq 1 ] || fail "${stderr}"
+}
+
+@test "pick: main's .taskmd.yaml decides the order" {
+    printf 'phases:\n  - id: now\n  - id: later\n' > "${SEED}/.taskmd.yaml"
+    seed_tasks 't-1 high' 't-2 low'
+    sed -i '2i phase: later' "${SEED}/tasks/grp/t-1.md"
+    sed -i '2i phase: now' "${SEED}/tasks/grp/t-2.md"
+    git -C "${SEED}" commit -q -am phases
+    git -C "${SEED}" push -q origin main
+    run --separate-stderr flow pick
+    assert_pick t-2
+}
+
+@test "pick: overlapping tasks are not eligible, which is reported as such" {
+    seed_tasks 't-1 high src/' 't-2 medium src/'
+    in_flight task/t-1-x
+    run --separate-stderr flow pick
+    assert_idle "no eligible task"
+}
+
+@test "pick: the leftover branch of a task that is completed on main blocks nothing" {
+    seed_tasks 't-1 high src/'
+    in_flight task/t-1-x t-1 high src/ "" "" in-progress
+    seed_tasks 't-1 high src/ approved "" completed' 't-2 medium src/'
+    run --separate-stderr flow pick
+    assert_pick t-2
+}
+
+@test "pick: a task branch without a known task is reported and does not stop it" {
+    seed_tasks 't-1 high src/'
+    in_flight task/spike
+    git switch -q --orphan task/zz-empty
+    git commit -q --allow-empty -m "no tasks directory"
+    git switch -q main
+    run --separate-stderr flow pick
+    assert_pick t-1
+    [[ "${stderr}" == *task/spike* && "${stderr}" == *task/zz-empty* ]] || fail "${stderr}"
+}
+
+@test "pick: only template-maintenance tasks where main has .agentic-template" {
+    seed_tasks '001 critical' 'tpl-1 low "" template-maintenance'
+    run --separate-stderr flow pick
+    assert_pick 001
+    : > "${SEED}/.agentic-template"
+    seed_tasks '001 critical' 'tpl-1 low "" template-maintenance'
+    run --separate-stderr flow pick
+    assert_pick tpl-1
+    seed_tasks '001 critical' '002 high "" human'
+    run --separate-stderr flow pick
+    assert_idle "no eligible task"
+}
+
+@test "pick: stops while 2 agent PRs are open" {
+    seed_tasks 't-1 high' 't-2 low'
+    with_token
+    stub_gh_respond "${PR_CALL}" "$(prs task/a-1-x plan/p task/a-2-y)"
+    run --separate-stderr flow pick
+    assert_idle "2 agent PRs open; waiting for a merge"
+}
+
+@test "pick: plan, fix, Dependabot, human and fork PRs do not count, and forks claim nothing" {
+    seed_tasks 't-1 high' 't-2 low'
+    with_token
+    stub_gh_respond "${PR_CALL}" "$(prs task/a-1-x plan/p fix/f dependabot/docker/x my-task/x task/t-1-x:fork task/b:fork)"
+    run --separate-stderr flow pick
+    assert_pick t-1
+    [[ "${stderr}" != *"could not be counted"* ]] || fail "${stderr}"
+    # The default page of 30 PRs could hide agent PRs.
+    grep -qE -- '--limit [0-9]{3,}' "${STUB_GH_LOG}"
+}
+
+@test "pick: without a token it uses branches only and says that PRs were not counted" {
+    seed_tasks 't-1 high' 't-2 low'
+    in_flight task/t-1-x
+    run --separate-stderr flow pick
+    assert_pick t-2
+    [[ "${stderr}" == *"open PRs could not be counted"* ]] || fail "${stderr}"
+    [ ! -s "${STUB_GH_LOG}" ]
+}
+
+@test "pick: a rejected token falls back to branches, any other API failure is an error" {
+    seed_tasks 't-1 high'
+    with_token
+    stub_gh_respond --once --rc 1 --stderr "gh: Bad credentials (HTTP 401)" "${PR_CALL}"
+    stub_gh_respond --once --rc 1 --stderr "gh: Server Error (HTTP 502)" "${PR_CALL}"
+    stub_gh_respond "${PR_CALL}" '{"message":"odd"}'
+    run --separate-stderr flow pick
+    assert_pick t-1
+    [[ "${stderr}" == *"token invalid or expired"*"open PRs could not be counted"* ]] || fail "${stderr}"
+    for want in "HTTP 502" "unexpected answer"; do
+        run --separate-stderr flow pick
+        [ "${status}" -eq 1 ] || fail "exit ${status}" "${stderr}"
+        [ -z "${output}" ]
+        [[ "${stderr}" == *"${want}"* ]] || fail "${stderr}"
+    done
+}
+
+@test "pick: stops when sync-main cannot fetch" {
+    private_origin
+    run --separate-stderr flow pick
+    [ "${status}" -eq 3 ]
+    [ -z "${output}" ]
+}
+
+@test "pick --offline: picks from main as it is, without fetching, from any directory" {
+    seed_tasks 't-2 low'
+    private_origin
+    git worktree add -q "${BATS_TEST_TMPDIR}/linked" -b task/other
+    mkdir sub
+    for dir in sub "${BATS_TEST_TMPDIR}/linked"; do
+        run --separate-stderr bash -c 'cd "$1" && bash "${REPO_ROOT}/scripts/agent-flow.sh" pick --offline' _ "${dir}"
+        assert_pick t-1
+        [[ "${stderr}" == *"WARNING"*"git pull --ff-only"* ]] || fail "${stderr}"
+    done
+    [ ! -s "${FETCH_LOG}" ]
+}
+
+@test "pick --offline: still honours the PR limit, but works when GitHub is unreachable" {
+    with_token
+    stub_gh_respond --once "${PR_CALL}" "$(prs task/a-1-x task/a-2-y)"
+    stub_gh_respond --rc 1 --stderr "error connecting to api.github.com" "${PR_CALL}"
+    run --separate-stderr flow pick --offline
+    assert_idle "2 agent PRs open"
+    run --separate-stderr flow pick --offline
+    assert_pick t-1
+    [[ "${stderr}" == *"open PRs could not be counted"* ]] || fail "${stderr}"
+}
+
+@test "pick --offline: refuses without a local main" {
+    git switch -q -c task/x
+    git branch -q -D main
+    run --separate-stderr flow pick --offline
+    [ "${status}" -eq 1 ]
+    [ -z "${output}" ]
+    [[ "${stderr}" == *"no local 'main'"* ]] || fail "${stderr}"
+}
+
 # --- recipes ---------------------------------------------------------------------
 
 @test "just recipes: pass arguments, stdout and exit codes through" {
@@ -499,10 +807,18 @@ STUB
     [ "${status}" -eq 3 ] || fail "${output}"
     run just start-task
     [ "${status}" -ne 0 ]
+    run just pick
+    [ "${status}" -eq 3 ] || fail "${output}"
+    run --separate-stderr just pick --offline # t-1 still has the worktree from above
+    assert_idle "no eligible task"
+    git worktree remove --force "${WT}"
+    git branch -q -D "${BRANCH}"
+    run --separate-stderr just pick --offline
+    assert_pick t-1
 }
 
 @test "usage: unknown commands and missing arguments fail" {
-    for args in "" "nope" "start-task" "start-task --offline" "start-task t-1 main extra" "sync-main extra"; do
+    for args in "" "nope" "start-task" "start-task --offline" "start-task t-1 main extra" "sync-main extra" "pick extra" "pick --offline extra"; do
         # shellcheck disable=SC2086 # split on purpose
         run flow ${args}
         [ "${status}" -eq 1 ] || fail "'${args}': ${output}"
