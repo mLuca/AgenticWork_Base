@@ -54,6 +54,7 @@ link() {
     if [ -n "$1" ]; then
         printf '[%s](https://github.com/%s/blob/%s/%s)' "$3" "$1" "$2" "${4// /%20}"
     else
+        # shellcheck disable=SC2016 # Markdown backticks
         printf '%s (`%s`)' "$3" "$4"
     fi
 }
@@ -100,8 +101,10 @@ pr_body() {
     printf '\n## Gate changes\n\n'
     if [ -n "${gates}" ]; then
         printf 'These files decide what the checks on this PR verify, or steer the agents. Review them closely:\n\n'
-        # shellcheck disable=SC2016 # Markdown backticks
-        sed 's/.*/- `&`/' <<<"${gates}"
+        while IFS= read -r file; do
+            # shellcheck disable=SC2016 # Markdown backticks
+            printf -- '- `%s`\n' "${file}"
+        done <<<"${gates}"
     else
         printf 'none\n'
     fi
