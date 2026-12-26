@@ -1,19 +1,20 @@
 ---
 id: "tpl-021"
 title: "Add just cleanup-merged (SHA-checked removal of merged branches, worktrees and Reviewer-clone refs)"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-018"]
 touches:
   - "scripts/agent-flow.sh"
   - "tests/agent-flow.bats"
   - "justfile"
-tags: ["template-maintenance", "agent-prs", "worktrees"]
+tags: ["template-maintenance", "agent-prs", "worktrees", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-flow.bats"
+completed_at: 2026-12-26
 ---
 
 # `just cleanup-merged`
