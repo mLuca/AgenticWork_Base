@@ -1,7 +1,7 @@
 ---
 id: "tpl-024"
 title: "Update AGENTS.md, the four workflow skills, README, explainer and .env.example for agent-published PRs"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-018", "tpl-020", "tpl-021", "tpl-022"]
 touches:
@@ -14,12 +14,13 @@ touches:
   - "explainer/index.html"
   - ".env.example"
   - "tasks/README.md"
-tags: ["template-maintenance", "agent-prs", "docs"]
+tags: ["template-maintenance", "agent-prs", "docs", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: assert
     check: "AGENTS.md §3 and §6, the four skills, README, explainer and .env.example describe the same lifecycle: cleanup-merged, pick, start-task, claim, review, complete, publish, pr-status, reopen on red/conflict/change requests, ready on green; the token lives only in .env and is read by recipes; the merge stays human"
+completed_at: 2026-12-26
 ---
 
 # Docs and Skills for Agent-Published PRs
