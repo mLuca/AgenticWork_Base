@@ -1,7 +1,7 @@
 ---
 id: "tpl-023"
 title: "Human gate: run just setup-github on the host and create the Tier 2 token"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-022"]
 touches: []
@@ -9,6 +9,7 @@ tags: ["template-maintenance", "agent-prs", "github", "human"]
 verify:
   - type: assert
     check: "A second `just setup-github` run creates nothing new; the repository has exactly one ruleset per tracked name, each active with no bypass actors; `Completed tasks carry the approved tag` is a required check on main; delete_branch_on_merge is on; a fine-grained single-repo token with the spec 0001 §4.1 permissions is in the host's .env as GH_TOKEN=, and no agent pane has GH_TOKEN in its environment"
+completed_at: 2026-12-26
 ---
 
 # Human Gate: Run `just setup-github` and Create the Tier 2 Token
