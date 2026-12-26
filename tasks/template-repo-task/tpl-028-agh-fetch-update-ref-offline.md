@@ -1,7 +1,7 @@
 ---
 id: "tpl-028"
 title: "Move the authenticated fetch into agh_fetch, update main locally in sync-main, and add start-task --offline"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-017"]
 touches:
@@ -10,12 +10,13 @@ touches:
   - "scripts/agent-flow.sh"
   - "tests/agent-flow.bats"
   - "justfile"
-tags: ["template-maintenance", "agent-prs", "github", "worktrees"]
+tags: ["template-maintenance", "agent-prs", "github", "worktrees", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-github.bats tests/agent-flow.bats"
+completed_at: 2026-12-26
 ---
 
 # `agh_fetch`, Local `main` Update, and `start-task --offline`
