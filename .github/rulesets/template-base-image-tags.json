@@ -1,0 +1,11 @@
+{
+  "name": "Base image tags",
+  "target": "tag",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": { "ref_name": { "include": ["refs/tags/base-image/v*"], "exclude": [] } },
+  "rules": [
+    { "type": "update" },
+    { "type": "deletion" }
+  ]
+}

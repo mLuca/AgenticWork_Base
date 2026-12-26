@@ -143,6 +143,15 @@ close-superseded id pr:
     @bash ./scripts/agent-pr.sh close-superseded {{quote(id)}} {{quote(pr)}}
 
 # ==============================================================================
+# GitHub Setup (ADR-0012; human, on the host)
+# ==============================================================================
+
+# Human, on the host: apply .github/rulesets/, enable branch deletion on merge, explain the agents' token ([--dry-run])
+[positional-arguments]
+setup-github *args:
+    @bash ./scripts/setup-github.sh "$@"
+
+# ==============================================================================
 # Herdr Multi-Agent Workspace Helpers
 # ==============================================================================
 

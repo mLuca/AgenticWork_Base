@@ -32,7 +32,8 @@ verify:
 ## Context & Scope
 
 Customize this template repository for the new project before starting feature development:
-* **First**, run `just init-project` (ADR-0007) to strip the template-only files (`base-image/`, `template.just`, `template-ci.yml`, `base-image.yml`, `explainer/`, `docs/reviews/`, `tasks/template-repo-task/`, …), rewrite `.github/dependabot.yml`, and replace `README.md` with a project stub. Review the result with `git status` and commit it before the steps below. It refuses to run inside `AgenticWork_Base` itself or once `.agentic-template` is gone.
+* **First**, run `just init-project` (ADR-0007) to strip the template-only files (`base-image/`, `template.just`, `template-ci.yml`, `base-image.yml`, `explainer/`, `docs/reviews/`, the template's own spec and rulesets, `tasks/template-repo-task/`, …), rewrite `.github/dependabot.yml`, and replace `README.md` with a project stub. Review the result with `git status` and commit it before the steps below. It refuses to run inside `AgenticWork_Base` itself or once `.agentic-template` is gone.
+* **Human step, on the host** (after `just init-project` is committed and pushed): GitHub does not copy rulesets or repository settings from the template, so run `just setup-github` (without `just`: `bash scripts/setup-github.sh`; `--dry-run` shows the plan) with your own `gh` login. It protects `main` with `.github/rulesets/main.json` and prints how to create the agents' token. Create the token as printed and put it into `.env` as `GH_TOKEN=...`. If it exits 3, the plan has no rulesets (private repository on GitHub Free): the project stays on Tier 0, without a token. Agents cannot do this step; it refuses to run in the container.
 * Add the project's language toolchain (e.g., Python/uv, Rust, Go, .NET, Node packages) to `.devcontainer/Dockerfile` and keep `ARG BASE_IMAGE_TAG` pinned to a versioned `agentic-work-base:<version>` tag.
 * Replace the fail-loud placeholder recipes (`fmt-check`, `lint`, `typecheck`, `test`) in `justfile` with real commands so `just check` passes cleanly.
 * Enable the `project-checks` job in `.github/workflows/ci.yml` so GitHub Actions independently enforces `just check` on every PR.
@@ -44,6 +45,7 @@ Out of scope:
 ## Acceptance Criteria
 
 - [ ] `just init-project` has been run and committed: `.agentic-template`, `template.just`, and `base-image/` no longer exist, and `README.md` describes this project.
+- [ ] Human: `just setup-github` has been run on the host and the token is in `.env`, or it reported that the project stays on Tier 0.
 - [ ] `.devcontainer/Dockerfile` installs the target project's language toolchain, pins a versioned base image tag, and rebuilds cleanly.
 - [ ] `just check` runs real formatting, linting, type-checking, unit tests, and `taskmd validate`, exiting 0 on a clean repo.
 - [ ] `.github/workflows/ci.yml` runs `just check` on pull requests and `main`.

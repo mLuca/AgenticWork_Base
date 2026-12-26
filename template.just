@@ -154,10 +154,13 @@ init-project:
         base-image \
         .github/workflows/template-ci.yml \
         .github/workflows/base-image.yml \
+        .github/rulesets/template-main.json \
+        .github/rulesets/template-base-image-tags.json \
         scripts/build-base-image.sh \
         scripts/build-base-image.ps1 \
         explainer \
         docs/reviews \
+        docs/specs/0001-agent-published-prs.md \
         tasks/template-repo-task \
         tasks/.worklogs \
         tests; do

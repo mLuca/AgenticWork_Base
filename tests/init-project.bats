@@ -24,6 +24,9 @@ TEMPLATE_ONLY=(
     base-image
     .github/workflows/template-ci.yml
     .github/workflows/base-image.yml
+    .github/rulesets/template-main.json
+    .github/rulesets/template-base-image-tags.json
+    docs/specs/0001-agent-published-prs.md
     scripts/build-base-image.sh
     scripts/build-base-image.ps1
     explainer
@@ -41,6 +44,7 @@ TEMPLATE_ONLY=(
         [ ! -e "${path}" ] || fail "still present after init-project: ${path}"
     done
     for path in justfile AGENTS.md CLAUDE.md .devcontainer/Dockerfile .github/workflows/ci.yml \
+        .github/rulesets/main.json docs/specs/0000-template.md docs/specs/README.md scripts/setup-github.sh \
         .githooks/pre-push scripts/task-workflow.sh scripts/herdr-start.sh scripts/validate-jsonc.js \
         tasks/001-configure-project-toolchain.md tasks/README.md docs/adr; do
         [ -e "${path}" ] || fail "missing after init-project: ${path}"
