@@ -1,7 +1,7 @@
 ---
 id: "tpl-021"
 title: "Add just cleanup-merged (SHA-checked removal of merged branches, worktrees and Reviewer-clone refs)"
-status: pending
+status: in-progress
 priority: high
 dependencies: ["tpl-018"]
 touches:
