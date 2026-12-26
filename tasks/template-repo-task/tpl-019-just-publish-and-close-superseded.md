@@ -1,19 +1,20 @@
 ---
 id: "tpl-019"
 title: "Add just publish (verified push and draft PR) and just close-superseded"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-016"]
 touches:
   - "scripts/agent-pr.sh"
   - "tests/agent-pr.bats"
   - "justfile"
-tags: ["template-maintenance", "agent-prs", "github"]
+tags: ["template-maintenance", "agent-prs", "github", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-pr.bats"
+completed_at: 2026-12-26
 ---
 
 # `just publish` and `just close-superseded`
