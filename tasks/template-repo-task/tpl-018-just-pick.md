@@ -1,7 +1,7 @@
 ---
 id: "tpl-018"
 title: "Add just pick (eligible-task selection with in-flight, touches-overlap and PR-cap filters)"
-status: in-progress
+status: in-review
 priority: high
 dependencies: ["tpl-017", "tpl-028"]
 touches:
