@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Deterministic task-lifecycle helpers for the ADR-0006 Worker/Reviewer workflow.
-# Called by the `just active|handoff|verdict|record-verdict|check-task-approvals` recipes and by CI.
+# Called by the `just active|handoff|verdict|record-verdict|reopen|check-task-approvals` recipes and by CI.
 #
 #   task-workflow.sh active [base]                                    read-only view of task/* branches
 #   task-workflow.sh handoff <id> <round> [note]                      Worker: gate, in-review, log, commit tasks/
 #   task-workflow.sh verdict <id> <approve|changes|block> <round> <summary>
 #                                                                     Reviewer: write state into $WORKER_TREE (never commits)
 #   task-workflow.sh record-verdict <id> [complete]                   Worker: commit tasks/ (and set completed)
+#   task-workflow.sh reopen <id> <reason>                             Worker: published task back to in-progress, or
+#                                                                     blocked after round 3 (spec 0001 §4.3)
 #   task-workflow.sh check-approvals <base>                           fail if a task became completed without `approved`
 #
 # Envelopes are the only output on stdout; progress and gate output go to stderr.
 set -euo pipefail
+
+# shellcheck source=scripts/agent-github.sh
+. "$(dirname "${BASH_SOURCE[0]}")/agent-github.sh" # GitHub steps of `reopen`; defines functions only
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 info() { printf '==> %s\n' "$*" >&2; }
@@ -317,6 +322,127 @@ cmd_record_verdict() {
     fi
 }
 
+# --- reopen --------------------------------------------------------------------
+
+# Quote for a POSIX shell, readable: these commands are pasted by a human.
+sh_quote() {
+    local escaped="'\\''"
+    printf "'%s'" "${1//\'/"${escaped}"}"
+}
+
+# The longest matching id owns a task branch (`t-1-b` before `t-1`), as in agent-flow.sh.
+require_branch_of_task() {
+    local branch="$1" id="$2" f other
+    [[ "${branch}" == "task/${id}-"* ]] || die "'${branch}' is not a branch of task ${id}."
+    while IFS= read -r f; do
+        other="$(fm_scalar id < "${f}")"
+        if [ "${#other}" -gt "${#id}" ] && [[ "${branch}" == "task/${other}-"* ]]; then
+            die "'${branch}' is not a branch of task ${id}, but of ${other}."
+        fi
+    done < <(list_task_files tasks)
+}
+
+# State of the GitHub steps of `reopen`: the commands left for the host, the repository, and the
+# branch's open PR as "<isDraft> <url>" (empty without one).
+LEFT=() REPO="" PR=""
+
+# reopen_step <function> [<argument>...]: run one GitHub step. On failure print the commands in LEFT,
+# unless agent-github.sh has already done that (3), and return 3 or 1.
+reopen_step() {
+    local rc=0
+    agh_set_host_fallback reopen "${LEFT[@]}"
+    "$@" || rc=$?
+    [ "${rc}" -ne 0 ] || return 0
+    [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || return "${rc}"
+    info "The task state is committed, but the PR is not updated. Left to do:"
+    printf '    %s\n' "${LEFT[@]}" >&2
+    return "${AGH_ERROR}"
+}
+
+# Set REPO and PR for <branch>. `--head` matches the bare branch name, so a fork's PR is left out.
+find_open_pr() {
+    local json rc=0
+    agh_load_token || rc=$? # before origin is looked at: Tier 0 hosts often use SSH
+    if [ "${rc}" -eq "${AGH_NEEDS_HOST}" ]; then
+        (agh_tier0 reopen "no GH_TOKEN in the main checkout's .env (Tier 0), see .env.example" "${LEFT[@]}") || return
+    fi
+    [ "${rc}" -eq 0 ] || return "${rc}"
+    REPO="$(agh_origin_repo)" || return
+    json="$(agh_gh pr list -R "${REPO}" --head "$1" --base main --state open --json url,isDraft,isCrossRepository)" || return
+    PR="$(jq -r '[.[] | select(.isCrossRepository == false)][0] // empty | "\(.isDraft) \(.url)"' <<<"${json}")" || return "${AGH_ERROR}"
+}
+
+# pr_to_draft <branch> [<comment>]: make the branch's open PR a draft again and comment on it.
+# Returns 3 (no or rejected token) or 1 after printing the commands that are left for the host.
+pr_to_draft() {
+    local branch="$1" comment="${2:-}"
+    LEFT=("gh pr ready ${branch} --undo")
+    [ -z "${comment}" ] || LEFT+=("gh pr comment ${branch} --body $(sh_quote "${comment}")")
+    reopen_step find_open_pr "${branch}" || return
+    if [ -z "${PR}" ]; then
+        info "${branch} has no open PR, so there is nothing to change on GitHub."
+        return 0
+    fi
+    if [ "${PR%% *}" != true ]; then
+        reopen_step agh_gh pr ready "${PR#* }" -R "${REPO}" --undo >&2 || return
+    fi
+    [ -n "${comment}" ] || return 0
+    LEFT=("${LEFT[@]:1}")
+    reopen_step agh_gh pr comment "${PR#* }" -R "${REPO}" --body "${comment}" >&2
+}
+
+cmd_reopen() {
+    [ "$#" -eq 2 ] || die "usage: reopen <id> <reason>"
+    local id="$1" reason="$2" loc root branch file status wl round comment rc=0
+    # One line that no other recipe can read as a round entry ("Worker (Round 2/3)").
+    reason="$(tr -s '[:space:]' ' ' <<<"${reason}" | sed 's/^ //; s/ $//; s/(Round /(round /g')"
+    [ -n "${reason}" ] || die "a reason is required, for example the URL of the failed run."
+    loc="$(task_branch_root)" || exit 1 # not a process substitution: its failure must stop us
+    root="${loc%%$'\n'*}"
+    branch="${loc#*$'\n'}"
+    cd "${root}"
+    require_git_identity
+    file="$(task_file tasks "${id}")"
+    require_branch_of_task "${branch}" "${id}"
+    status="$(fm_scalar status < "${file}")"
+    [ "${status}" = completed ] || die "task ${id} is '${status}'; only a completed (published) task can be reopened."
+    wl="$(worklog_file "${file}" "${id}")"
+    round="$({ grep -oE '^Worker \(Round [1-3]/3\)' "${wl}" 2>/dev/null || true; } | grep -oE '[1-3]/' | sort | tail -n 1)" || round=""
+    round="${round%/}"
+    [ -n "${round}" ] || die "no handoff of ${id} in ${wl}, so there is no round to continue from."
+    # A commit limited to tasks/ is impossible during a merge, and it would pick up edits made by hand.
+    if [ -n "$(git status --porcelain --untracked-files=all -- tasks)" ] || git rev-parse --verify --quiet MERGE_HEAD >/dev/null; then
+        die "tasks/ has uncommitted changes or a merge is in progress: finish that first."
+    fi
+
+    if [ "${round}" -lt 3 ]; then
+        taskmd set "${id}" --status in-progress --remove-tag approved >&2
+        taskmd worklog "${id}" --add "Worker: reopened after Round ${round}/3: ${reason}" >&2
+        commit_tasks "chore(tasks): reopen task ${id} after round ${round}/3"
+        pr_to_draft "${branch}" || rc=$?
+        info "Fix it test-first, commit, then: just handoff ${id} $((round + 1))"
+        printf '[TASK:REOPENED] task=%s next_round=%s\n' "${id}" "$((round + 1))"
+        exit "${rc}"
+    fi
+
+    # No round 4 (circuit breaker). The commit is pushed so that the PR no longer says "completed".
+    taskmd set "${id}" --status blocked --remove-tag approved >&2
+    taskmd worklog "${id}" --add "Worker: blocked, reopened after Round 3/3: ${reason}" >&2
+    commit_tasks "chore(tasks): block task ${id} after round 3/3"
+    comment="Task ${id} is blocked after review round 3/3: ${reason}"
+    LEFT=("git push origin ${branch}" "gh pr ready ${branch} --undo" "gh pr comment ${branch} --body $(sh_quote "${comment}")")
+    agh_set_host_fallback reopen "${LEFT[@]}"
+    { agh_verify_main_rules && agh_push origin "${branch}"; } || rc=$?
+    if [ "${rc}" -eq 0 ]; then
+        pr_to_draft "${branch}" "${comment}" || rc=$?
+    elif [ "${rc}" -ne "${AGH_NEEDS_HOST}" ]; then
+        (agh_tier0 reopen "the push failed, the commit is kept" "${LEFT[@]}") || rc=$?
+    fi
+    printf '[ESCALATE:BLOCKED] task=%s branch=%s round=3/3 — Task marked blocked; the reason is in its worklog. Worker: stop. Human decision required.\n' \
+        "${id}" "${branch}"
+    exit "${rc}"
+}
+
 cmd_check_approvals() {
     [ "$#" -ge 1 ] || die "usage: check-approvals <base-ref>"
     local base="$1" mb kind src f new old status checked=0 bad=0
@@ -353,7 +479,7 @@ cmd_check_approvals() {
 }
 
 main() {
-    [ "$#" -ge 1 ] || die "usage: task-workflow.sh <active|handoff|verdict|record-verdict|check-approvals> ..."
+    [ "$#" -ge 1 ] || die "usage: task-workflow.sh <active|handoff|verdict|record-verdict|reopen|check-approvals> ..."
     local cmd="$1"
     shift
     case "${cmd}" in
@@ -361,6 +487,7 @@ main() {
         handoff) cmd_handoff "$@" ;;
         verdict) cmd_verdict "$@" ;;
         record-verdict) cmd_record_verdict "$@" ;;
+        reopen) cmd_reopen "$@" ;;
         check-approvals) cmd_check_approvals "$@" ;;
         *) die "unknown command '${cmd}'." ;;
     esac

@@ -1,7 +1,7 @@
 ---
 id: "tpl-020"
 title: "Add just pr-status (head-SHA-aware CI watch, ready on green) and just reopen (next round or block)"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-019"]
 touches:
@@ -10,12 +10,13 @@ touches:
   - "tests/agent-pr.bats"
   - "tests/task-workflow.bats"
   - "justfile"
-tags: ["template-maintenance", "agent-prs", "github", "ci"]
+tags: ["template-maintenance", "agent-prs", "github", "ci", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-pr.bats tests/task-workflow.bats"
+completed_at: 2026-12-26
 ---
 
 # `just pr-status` and `just reopen`

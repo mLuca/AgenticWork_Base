@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Pull-request helpers for the agent recipes (spec 0001 §4.3; ADR-0012 Decisions 1, 2, 4 and 8).
-# Called by `just publish` and `just close-superseded` in the worktree of the branch they are about.
+# Pull-request helpers for the agent recipes (spec 0001 §4.3, §4.10; ADR-0012 Decisions 1, 2, 4 and 8).
+# Called by `just publish`, `just pr-status` and `just close-superseded` in the worktree of the branch
+# they are about.
 #
 #   agent-pr.sh publish [<id>]              verify, run the gate, push the branch, open or refresh its draft PR
+#   agent-pr.sh pr-status [<id>] [<minutes>]
+#                                           watch the CI of the pushed HEAD; mark the PR ready on green
 #   agent-pr.sh close-superseded <id> <pr>  close a PR that the task file names, pointing at the task's PR
 #
-# Neither writes or commits task state. The [PR:OPENED] envelope is the only output on stdout.
+# None of them writes or commits task state. The envelope ([PR:...] or [CI:...]) is the only output on
+# stdout.
 # Exit codes are the shared ones of agent-github.sh: 0 success, 1 error, 3 needs host.
 set -euo pipefail
 
@@ -184,6 +188,203 @@ create_or_refresh_pr() {
     printf '%s\n' "${url}"
 }
 
+# --- pr-status -------------------------------------------------------------------
+
+POLL_STEP=30       # seconds that one poll stands for
+STARTUP_LIMIT=180  # how long the checks of a new head may take to appear
+LOG_LINES=60       # lines shown per failed job
+
+# Tests set AGENT_PR_POLL_SECONDS=0. The limits count polls, so they still hold then.
+poll_pause() { sleep "${AGENT_PR_POLL_SECONDS:-${POLL_STEP}}"; }
+
+# judge_pr <head> <required checks>: turn the answer of `gh pr view` (stdin) into
+#   {verdict: closed|conflict|red|green|wait, startup, reason, draft, state, failed: [{name, url, run}]}
+# `startup` marks a wait for the first checks of <head>. Results of any other commit are never used.
+judge_pr() {
+    jq -ce --arg head "$1" --arg required "$2" '
+        def result:
+            if .__typename == "StatusContext" then
+                if .state == "SUCCESS" then "pass" elif .state | IN("PENDING", "EXPECTED") then "pending" else "fail" end
+            elif .status != "COMPLETED" then "pending"
+            elif .conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL") then "pass"
+            else "fail" end;
+        # A rerun is listed next to the result it replaces. While queued, it has no (or a zero) start time.
+        def started: (.startedAt // "") | if . == "" or startswith("0001-") then "9999" else . end;
+        def names: map(.name) | join("; ");
+
+        ([(.statusCheckRollup // []) | to_entries[] | .key as $i | .value | {
+                i: $i, result: result, started: started, workflow: (.workflowName // ""),
+                name: ((.name // .context) | gsub("[[:cntrl:]]"; " ")),
+                url: (.detailsUrl // .targetUrl // "")
+            } | .run = ((.url | capture("^https://github\\.com/[^/]+/[^/]+/actions/runs/(?<id>[0-9]+)") | .id) // null)]
+            | group_by([.workflow, .name]) | map(max_by(.started)) | sort_by(.i)) as $checks
+        | ($checks | map(select(.result == "fail"))) as $failed
+        | ($checks | map(select(.result == "pending"))) as $pending
+        | (($required | split("\n") | map(select(. != ""))) - ($checks | map(.name))) as $missing
+        | ($failed | map(.run) | map(select(. != null))) as $failed_runs
+        | {draft: .isDraft, state: .state, startup: false, reason: "", failed: []} + (
+            if .state != "OPEN" then {verdict: "closed"}
+            elif .headRefOid != $head then
+                {verdict: "wait", startup: true, reason: "the head of the PR is \(.headRefOid[:7]), not the local \($head[:7])"}
+            elif .mergeable == "CONFLICTING" then {verdict: "conflict"}
+            elif $checks == [] then {verdict: "wait", startup: true, reason: "no checks started"}
+            # GitHub serves the logs of a run only once the whole run has ended.
+            elif $failed != [] then {
+                verdict: (if any($pending[]; .run as $r | $r != null and any($failed_runs[]; . == $r)) then "wait" else "red" end),
+                reason: "failed: \($failed | names); waiting for the rest of the run", failed: $failed}
+            elif $pending == [] and $missing == [] and .mergeable == "MERGEABLE" then {verdict: "green"}
+            else {verdict: "wait", reason: ([
+                (if $pending != [] then "running: \($pending | names)" else empty end),
+                (if $missing != [] then "required but not started: \($missing | join("; "))" else empty end),
+                (if .mergeable != "MERGEABLE" then "mergeability is \(.mergeable)" else empty end)] | join(", "))}
+            end)' 2>/dev/null
+}
+
+cmd_pr_status() {
+    [ "$#" -le 2 ] || die "usage: agent-pr.sh pr-status [<id>] [<minutes>]"
+    local id="${1:-}" minutes="${2:-50}" repo required url about json judged="" verdict reason="" last="" waited=0 rc
+    [[ "${minutes}" =~ ^[1-9][0-9]{0,3}$ ]] || die "'${minutes}' is not a number of minutes."
+    load_branch
+    if [ -n "${id}" ]; then
+        load_task "${id}"
+    elif [[ "${BRANCH}" == task/* ]]; then
+        die "a task branch needs its task id, usage: just pr-status <id>"
+    fi
+
+    agh_set_host_fallback pr-status "gh pr checks ${BRANCH} --watch && gh pr ready ${BRANCH}"
+    required="$(agh_required_checks)" || exit "$?" # token first, then an HTTPS origin
+    repo="$(agh_origin_repo)" || exit "$?"
+    url="$(open_pr_url "${repo}")" || exit "$?"
+    [ -n "${url}" ] || die "${BRANCH} has no open PR. Run first: just publish${id:+ ${id}}"
+    about="task=${id:--} branch=${BRANCH} pr=${url}"
+    info "Watching ${url} for up to ${minutes} minutes."
+
+    while :; do
+        rc=0
+        json="$(agh_gh pr view "${url}" -R "${repo}" --json headRefOid,isDraft,mergeable,state,statusCheckRollup,url)" || rc=$?
+        [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || exit "${rc}"
+        verdict='wait'
+        if [ "${rc}" -eq 0 ] && judged="$(judge_pr "$(git rev-parse HEAD)" "${required}" <<<"${json}")"; then
+            verdict="$(jq -r .verdict <<<"${judged}")"
+            reason="$(jq -r .reason <<<"${judged}")"
+            if [ "${verdict}" = wait ] && [ "${waited}" -ge "${STARTUP_LIMIT}" ] && [ "$(jq -r .startup <<<"${judged}")" = true ]; then
+                verdict=timeout
+            fi
+        else
+            judged='{"failed":[]}'
+            reason="GitHub did not give a usable answer"
+        fi
+        if [ "${verdict}" = wait ] && [ "${waited}" -ge "$((minutes * 60))" ]; then
+            # A known failure is worth more than "timed out", even if its log is not available yet.
+            verdict="$(jq -r 'if .failed != [] then "red" else "timeout" end' <<<"${judged}")"
+        fi
+        [ "${verdict}" = wait ] || break
+        [ "${reason}" = "${last}" ] || info "Waiting: ${reason}"
+        last="${reason}"
+        poll_pause
+        waited=$((waited + POLL_STEP))
+    done
+
+    case "${verdict}" in
+        closed) die "${url} is $(jq -r .state <<<"${judged}"), so there is nothing to watch." ;;
+        green)
+            if [ "$(jq -r .draft <<<"${judged}")" = true ]; then
+                agh_gh pr ready "${url}" -R "${repo}" >&2 || exit "$?"
+            fi
+            show_comments "${repo}" "${url}"
+            printf '[CI:GREEN] %s\n' "${about}"
+            return
+            ;;
+        red)
+            show_failures "${repo}" "${judged}"
+            show_comments "${repo}" "${url}"
+            next_step "${id}"
+            printf '[CI:RED] failed=%s %s\n' "$(jq -r '.failed | map(.name) | join("; ")' <<<"${judged}")" "${about}"
+            ;;
+        conflict)
+            show_comments "${repo}" "${url}"
+            next_step "${id}"
+            printf '[PR:CONFLICT] %s\n' "${about}"
+            ;;
+        timeout)
+            show_comments "${repo}" "${url}"
+            printf '[CI:TIMEOUT] %s — after %s minutes: %s\n' "${about}" "$((waited / 60))" "${reason}"
+            ;;
+    esac
+    exit "${AGH_ERROR}"
+}
+
+next_step() {
+    if [ -n "$1" ]; then
+        info "Next: just reopen $1 \"<reason, with the run's URL if a check failed>\""
+    else
+        info "Next: fix it on ${BRANCH}, commit, and run just publish again."
+    fi
+}
+
+# Show why the failed checks of <judged> failed: one log per workflow run, a link for anything else.
+show_failures() {
+    local repo="$1" judged="$2" run name link log try rc
+    while IFS=$'\t' read -r name link; do
+        info "Failed: ${name} ${link}"
+    done < <(jq -r '.failed[] | [.name, .url] | @tsv' <<<"${judged}")
+    while IFS= read -r run; do
+        info "Log of https://github.com/${repo}/actions/runs/${run}"
+        log="$(mktemp "${TMPDIR:-/tmp}/pr-status-${run}.XXXXXX")"
+        # Right after a run has ended its log can still be missing.
+        for try in 1 2 3; do
+            rc=0
+            agh_gh run view "${run}" -R "${repo}" --log-failed > "${log}" </dev/null || rc=$?
+            [ "${rc}" -ne 0 ] || [ ! -s "${log}" ] || break
+            [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] && [ "${try}" -lt 3 ] || break
+            poll_pause
+        done
+        if [ "${rc}" -eq 0 ] && [ -s "${log}" ]; then
+            failure_excerpt "${log}" >&2
+            info "Full log: ${log}"
+        else
+            rm -f "${log}"
+            info "GitHub has no log for this run."
+        fi
+    done < <(jq -r '[.failed[].run | select(. != null)] | unique | .[]' <<<"${judged}")
+}
+
+# failure_excerpt <log>: per job (first column) the lines up to its last ##[error]. The plain end of a
+# job's log is only the cleanup steps that ran after the failure.
+failure_excerpt() {
+    awk -F '\t' -v keep="${LOG_LINES}" '
+        NR == FNR { total[$1]++; if (/##\[error\]/) error[$1] = total[$1]; next }
+        {
+            job = $1; line[job]++
+            end = (job in error) ? error[job] : total[job]
+            if (line[job] > end || line[job] <= end - keep) next
+            if (job != shown) { print "--- " job; shown = job }
+            sub(/^[^\t]*\t[^\t]*\t/, ""); sub(/^[0-9-]+T[0-9:.]+Z /, "")
+            print substr($0, 1, 500)
+        }' "$1" "$1"
+}
+
+# Show comments and reviews by the repository owner. Text by anyone else is untrusted input for an
+# agent, so it is only counted (spec 0001 §4.10). Never changes the result of pr-status.
+show_comments() {
+    local repo="$1" url="$2" talk inline out
+    if ! talk="$(agh_gh pr view "${url}" -R "${repo}" --json comments,reviews)" \
+        || ! inline="$(agh_gh api --paginate "repos/${repo}/pulls/${url##*/}/comments")" \
+        || ! out="$(jq -rn --arg owner "${repo%%/*}" --argjson talk "${talk}" --slurpfile inline <(printf '%s' "${inline}") '
+            [ ($talk.comments[] | {by: .author.login, at: .createdAt, what: "comment", body}),
+              ($talk.reviews[] | {by: .author.login, at: .submittedAt, what: "review \(.state)", body, state}),
+              ($inline | add // [] | .[] | {by: .user.login, at: .created_at, what: "comment on \(.path):\(.line // .original_line // "?")", body}) ]
+            | map(.mine = ((.by // "" | ascii_downcase) == ($owner | ascii_downcase)))
+            | (map(select(.mine and (.state != "COMMENTED" or .body != ""))) | sort_by(.at) | .[]
+                | "--- \($owner), \(.at), \(.what)" + (if .body == "" then "" else "\n\(.body)" end)),
+              (map(select(.mine | not)) | length | select(. > 0) | "==> \(.) comment(s) or review(s) by other accounts, not shown.")
+            ' 2>/dev/null)"; then
+        info "WARNING: could not read the comments on ${url}."
+        return 0
+    fi
+    [ -z "${out}" ] || printf '%s\n' "${out}" >&2
+}
+
 # --- close-superseded ------------------------------------------------------------
 
 # task_names_pr <task file> <repo or empty> <number>: `#12`, `<repo>#12` or the PR's URL, but neither
@@ -222,8 +423,9 @@ main() {
     [ "$#" -eq 0 ] || shift
     case "${cmd}" in
         publish) cmd_publish "$@" ;;
+        pr-status) cmd_pr_status "$@" ;;
         close-superseded) cmd_close_superseded "$@" ;;
-        *) die "usage: agent-pr.sh <publish [<id>]|close-superseded <id> <pr>>" ;;
+        *) die "usage: agent-pr.sh <publish [<id>]|pr-status [<id>] [<minutes>]|close-superseded <id> <pr>>" ;;
     esac
 }
 
