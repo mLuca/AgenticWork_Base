@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# scripts/agent-flow.sh: `just sync-main`, `just start-task` and `just pick` (spec 0001 §4.3, §5, §8).
+# scripts/agent-flow.sh: `just sync-main`, `just start-task`, `just pick` and `just cleanup-merged`
+# (spec 0001 §4.3, §4.6, §5, §8).
 # Every test works in its own clone of a local bare origin; `gh` is the stub from stub-gh.bash.
 
 bats_require_minimum_version 1.5.0
@@ -777,6 +778,352 @@ assert_idle() {
 
 # --- recipes ---------------------------------------------------------------------
 
+# --- cleanup-merged --------------------------------------------------------------
+
+# main is protected, origin is GitHub (pushes land in $BARE), a token is there, and the Reviewer clone
+# is a clone of $R, as herdr-start makes it.
+cleanup_setup() {
+    export AGENTIC_WORK_CONTAINER=1 REVIEW_CLONE="${BATS_TEST_TMPDIR}/review"
+    git tag keep-me
+    git push -q origin keep-me
+    git remote set-url origin https://github.com/acme/widgets.git
+    stub_git_push_setup "${BARE}"
+    printf 'GH_TOKEN=tok-good\n' > .env
+}
+
+RULES='[{"type":"pull_request"},{"type":"non_fast_forward"},{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Completed tasks carry the approved tag"}]}}]'
+
+# work <branch>: a pushed branch with one commit in the worktree .worktrees/<last part of the name>.
+work() {
+    git worktree add -q -b "$1" "${R}/.worktrees/${1##*/}" main 2>/dev/null
+    printf '%s\n' "$1" > "${R}/.worktrees/${1##*/}/work.txt"
+    git -C "${R}/.worktrees/${1##*/}" add work.txt
+    git -C "${R}/.worktrees/${1##*/}" commit -q -m "work on $1"
+    "${STUB_GIT_REAL}" push -q "${BARE}" "$1"
+    git update-ref "refs/remotes/origin/$1" "$1"
+}
+
+# github <branch> [<state>:<sha>[:<base>[:fork]]]...: the PRs that GitHub has for a branch.
+github() {
+    local branch="$1" pr state sha base fork n=10 json="[]"
+    shift
+    for pr in "$@"; do
+        IFS=: read -r state sha base fork <<<"${pr}"
+        n=$((n + 1))
+        json="$(jq -c --arg s "${state}" --arg h "$(git rev-parse "${sha}")" --arg b "${base:-main}" --arg f "${fork:-}" --argjson n "${n}" \
+            '. + [{number: $n, state: $s, headRefOid: $h, baseRefName: $b, isCrossRepository: ($f == "fork")}]' <<<"${json}")"
+    done
+    stub_gh_respond "pr list *--head ${branch} *" "${json}"
+}
+
+# The rest of the API; call it after the branches exist on origin.
+github_api() {
+    local ref
+    while read -r ref; do
+        stub_gh_respond "api *git/matching-refs/${ref#refs/}" \
+            "$(git -C "${BARE}" for-each-ref --format='%(refname) %(objectname)' "${ref}*" | jq -Rnc '[inputs | split(" ") | {ref: .[0], object: {sha: .[1]}}]')"
+    done < <({ git -C "${BARE}" for-each-ref --format='%(refname)' refs/heads; git for-each-ref --format='%(refname)' refs/heads; } | sort -u)
+    stub_gh_respond 'api *git/matching-refs/*' '[]'
+    stub_gh_respond 'api *rules/branches/main*' "${RULES}"
+}
+
+has_branch() { git show-ref --verify --quiet "refs/heads/$1"; }
+has_remote() { git -C "${BARE}" show-ref --verify --quiet "refs/heads/$1"; }
+
+assert_gone() {
+    ! has_branch "$1" || fail "$1 still exists" "${output}"
+    ! has_remote "$1" || fail "$1 still exists on origin" "${output}"
+    [ ! -e "${R}/.worktrees/${1##*/}" ] || fail "the worktree of $1 still exists" "${output}"
+    ! git worktree list --porcelain | grep -qx "branch refs/heads/$1" || fail "$1 is still registered"
+}
+assert_kept() {
+    has_branch "$1" || fail "$1 was deleted" "${output}"
+    has_remote "$1" || fail "$1 was deleted on origin" "${output}"
+    [ -d "${R}/.worktrees/${1##*/}" ] || fail "the worktree of $1 was removed" "${output}"
+}
+# assert_line <removed|kept|skipped> <branch> <text>: a line of the summary.
+assert_line() { grep -E "^$1: +$2 " <<<"${output}" | grep -qF -- "$3" || fail "no line '$1: $2 ... $3'" "${output}"; }
+
+@test "cleanup-merged: removes the worktree, branch and remote branch of a merged PR, and nothing else" {
+    cleanup_setup
+    work task/t-1-one # squash-merged: main never contains its commits
+    work plan/p
+    work fix/f
+    work feature/mine
+    github task/t-1-one MERGED:task/t-1-one
+    github plan/p MERGED:plan/p
+    github fix/f MERGED:fix/f
+    github_api
+    main="$(git rev-parse main)"
+    run --separate-stderr flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    for b in task/t-1-one plan/p fix/f; do
+        assert_gone "${b}"
+        assert_line removed "${b}" "#11"
+    done
+    assert_kept feature/mine
+    [ "$(git rev-parse main)" = "${main}" ]
+    [ "$(git -C "${BARE}" rev-parse main)" = "${main}" ]
+    git rev-parse -q --verify refs/tags/keep-me && git -C "${BARE}" rev-parse -q --verify refs/tags/keep-me
+    run cat "${STUB_GIT_LOG}"
+    assert_output_lacks force
+    [ "$(wc -l <<<"${output}")" -eq 3 ]
+    run cat "${STUB_GH_LOG}"
+    assert_output_lacks feature/mine
+    run --separate-stderr flow cleanup-merged # nothing is left to do
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    [ "$(wc -l < "${STUB_GIT_LOG}")" -eq 3 ]
+}
+
+@test "cleanup-merged: a branch that is not at the merged head is skipped with a warning" {
+    cleanup_setup
+    work task/t-1-one # reused: has a commit the merged PR did not have
+    work task/t-2-two # behind: the PR got another commit elsewhere
+    github task/t-1-one MERGED:task/t-1-one~1
+    git commit-tree -p task/t-2-two -m more 'task/t-2-two^{tree}' > "${BATS_TEST_TMPDIR}/ahead"
+    github task/t-2-two "MERGED:$(cat "${BATS_TEST_TMPDIR}/ahead")"
+    github_api
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    for b in task/t-1-one task/t-2-two; do
+        assert_kept "${b}"
+        assert_line skipped "${b}" "WARNING"
+        assert_line skipped "${b}" "$(git rev-parse --short "${b}")"
+    done
+}
+
+@test "cleanup-merged: keeps branches whose PR is open, closed or missing, or merged elsewhere" {
+    cleanup_setup
+    for b in open closed none reopened fork stacked; do work "task/${b}"; done
+    github task/open OPEN:task/open
+    github task/closed CLOSED:task/closed
+    github task/none
+    github task/reopened MERGED:task/reopened OPEN:task/reopened
+    github task/fork MERGED:task/fork:main:fork
+    github task/stacked MERGED:task/stacked:task/open
+    github_api
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    for b in open closed none reopened fork stacked; do assert_kept "task/${b}"; done
+    assert_line kept task/open "#11 is open"
+    assert_line kept task/closed "closed without a merge"
+    assert_line kept task/none "no PR"
+    assert_line kept task/reopened "#12 is open"
+    assert_line kept task/fork "no PR"
+    assert_line kept task/stacked "task/open"
+    [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+@test "cleanup-merged: a merged PR counts even next to a closed one or an older merged one" {
+    cleanup_setup
+    work task/t-1-one
+    github task/t-1-one CLOSED:task/t-1-one MERGED:main MERGED:task/t-1-one
+    github_api
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_gone task/t-1-one
+    assert_line removed task/t-1-one "#13"
+}
+
+@test "cleanup-merged: keeps dirty and locked worktrees with their branches" {
+    cleanup_setup
+    for b in modified untracked locked; do
+        work "task/${b}"
+        github "task/${b}" "MERGED:task/${b}"
+    done
+    github_api
+    echo change >> .worktrees/modified/work.txt
+    echo new > .worktrees/untracked/new.txt
+    git worktree lock .worktrees/locked
+    run flow cleanup-merged
+    for b in modified untracked locked; do assert_kept "task/${b}"; done
+    assert_line kept task/modified "uncommitted"
+    assert_line kept task/untracked "uncommitted"
+    assert_line kept task/locked "locked"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    mv .worktrees/locked "${BATS_TEST_TMPDIR}/away" # for example on a drive that is not mounted
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    has_branch task/locked
+    assert_line kept task/locked "does not exist here"
+}
+
+@test "cleanup-merged: keeps the caller's own worktree, from any directory in it, and the main checkout's branch" {
+    cleanup_setup
+    work task/t-1-one
+    work task/t-1-one-more # the caller's; its path starts like the other one
+    work task/main-checkout
+    git worktree remove .worktrees/main-checkout
+    git switch -q task/main-checkout
+    for b in t-1-one t-1-one-more main-checkout; do github "task/${b}" "MERGED:task/${b}"; done
+    github_api
+    mkdir "${R}/.worktrees/t-1-one-more/ignored" && ln -s "${R}/.worktrees/t-1-one-more" "${BATS_TEST_TMPDIR}/link"
+    cd "${BATS_TEST_TMPDIR}/link/ignored"
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    cd "${R}"
+    assert_kept task/t-1-one-more
+    assert_line kept task/t-1-one-more "current directory"
+    assert_gone task/t-1-one
+    has_branch task/main-checkout && has_remote task/main-checkout
+    assert_line kept task/main-checkout "main checkout"
+}
+
+@test "cleanup-merged: a branch without a worktree, or whose worktree directory is gone, is removed" {
+    cleanup_setup
+    work task/none
+    work task/lost
+    git worktree remove .worktrees/none
+    mv .worktrees/lost "${BATS_TEST_TMPDIR}/moved"
+    for b in none lost; do github "task/${b}" "MERGED:task/${b}"; done
+    github_api
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_gone task/none
+    assert_gone task/lost
+}
+
+@test "cleanup-merged: a remote branch that is gone or has moved on is left alone" {
+    cleanup_setup
+    work task/gone
+    work task/moved
+    "${STUB_GIT_REAL}" push -q "${BARE}" :refs/heads/task/gone task/gone:refs/heads/task/gone-too "+main:refs/heads/task/moved"
+    for b in gone moved; do github "task/${b}" "MERGED:task/${b}"; done
+    github_api
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_gone task/gone
+    has_remote task/gone-too
+    has_remote task/moved
+    ! has_branch task/moved || fail "${output}"
+    assert_output_contains "$(git rev-parse --short main)"
+    [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+@test "cleanup-merged: remote branches are left to the host while main is not protected" {
+    cleanup_setup
+    work task/t-1-one
+    work plan/p
+    for b in task/t-1-one plan/p; do github "${b}" "MERGED:${b}"; done
+    stub_gh_respond 'api *rules/branches/main*' '[]'
+    github_api
+    run flow cleanup-merged
+    [ "${status}" -eq 3 ] || fail "${output}"
+    for b in task/t-1-one plan/p; do
+        has_remote "${b}" || fail "${b} was deleted on origin"
+        ! has_branch "${b}" || fail "${b} still exists"
+        [ "$(grep -c "^    git push origin --delete ${b}$" <<<"${output}")" -eq 1 ] || fail "${output}"
+    done
+    [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+@test "cleanup-merged: a failed remote deletion is an error with the command that is left" {
+    cleanup_setup
+    work task/t-1-one
+    github task/t-1-one MERGED:task/t-1-one
+    github_api
+    stub_git_push_reject 'remote: Internal Server Error'
+    run flow cleanup-merged
+    [ "${status}" -eq 1 ] || fail "${output}"
+    assert_output_contains "git push origin --delete task/t-1-one"
+    ! has_branch task/t-1-one || fail "${output}"
+}
+
+@test "cleanup-merged: an API failure stops it before anything is removed" {
+    cleanup_setup
+    work fix/first
+    work task/second
+    github fix/first MERGED:fix/first
+    stub_gh_respond --rc 1 --stderr "HTTP 502" 'pr list *--head task/second *'
+    github_api
+    run flow cleanup-merged
+    [ "${status}" -eq 1 ] || fail "${output}"
+    assert_kept fix/first
+    assert_kept task/second
+}
+
+@test "cleanup-merged: without a usable token removes only branches that origin/main contains" {
+    cleanup_setup
+    for b in merged squashed fresh; do work "task/${b}"; done
+    git worktree add -q -b task/started .worktrees/started main
+    git update-ref -d refs/remotes/origin/task/fresh
+    # A merge commit on origin/main, as last fetched. Local main is behind.
+    git update-ref refs/remotes/origin/main "$(git commit-tree -p main -p task/merged -m merge 'task/merged^{tree}')"
+    for mode in none rejected; do
+        : > "${STUB_GH_LOG}"
+        if [ "${mode}" = none ]; then
+            rm .env
+        else
+            printf 'GH_TOKEN=bad\n' > .env
+            stub_gh_respond --rc 1 --stderr "gh: Bad credentials (HTTP 401)" '*'
+            git worktree add -q -b task/merged .worktrees/merged refs/remotes/origin/task/merged 2>/dev/null
+        fi
+        run flow cleanup-merged
+        [ "${status}" -eq 3 ] || fail "${mode}: ${output}"
+        ! has_branch task/merged || fail "${mode}: ${output}"
+        [ ! -e .worktrees/merged ]
+        has_remote task/merged
+        assert_output_contains "    git push origin --delete task/merged"
+        assert_kept task/squashed
+        assert_line kept task/squashed "not contained in origin/main"
+        has_branch task/started && [ -d .worktrees/started ] # no commits yet, so nothing was merged
+        assert_line kept task/started "no commits of its own"
+        [ ! -s "${STUB_GIT_LOG}" ]
+        [ "${mode}" = rejected ] || [ ! -s "${STUB_GH_LOG}" ]
+    done
+    # Without a remote branch there is nothing for the host to do.
+    rm .env
+    git update-ref -d refs/remotes/origin/task/merged
+    git branch task/merged "$(git -C "${BARE}" rev-parse task/merged)"
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    ! has_branch task/merged || fail "${output}"
+}
+
+@test "cleanup-merged: prunes the Reviewer clone, but not the branch it has checked out" {
+    cleanup_setup
+    for b in merged current open; do
+        work "task/${b}"
+        github "task/${b}" "$([ "${b}" = open ] && echo OPEN || echo MERGED):task/${b}"
+    done
+    github_api
+    git clone -q "${R}" "${REVIEW_CLONE}"
+    git -C "${REVIEW_CLONE}" branch -q task/merged origin/task/merged
+    git -C "${REVIEW_CLONE}" branch -q task/open origin/task/open
+    git -C "${REVIEW_CLONE}" switch -q task/current
+    git -C "${REVIEW_CLONE}" branch -q --no-track local-only
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(git -C "${REVIEW_CLONE}" for-each-ref --format='%(refname:short)' refs/heads | paste -sd' ')" = "local-only main task/current task/open" ]
+    ! git -C "${REVIEW_CLONE}" rev-parse -q --verify refs/remotes/origin/task/merged || fail "${output}"
+    [[ "${output}" == *"${REVIEW_CLONE}"*"task/current"* ]] || fail "${output}"
+}
+
+@test "cleanup-merged: a missing Reviewer clone is fine, and one of another repository is not touched" {
+    cleanup_setup
+    default=/tmp/herdr-review/repo
+    REVIEW_CLONE='' run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "${default}"
+    git clone -q "${BARE}" "${REVIEW_CLONE}"
+    git -C "${REVIEW_CLONE}" branch -q --track stale origin/main
+    git -C "${REVIEW_CLONE}" config branch.stale.merge refs/heads/nope
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    git -C "${REVIEW_CLONE}" rev-parse -q --verify refs/heads/stale
+    assert_output_contains "not a clone of"
+}
+
+@test "cleanup-merged: refuses to run outside the container" {
+    cleanup_setup
+    work task/t-1-one
+    AGENTIC_WORK_CONTAINER='' run flow cleanup-merged
+    [ "${status}" -eq 1 ]
+    assert_output_contains "inside the devcontainer"
+    assert_kept task/t-1-one
+    [ ! -s "${STUB_GH_LOG}" ]
+}
+
 @test "just recipes: pass arguments, stdout and exit codes through" {
     command -v just >/dev/null || skip "just not installed"
     mkdir -p "${SEED}/scripts"
@@ -817,8 +1164,28 @@ assert_idle() {
     assert_pick t-1
 }
 
+@test "just cleanup-merged: works through the recipe and still recognises the caller's own worktree" {
+    command -v just >/dev/null || skip "just not installed"
+    mkdir -p scripts
+    cp "${REPO_ROOT}/justfile" .
+    cp "${REPO_ROOT}"/scripts/agent-*.sh scripts/
+    cleanup_setup
+    work task/t-1-one
+    github task/t-1-one MERGED:task/t-1-one
+    github_api
+    cd .worktrees/t-1-one
+    run just --justfile "${R}/justfile" --working-directory "${R}" cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_kept task/t-1-one
+    assert_line kept task/t-1-one "current directory"
+    cd "${R}"
+    run just cleanup-merged
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_gone task/t-1-one
+}
+
 @test "usage: unknown commands and missing arguments fail" {
-    for args in "" "nope" "start-task" "start-task --offline" "start-task t-1 main extra" "sync-main extra" "pick extra" "pick --offline extra"; do
+    for args in "" "nope" "start-task" "start-task --offline" "start-task t-1 main extra" "sync-main extra" "pick extra" "pick --offline extra" "cleanup-merged extra"; do
         # shellcheck disable=SC2086 # split on purpose
         run flow ${args}
         [ "${status}" -eq 1 ] || fail "'${args}': ${output}"

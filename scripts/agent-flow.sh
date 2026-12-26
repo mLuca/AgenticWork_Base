@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Task pick-up helpers for the agent recipes (spec 0001 §4.3; ADR-0012 Decisions 5 and 7).
-# Called by `just sync-main`, `just start-task` and `just pick`; works from any worktree of the repository.
+# Task pick-up and cleanup helpers for the agent recipes (spec 0001 §4.3; ADR-0012 Decisions 5 to 7).
+# Called by `just sync-main`, `just start-task`, `just pick` and `just cleanup-merged`; works from any
+# worktree of the repository.
 #
 #   agent-flow.sh sync-main               fetch origin and fast-forward local main (never commits)
 #   agent-flow.sh start-task [--offline] <id> [base]
 #                                         sync main, then create or reuse .worktrees/task-<id>
 #   agent-flow.sh pick [--offline]        sync main, then print the id of the next task an agent may take
+#   agent-flow.sh cleanup-merged          remove the branches of merged PRs with their worktrees
 #
-# The worktree path or task id is the only output on stdout; progress, reasons and git output go to stderr.
+# The worktree path, task id or cleanup summary is the only output on stdout; progress, reasons and git
+# output go to stderr.
 # Exit codes are the shared ones of agent-github.sh: 0 success, 1 error, 2 nothing to pick, 3 needs host.
 set -euo pipefail
 
@@ -340,6 +343,217 @@ cmd_pick() {
     idle "no eligible task"
 }
 
+# --- cleanup-merged --------------------------------------------------------------
+
+REMOVED=() KEPT=() SKIPPED=() # lines of the summary
+REMOTE=()                     # "<branch> <sha>" of removed branches that may still exist on origin
+
+# judge_with_github <repo> <branch> <sha>: print "<verdict><tab><reason>" from the PRs of the branch.
+# Forks are left out, because `--head` matches the bare branch name.
+judge_with_github() {
+    local json
+    json="$(agh_gh pr list -R "$1" --head "$2" --state all --limit 100 --json number,state,headRefOid,baseRefName,isCrossRepository)" || return
+    jq -r --arg sha "$3" '
+        map(select(.isCrossRepository == false)) | sort_by(-.number)
+        | map(select(.state == "MERGED")) as $merged
+        | map(select(.state == "OPEN"))[0] as $open
+        | ($merged | map(select(.baseRefName == "main"))) as $landed
+        | ($landed | map(select(.headRefOid == $sha))[0]) as $done
+        | if $open then ["kept", "PR #\($open.number) is open"]
+          elif $done then ["remove", "PR #\($done.number)"]
+          elif $landed != [] then ["skipped",
+            "WARNING: its tip \($sha[:7]) is not the head \($landed[0].headRefOid[:7]) of merged PR #\($landed[0].number); it may hold other work"]
+          elif $merged != [] then ["kept", "PR #\($merged[0].number) was merged into \($merged[0].baseRefName), not main"]
+          elif . != [] then ["kept", "PR #\(.[0].number) was closed without a merge"]
+          else ["kept", "it has no PR"] end
+        | @tsv' <<<"${json}" 2>/dev/null || die "unexpected answer from gh pr list."
+}
+
+# The same without a token (spec 0001 §4.6), from origin/main as last fetched.
+judge_by_ancestry() {
+    if ! git merge-base --is-ancestor "$2" refs/remotes/origin/main; then
+        printf 'kept\tnot contained in origin/main as last fetched; if its PR was squash-merged, delete it yourself\n'
+    # A merged tip is the second parent of a merge. One on the main line itself is a branch just started.
+    elif grep -qx "$2" <<<"$(git rev-list --first-parent refs/remotes/origin/main)"; then
+        printf 'kept\tit has no commits of its own yet\n'
+    else
+        printf 'remove\tcontained in origin/main\n'
+    fi
+}
+
+# remove_local <branch> <sha> <why> <caller's directory>: remove the worktree and the branch, never by force.
+remove_local() {
+    local branch="$1" sha="$2" wt err
+    wt="$(worktree_of "${branch}")"
+    if [ -n "${wt}" ]; then
+        if [ "${wt}" -ef "${PWD}" ]; then
+            KEPT+=("${branch} it is checked out in the main checkout; run git switch main there first")
+            return
+        elif [ ! -d "${wt}" ]; then
+            KEPT+=("${branch} its locked worktree ${wt} does not exist here")
+            return
+        elif [[ "$4/" == "$(cd "${wt}" && pwd -P)"/* ]]; then
+            KEPT+=("${branch} its worktree contains your current directory; run this again from ${PWD}")
+            return
+        elif [ -n "$(git -C "${wt}" status --porcelain --untracked-files=all)" ]; then
+            KEPT+=("${branch} ${wt} has uncommitted changes")
+            return
+        elif ! err="$(LC_ALL=C git worktree remove "${wt}" 2>&1)"; then
+            KEPT+=("${branch} git did not remove its worktree: $(paste -sd' ' <<<"${err}")")
+            return
+        fi
+    fi
+    # It could have moved since it was judged.
+    if [ "$(git rev-parse --verify --quiet "refs/heads/${branch}")" != "${sha}" ]; then
+        SKIPPED+=("${branch} WARNING: it changed during the cleanup")
+    elif ! err="$(LC_ALL=C git branch -D "${branch}" 2>&1)"; then
+        KEPT+=("${branch} git did not delete it: $(paste -sd' ' <<<"${err}")")
+    else
+        REMOVED+=("${branch} $3${wt:+, with ${wt}}")
+        REMOTE+=("${branch} ${sha}")
+    fi
+}
+
+# Delete the branches in REMOTE on origin where they still are at the same commit. Returns 1 or 3 when
+# something is left to do, after printing the commands for it.
+remove_remote() {
+    local repo="$1" entry branch sha json now rc=0 failed=0
+    local -a todo=() left=()
+    for entry in "${REMOTE[@]}"; do
+        read -r branch sha <<<"${entry}"
+        # Unlike git/ref/..., this answers [] when there is no such branch. It matches prefixes.
+        if json="$(agh_gh api "repos/${repo}/git/matching-refs/heads/${branch}")" \
+            && now="$(jq -r --arg ref "refs/heads/${branch}" '.[] | select(.ref == $ref) | .object.sha' <<<"${json}" 2>/dev/null)"; then
+            if [ "${now}" = "${sha}" ]; then
+                todo+=("${branch}")
+            elif [ -n "${now}" ]; then
+                info "WARNING: ${branch} is kept on origin, because it is now at ${now:0:7}, not at the merged ${sha:0:7}."
+            fi
+        else
+            info "WARNING: could not check whether ${branch} still exists on origin."
+            failed=1
+        fi
+    done
+    [ "${#todo[@]}" -gt 0 ] || return "${failed}"
+
+    left=("${todo[@]/#/git push origin --delete }")
+    agh_set_host_fallback cleanup-merged "${left[@]}"
+    agh_verify_main_rules || return
+    for branch in "${todo[@]}"; do
+        rc=0
+        agh_push --delete origin "${branch}" || rc=$?
+        [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || return "${rc}"
+        left=("${left[@]:1}")
+        agh_set_host_fallback cleanup-merged "${left[@]}"
+        if [ "${rc}" -ne 0 ]; then
+            info "Left to do: git push origin --delete ${branch}"
+            failed=1
+        fi
+    done
+    return "${failed}"
+}
+
+# Update the Reviewer's clone (scripts/herdr-start.sh) and delete its branches that are gone here.
+prune_review_clone() {
+    local clone="${REVIEW_CLONE:-/tmp/herdr-review/$(basename "${PWD}")}" origin branch track err
+    if [ ! -d "${clone}/.git" ]; then
+        info "No Reviewer clone at ${clone}."
+        return 0
+    fi
+    origin="$(git -C "${clone}" remote get-url origin 2>/dev/null)" || origin=""
+    # The clone's origin is a path on this machine, possibly of a linked worktree.
+    if [ ! -d "${origin}" ] || [ "$(cd "${origin}" && agh_main_root)" != "$(pwd -P)" ]; then
+        info "WARNING: ${clone} is not a clone of ${PWD}, so it is left alone."
+        return 0
+    fi
+    git -C "${clone}" fetch --prune --quiet origin >&2 || {
+        info "WARNING: could not update the Reviewer clone ${clone}."
+        return "${AGH_ERROR}"
+    }
+    while read -r branch track; do
+        [ "${track}" = "[gone]" ] || continue
+        if err="$(git -C "${clone}" branch -D "${branch}" 2>&1)"; then
+            info "Deleted ${branch} in the Reviewer clone."
+        else
+            info "WARNING: ${branch} stays in the Reviewer clone ${clone}: ${err}"
+        fi
+    done < <(git -C "${clone}" for-each-ref --format='%(refname:lstrip=2) %(upstream:track)' refs/heads)
+}
+
+# summary <word> [<branch> <text>]...
+summary() {
+    local word="$1" line
+    shift
+    for line in "$@"; do printf '%-9s%s — %s\n' "${word}:" "${line%% *}" "${line#* }"; done
+}
+
+cmd_cleanup_merged() {
+    [ "$#" -eq 0 ] || die "usage: agent-flow.sh cleanup-merged"
+    # On the host the worktrees' container paths do not exist, and `git worktree prune` would drop them all.
+    [ "${AGENTIC_WORK_CONTAINER:-}" = 1 ] || die "run this inside the devcontainer: worktrees are registered with paths that exist only there."
+    local caller root repo="" sha branch verdict why judged rc=0
+    local -a branches=() verdicts=() host=()
+    # `just` changes the directory, so its recipe passes the one it was called from.
+    caller="$(cd "${AGENT_CALLER_DIR:-${PWD}}" && pwd -P)"
+    root="$(agh_main_root)"
+    cd "${root}"
+
+    agh_set_host_fallback "ask GitHub for merged PRs" "gh pr list --state merged"
+    agh_load_token || rc=$?
+    if [ "${rc}" -eq 0 ]; then repo="$(agh_origin_repo)"; elif [ "${rc}" -ne "${AGH_NEEDS_HOST}" ]; then exit "${rc}"; fi
+
+    # Judge every branch before removing any, so that an API failure leaves everything as it was.
+    mapfile -t branches < <(git for-each-ref --format='%(objectname) %(refname:lstrip=2)' refs/heads/task/ refs/heads/plan/ refs/heads/fix/)
+    if [ "${rc}" -eq 0 ]; then
+        for judged in "${branches[@]}"; do
+            read -r sha branch <<<"${judged}"
+            why="$(judge_with_github "${repo}" "${branch}" "${sha}")" || rc=$?
+            [ "${rc}" -eq 0 ] || break
+            verdicts+=("${why}")
+        done
+        [ "${rc}" -eq 0 ] || [ "${rc}" -eq "${AGH_NEEDS_HOST}" ] || die "could not get the PRs of ${branch}, so nothing was removed."
+    fi
+    if [ "${rc}" -ne 0 ]; then
+        repo=""
+        verdicts=()
+        ref_exists refs/remotes/origin/main || die "origin/main is not known here. Run: just sync-main"
+        info "No usable GH_TOKEN: only branches contained in origin/main ($(git log -1 --format='%h, %cr' refs/remotes/origin/main)) are removed."
+        for judged in "${branches[@]}"; do
+            read -r sha branch <<<"${judged}"
+            verdicts+=("$(judge_by_ancestry "${branch}" "${sha}")")
+        done
+    fi
+
+    git worktree prune --verbose >&2 # first: a branch counts as checked out in a worktree that is gone
+    for judged in "${!branches[@]}"; do
+        read -r sha branch <<<"${branches[judged]}"
+        IFS=$'\t' read -r verdict why <<<"${verdicts[judged]}"
+        case "${verdict}" in
+            remove) remove_local "${branch}" "${sha}" "${why}" "${caller}" ;;
+            skipped) SKIPPED+=("${branch} ${why}") ;;
+            *) KEPT+=("${branch} ${why}") ;;
+        esac
+    done
+
+    rc=0
+    if [ -n "${repo}" ]; then
+        remove_remote "${repo}" || rc=$?
+    else
+        for judged in "${REMOTE[@]}"; do
+            read -r branch sha <<<"${judged}"
+            [ "$(git rev-parse --verify --quiet "refs/remotes/origin/${branch}")" != "${sha}" ] || host+=("git push origin --delete ${branch}")
+        done
+        [ "${#host[@]}" -eq 0 ] || (agh_tier0 cleanup-merged "branches that may still exist on GitHub" "${host[@]}") || rc=$?
+    fi
+    prune_review_clone || [ "${rc}" -ne 0 ] || rc="${AGH_ERROR}"
+
+    summary removed "${REMOVED[@]}"
+    summary kept "${KEPT[@]}"
+    summary skipped "${SKIPPED[@]}"
+    [ "${#branches[@]}" -gt 0 ] || info "No task/*, plan/* or fix/* branches."
+    return "${rc}"
+}
+
 main() {
     local cmd="${1:-}"
     [ "$#" -eq 0 ] || shift
@@ -347,7 +561,8 @@ main() {
         sync-main) cmd_sync_main "$@" ;;
         start-task) cmd_start_task "$@" ;;
         pick) cmd_pick "$@" ;;
-        *) die "usage: agent-flow.sh <sync-main|start-task [--offline] <id> [<base>]|pick [--offline]>" ;;
+        cleanup-merged) cmd_cleanup_merged "$@" ;;
+        *) die "usage: agent-flow.sh <sync-main|start-task [--offline] <id> [<base>]|pick [--offline]|cleanup-merged>" ;;
     esac
 }
 
