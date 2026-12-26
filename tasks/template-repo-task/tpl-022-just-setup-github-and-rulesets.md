@@ -1,7 +1,7 @@
 ---
 id: "tpl-022"
 title: "Add just setup-github and tracked ruleset definitions; init-project deletes the template-only ones"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-016"]
 touches:
@@ -12,12 +12,13 @@ touches:
   - "template.just"
   - "justfile"
   - "tasks/001-configure-project-toolchain.md"
-tags: ["template-maintenance", "agent-prs", "github"]
+tags: ["template-maintenance", "agent-prs", "github", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/setup-github.bats tests/init-project.bats"
+completed_at: 2026-12-26
 ---
 
 # `just setup-github` and Tracked Rulesets
