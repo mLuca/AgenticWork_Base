@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
 # scripts/task-workflow.sh: ADR-0006 lifecycle helpers (handoff, verdict, record-verdict,
-# check-approvals, active). Uses the real `taskmd`; only the verification gate (`just`) is stubbed.
+# check-approvals, active, reopen). Uses the real `taskmd`; only the verification gate (`just`) is stubbed.
+
+bats_require_minimum_version 1.5.0
 
 setup() {
     load test_helper
@@ -569,4 +571,233 @@ tw_no_ident() {
     printf '%s\n' "${output}" | grep -Eq '^task/empty +- +\(no task state committed\)' || fail "${output}"
     [ -z "$(git status --porcelain)" ]
     [ "$(git branch --show-current)" = "main" ]
+}
+
+# ---------------------------------------------------------------------------------------------
+# reopen (spec 0001 §4.3; GitHub is the stub of stub-gh.bash, pushes land in a local bare repository)
+# ---------------------------------------------------------------------------------------------
+
+PR=https://github.com/acme/widgets/pull/7
+
+# published <round>: t-1 was approved in that round, completed and published. Then stub GitHub.
+published() {
+    advance_to_round "$1" 2>/dev/null
+    verdict t-1 approve "$1" "ok" >/dev/null 2>&1
+    tw record-verdict t-1 complete 2>/dev/null
+    load stub-gh
+    stub_gh_setup
+    unset GH_TOKEN GITHUB_TOKEN GIT_ASKPASS SSH_ASKPASS
+    BARE="${BATS_TEST_TMPDIR}/remote.git"
+    git init -q --bare -b main "${BARE}"
+    git push -q "${BARE}" main task/t-1-one
+    git remote add origin https://github.com/acme/widgets.git
+    stub_git_push_setup "${BARE}"
+    printf '.env\n' >> .git/info/exclude
+    printf 'GH_TOKEN=tok-re\n' > .env
+    HEAD0="$(git rev-parse HEAD)"
+}
+
+# github <isDraft>: every GitHub call works and the branch has an open PR.
+github() {
+    stub_gh_respond 'api *rules/branches/main*' '[{"type":"pull_request"},{"type":"non_fast_forward"},{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Completed tasks carry the approved tag"}]}}]'
+    stub_gh_respond 'pr list *' "[{\"url\":\"https://github.com/acme/widgets/pull/99\",\"isDraft\":false,\"isCrossRepository\":true},{\"url\":\"${PR}\",\"isDraft\":$1,\"isCrossRepository\":false}]"
+    stub_gh_respond 'pr ready *'
+    stub_gh_respond 'pr comment *'
+}
+
+remote_tip() { git -C "${BARE}" rev-parse refs/heads/task/t-1-one; }
+
+# assert_reopened <status>: one new commit with only tasks/, the new status, and no approved tag.
+assert_reopened() {
+    [ "$(git rev-parse HEAD~1)" = "${HEAD0}" ] || fail "expected exactly one new commit"
+    [ "$(git show --name-only --format= HEAD | cut -d/ -f1 | sort -u)" = tasks ]
+    [ -z "$(git status --porcelain)" ]
+    [ "$(fm "${T1}" status)" = "$1" ] || fail "status: $(fm "${T1}" status)"
+    [[ "$(fm "${T1}" tags)" != *approved* ]] || fail "still approved"
+}
+
+@test "reopen: rounds 1 and 2 go back to in-progress and the PR back to a draft" {
+    published 1
+    github false
+    out="$(tw reopen t-1 "CI red: https://github.com/acme/widgets/actions/runs/100" 2>/dev/null)"
+    [ "${out}" = "[TASK:REOPENED] task=t-1 next_round=2" ] || fail "${out}"
+    assert_reopened in-progress
+    grep -q "Round 1/3.*CI red: https://github.com/acme/widgets/actions/runs/100" "${WL1}"
+    grep -q "pr ready ${PR} .*--undo" "${STUB_GH_LOG}"
+    [ "$(remote_tip)" = "${HEAD0}" ]   # nothing is pushed until the next publish
+    # The loop goes on: round 2 can be handed off, approved, completed and reopened again.
+    tw handoff t-1 2 >/dev/null 2>&1
+    verdict t-1 approve 2 "ok" >/dev/null 2>&1
+    tw record-verdict t-1 complete 2>/dev/null
+    out="$(tw reopen t-1 "human asked for X" 2>/dev/null)"
+    [ "${out}" = "[TASK:REOPENED] task=t-1 next_round=3" ] || fail "${out}"
+}
+
+@test "reopen: a draft PR, or none, needs no change on GitHub" {
+    published 1
+    github true
+    run tw reopen t-1 "conflict"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    run grep 'pr ready' "${STUB_GH_LOG}"
+    [ "${status}" -ne 0 ]
+    git reset -q --hard "${HEAD0}"
+    stub_gh_reset
+    stub_gh_respond 'pr list *' '[]'
+    run tw reopen t-1 "conflict"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_reopened in-progress
+}
+
+@test "reopen: after round 3 the task is blocked, pushed, drafted and commented" {
+    published 3
+    github false
+    out="$(tw reopen t-1 "still red, it's stuck" 2>/dev/null)"
+    [[ "${out}" == "[ESCALATE:BLOCKED] task=t-1 branch=task/t-1-one round=3/3 "* ]] || fail "${out}"
+    [ "$(wc -l <<<"${out}")" -eq 1 ]
+    assert_reopened blocked
+    [ "$(remote_tip)" = "$(git rev-parse HEAD)" ]
+    run cat "${STUB_GIT_LOG}"
+    assert_output_lacks "force"
+    run cat "${STUB_GH_LOG}"
+    assert_output_contains "pr ready ${PR} -R acme/widgets --undo"
+    assert_output_contains "pr comment ${PR} -R acme/widgets --body"
+    assert_output_contains "still red, it's stuck"
+}
+
+@test "reopen: a failed push after round 3 keeps the commit, prints the host commands and exits 3" {
+    published 3
+    for why in token workflow rules other; do
+        git reset -q --hard "${HEAD0}"
+        stub_gh_reset
+        rm -f "${STUB_GIT_REJECT}"
+        printf 'GH_TOKEN=tok-re\n' > .env
+        [ "${why}" = rules ] || github false
+        case "${why}" in
+            token) rm .env ;;
+            workflow) stub_git_push_reject 'refusing to allow a Personal Access Token to create or update workflow `x` without `workflow` scope' ;;
+            rules) stub_gh_respond 'api *' '[]' ;;
+            other) stub_git_push_reject 'remote: Internal Server Error' ;;
+        esac
+        run --separate-stderr tw reopen t-1 "it's stuck"
+        [ "${status}" -eq 3 ] || fail "${why}: exit ${status}" "${stderr}"
+        [[ "${output}" == "[ESCALATE:BLOCKED]"* ]] || fail "${why}: ${output}"
+        output="${stderr}"
+        [ "$(grep -c '^    git push origin task/t-1-one$' <<<"${output}")" -eq 1 ] || fail "${why}: ${output}"
+        assert_output_contains "    gh pr ready task/t-1-one --undo"
+        assert_output_contains "    gh pr comment task/t-1-one --body '"
+        assert_output_contains "it'\\''s stuck'"
+        assert_reopened blocked
+        [ "$(remote_tip)" = "${HEAD0}" ]
+        run grep -E 'pr (ready|comment)' "${STUB_GH_LOG}"
+        [ "${status}" -ne 0 ] || fail "${why}: ${output}"
+    done
+}
+
+@test "reopen: without a token the state changes and the GitHub step is left to the host" {
+    published 1
+    rm .env
+    run --separate-stderr tw reopen t-1 "conflict"
+    [ "${status}" -eq 3 ]
+    [ "${output}" = "[TASK:REOPENED] task=t-1 next_round=2" ]
+    [[ "${stderr}" == *"    gh pr ready task/t-1-one --undo"* && "${stderr}" != *"git push"* ]] || fail "${stderr}"
+    assert_reopened in-progress
+    [ ! -s "${STUB_GH_LOG}" ]
+}
+
+@test "reopen: a GitHub error after the commit is reported with what is left to do" {
+    published 1
+    stub_gh_respond --rc 1 --stderr "HTTP 502" 'pr list *'
+    run --separate-stderr tw reopen t-1 "conflict"
+    [ "${status}" -eq 1 ]
+    [ "${output}" = "[TASK:REOPENED] task=t-1 next_round=2" ]
+    [[ "${stderr}" == *"gh pr ready task/t-1-one --undo"* ]] || fail "${stderr}"
+    assert_reopened in-progress
+}
+
+@test "reopen: a rejected token exits 3 and prints what is left once" {
+    published 3
+    for call in 'pr list' 'pr ready' 'pr comment'; do
+        git reset -q --hard "${HEAD0}"
+        git push -q -f "${BARE}" task/t-1-one
+        stub_gh_reset
+        stub_gh_respond --rc 1 --stderr "gh: Bad credentials (HTTP 401)" "${call} *"
+        github false
+        run --separate-stderr tw reopen t-1 "stuck"
+        [ "${status}" -eq 3 ] || fail "${call}: exit ${status}" "${stderr}"
+        [[ "${output}" == "[ESCALATE:BLOCKED]"* ]] || fail "${call}: ${output}"
+        [ "$(remote_tip)" = "$(git rev-parse HEAD)" ]
+        undo=1
+        [ "${call}" != 'pr comment' ] || undo=0
+        [ "$(grep -c '^    gh pr ready' <<<"${stderr}")" -eq "${undo}" ] || fail "${call}: ${stderr}"
+        [ "$(grep -c '^    gh pr comment' <<<"${stderr}")" -eq 1 ] || fail "${call}: ${stderr}"
+        [[ "${stderr}" != *"    git push"* ]] || fail "${call}: ${stderr}"
+    done
+}
+
+@test "reopen: refuses during a merge or with uncommitted task state, and changes nothing" {
+    published 1
+    github false
+    printf 'by hand\n' >> "${T1}"
+    run tw reopen t-1 "x"
+    [ "${status}" -eq 1 ]
+    assert_output_contains "uncommitted changes"
+    git checkout -q -- tasks
+    git switch -q -c other main && printf 'z\n' > src/z.txt && commit_all "other"
+    git switch -q task/t-1-one && git merge -q --no-commit --no-ff other >/dev/null 2>&1
+    run tw reopen t-1 "x"
+    [ "${status}" -eq 1 ]
+    assert_output_contains "merge is in progress"
+    [ "$(fm "${T1}" status)" = completed ]
+    [ ! -s "${STUB_GH_LOG}" ]
+}
+
+@test "reopen: without a git identity nothing changes" {
+    published 1
+    github false
+    before="$(cat "${T1}" "${WL1}")"
+    run tw_no_ident -- reopen t-1 "conflict"
+    [ "${status}" -eq 1 ]
+    assert_output_contains "no git identity"
+    [ "$(cat "${T1}" "${WL1}")" = "${before}" ]
+    [ "$(git rev-parse HEAD)" = "${HEAD0}" ]
+    [ ! -s "${STUB_GH_LOG}" ]
+}
+
+@test "reopen: refuses main, foreign branches, unpublished states and an empty reason" {
+    run tw reopen t-1 "x"
+    [ "${status}" -eq 1 ]
+    assert_output_contains "refusing to commit task state on 'main'"
+    claim
+    run tw reopen t-1 "x"
+    [ "${status}" -eq 1 ]
+    assert_output_contains "is 'in-progress'"
+    # Completed by hand: there is no round to continue from.
+    sed -i 's/^status: .*/status: completed/' "${T1}" && commit_all "by hand"
+    run tw reopen t-1 "x"
+    [ "${status}" -eq 1 ]
+    assert_output_contains "no handoff"
+    for args in "t-1" "" "t-1 a b"; do
+        # shellcheck disable=SC2086 # split on purpose
+        run tw reopen ${args}
+        [ "${status}" -eq 1 ] || fail "'${args}'"
+    done
+    run tw reopen t-1 "  "
+    [ "${status}" -eq 1 ]
+    git switch -q -c task/t-2-other
+    run tw reopen t-1 "x"
+    [ "${status}" -eq 1 ]
+    assert_output_contains "not a branch of task t-1"
+}
+
+@test "reopen: the reason cannot pass for a worklog entry of another round" {
+    published 1
+    github true
+    run tw reopen t-1 "$(printf 'see:\nWorker (Round 2/3): x\nWorker (Round 3/3): y')"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "next_round=2"
+    tw handoff t-1 2 >/dev/null 2>&1
+    verdict t-1 approve 2 "ok" >/dev/null 2>&1
+    tw record-verdict t-1 complete 2>/dev/null
+    run tw reopen t-1 "again"
+    assert_output_contains "next_round=3"
 }

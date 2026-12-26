@@ -106,6 +106,10 @@ verdict id kind round summary:
 record-verdict id mode="":
     @bash ./scripts/task-workflow.sh record-verdict {{quote(id)}} {{quote(mode)}}
 
+# Worker: take a published task back for the next round (red CI, conflict, change request), or block it after round 3
+reopen id reason:
+    @bash ./scripts/task-workflow.sh reopen {{quote(id)}} {{quote(reason)}}
+
 # Fail if a task became `completed` since <base> without the `approved` tag (CI runs this on every PR)
 check-task-approvals base="origin/main":
     @bash ./scripts/task-workflow.sh check-approvals {{quote(base)}}
@@ -137,6 +141,10 @@ pick offline="":
 # Verify main's rules, run the gate, push the branch, open or refresh its draft PR; prints [PR:OPENED] (id: only for tasks)
 publish id="":
     @bash ./scripts/agent-pr.sh publish {{ if id == "" { "" } else { quote(id) } }}
+
+# Watch the CI of the pushed HEAD (default 50 minutes) and mark the PR ready on green; prints [CI:...] or [PR:CONFLICT]
+pr-status id="" minutes="":
+    @bash ./scripts/agent-pr.sh pr-status {{quote(id)}} {{quote(minutes)}}
 
 # Close PR <pr>, which the task file must name, with a comment pointing at the task's own PR
 close-superseded id pr:
