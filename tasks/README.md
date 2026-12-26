@@ -7,7 +7,7 @@ Each file in this directory represents one atomic, testable task tracked in Git.
 ```bash
 taskmd list                               # Show all tasks
 taskmd status                             # Show currently in-progress tasks
-taskmd next                               # Recommend the next unblocked pending task (Captain only, on an up-to-date main)
+taskmd next                               # Show the next unblocked pending tasks (to take one, use just pick)
 taskmd next-id                            # Print the next available task ID (Captain only)
 taskmd tracks                             # Compute conflict-free parallel tracks (uses dependencies + touches)
 taskmd graph --format ascii               # Visualize dependency graph
@@ -19,7 +19,7 @@ taskmd validate                           # Validate frontmatter schema across a
 taskmd web start                          # Launch local Kanban/graph UI on http://localhost:8080
 ```
 
-In `AgenticWork_Base` itself, dispatch with `just next-template` / `just tracks-template` instead: derived-project task `001` stays `pending` there and would always come first.
+In `AgenticWork_Base` itself, use `just next-template` / `just tracks-template` instead: derived-project task `001` stays `pending` there and would always come first. `just pick` skips it by itself.
 
 ## Lifecycle Recipes (ADR-0006)
 
@@ -29,22 +29,40 @@ just handoff <id> <round> ["<note>"]                     # Worker: gate, in-revi
 WORKER_TREE=<tree> just verdict <id> <approve|changes|block> <round> "<summary>"
                                                          # Reviewer: write the verdict into the Worker's tree (never commits)
 just record-verdict <id> [complete]                      # Worker: commit the verdict; `complete` sets completed on approval
+just reopen <id> "<reason>"                               # Worker: published task back for the next round, or blocked after Round 3
 just check-task-approvals [base]                         # CI guard: no task becomes completed without the approved tag
 ```
+
+## Git and GitHub Recipes (ADR-0012)
+
+```bash
+# From the main checkout
+just cleanup-merged                      # Remove worktrees and branches of merged PRs (inside the container only)
+just pick                                # Sync main and print the next task an agent may take (exit 2: none, with the reason)
+just start-task <id> [<base>]            # Sync main, then create or reuse .worktrees/task-<id>
+just sync-main                           # Only fetch and fast-forward main
+
+# From the branch's worktree
+just publish [<id>]                      # Gate, push, open or refresh the draft PR (no id for plan/* and fix/*)
+just pr-status [<id>] [<minutes>]        # Wait for CI; marks the PR ready on green
+just close-superseded <id> <pr>          # Close a PR the task file names as replaced
+```
+
+Exit codes: 0 success, 1 error, 2 nothing to do or waiting for the human, 3 the human must run the printed commands on the host. Exit 3 is normal without a GitHub token (Tier 0, see `.env.example`). In a private repository without a token, the human runs `git pull --ff-only` on the host and the agents add `--offline` to `pick` and `start-task`.
 
 ## Task State & Worklogs
 
 * **`main` holds only `pending` and `completed`.** In-flight state (`in-progress`, `in-review`, `approved`, `blocked`) lives on `task/<id>-<slug>` branches. `just active` reads it from each branch with `git show`, so commit the claim as soon as you set `in-progress`.
-* **Nobody commits to local `main`.** Planning and follow-up promotion go on `plan/<slug>` branches and land via PR, so the host's `git pull --ff-only` after each merge never diverges.
+* **Nobody commits to local `main`.** Planning and follow-up promotion go on `plan/<slug>` branches and land via PR, so `just sync-main` (or the host's `git pull --ff-only`) can always fast-forward.
 * **Only the Captain creates task files and IDs.** Workers record out-of-scope discoveries as `FOLLOW-UP: <description>` worklog entries; when the Captain promotes one, it logs `PROMOTED: <description> -> <new-id>` in the source worklog.
-* **The Worker's tree owns task state during review.** The Reviewer writes its verdict there with `just verdict` (`taskmd -d <worker-tree>/tasks ...`) and never commits in it; the Worker commits each handoff and verdict with `just handoff` / `just record-verdict`. Worklog entries live in `tasks/.worklogs/` (untracked until `git add tasks/`), which the recipes stage with the task file.
+* **Every Worker has its own worktree** (`.worktrees/task-<id>`, from `just start-task`), also when it works alone. **That tree owns task state during review.** The Reviewer writes its verdict there with `just verdict` (`taskmd -d <worker-tree>/tasks ...`) and never commits in it; the Worker commits each handoff and verdict with `just handoff` / `just record-verdict`. Worklog entries live in `tasks/.worklogs/` (untracked until `git add tasks/`), which the recipes stage with the task file.
 
 ## Status Lifecycle
 
-`pending` → `in-progress` (Worker claimed on its branch) → `in-review` (`just handoff`: gate passed, handed off) → `in-review` + tag `approved` (Reviewer approved) → `completed` + tag `approved` (`just record-verdict <id> complete`, the branch's final commit). Merging the PR makes it `completed` on `main` at that moment, so dependents stay blocked until then. `changes` verdicts return the task to `in-progress`; the 3-round circuit breaker (or an external blocker) sets `blocked`.
+`pending` → `in-progress` (Worker claimed on its branch) → `in-review` (`just handoff`: gate passed, handed off) → `in-review` + tag `approved` (Reviewer approved) → `completed` + tag `approved` (`just record-verdict <id> complete`, the branch's final commit) → `just publish` and `just pr-status` (draft PR, ready on green CI). Only the human merges. Merging the PR makes it `completed` on `main` at that moment, so dependents stay blocked until then. `changes` verdicts return the task to `in-progress`, and so does `just reopen` after red CI, a conflict or a change request on the PR; the 3-round circuit breaker (or an external blocker) sets `blocked`.
 
 CI rejects any change that sets `completed` without the `approved` tag. Human-gate tasks (tagged `human` before the change, e.g. "build and tag the base image") have no Reviewer and are exempt.
 
 ## Fast Lane
 
-A small fix or chore the human requests directly (no spec, no ADR or `docs/architecture.md` impact, no new dependency, one focused diff of roughly under 30 minutes) needs **no task file**: it goes on a `fix/<slug>` branch whose PR references the request. It still needs a failing test first where behavior changes, a fresh passing gate, and one review round; blocking findings move it to the full flow with a task file.
+A small fix or chore the human requests directly (no spec, no ADR or `docs/architecture.md` impact, no new dependency, one focused diff of roughly under 30 minutes) needs **no task file**: it goes on a `fix/<slug>` branch in its own worktree, published with `just publish`. Its first commit subject names the request, because it becomes the PR title. It still needs a failing test first where behavior changes, a fresh passing gate, and one review round; blocking findings move it to the full flow with a task file.

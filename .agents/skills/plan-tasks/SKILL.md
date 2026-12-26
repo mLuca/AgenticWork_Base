@@ -14,10 +14,10 @@ Turn an approved spec (`docs/specs/NNNN-<slug>.md`) into atomic, testable Markdo
 1. Never plan tasks without an approved spec (or an explicit human request for a standalone fix/chore too large for the Fast Lane).
 2. Do NOT start implementing tasks until `taskmd validate` passes, the human approves the task breakdown, and the `plan/<slug>` PR is merged.
 3. Only the **Captain** (the human or a dedicated captain pane) runs this skill and allocates task IDs (ADR-0006). Workers never create task files; they log `FOLLOW-UP:` entries instead.
-4. Never commit to local `main`: task files and promotions go on a `plan/<slug>` branch and land via PR.
+4. Never commit to local `main`: task files and promotions go on a `plan/<slug>` branch, published with `just publish`. Only the human merges it.
 </HARD-GATE>
 
-Small fixes that fit the **Fast Lane** (requested directly by the human, no spec, no ADR or `docs/architecture.md` impact, no new dependency, roughly under 30 minutes) need no task file: they go on a `fix/<slug>` branch (see `AGENTS.md` §3).
+Small fixes that fit the **Fast Lane** (requested directly by the human, no spec, no ADR or `docs/architecture.md` impact, no new dependency, roughly under 30 minutes) need no task file: they go on a `fix/<slug>` branch in its own worktree, published with `just publish` (see `AGENTS.md` §3).
 
 ## Task Granularity Guidelines
 
@@ -28,7 +28,8 @@ Small fixes that fit the **Fast Lane** (requested directly by the human, no spec
 ## Procedure
 
 1. **Start from a fresh `main` on a plan branch:**
-   * Confirm local `main` matches `origin/main` (the human runs `git pull --ff-only` on the host after each merge), then `git switch -c plan/<slug> main`.
+   * From the main checkout: `just sync-main`, then `git worktree add .worktrees/plan-<slug> -b plan/<slug> main` and work there. The main checkout stays on `main`, because it is also the human's working copy.
+   * If `sync-main` exits 3 (private repository without a token), ask the human to run `git pull --ff-only` on the host first.
 2. **Inspect existing backlog:**
    * Run `taskmd list` and `taskmd next-id` to see pending work and get the next available task ID. In-flight work is not on `main`: check `just active` so you do not plan over a task that is already being worked on.
    * Read the target spec in `docs/specs/` and `docs/architecture.md`.
@@ -56,12 +57,15 @@ Small fixes that fit the **Fast Lane** (requested directly by the human, no spec
      * **Acceptance Criteria:** concrete, testable checkboxes
      * **Verification:** exact commands to run (`just check`, or `just check-template` in `AgenticWork_Base`, + any targeted test command), ideally mirrored in a `verify:` frontmatter block so `taskmd verify <id>` can run them
    * Do **not** add a `## Worklog` section: with `worklogs: true` in `.taskmd.yaml`, `taskmd worklog` stores Worker and Reviewer entries in `tasks/.worklogs/<id>.md`. Commit that directory together with the task file.
-   * Tasks a human performs alone (no Reviewer, e.g. building and tagging an image) carry the tag `human` from the start: CI exempts them from the `approved`-tag rule only if `human` was already on `main` before they are completed.
+   * If a task **replaces an existing PR** (for example a Dependabot PR), name that PR in the task body as `#<number>`: `just close-superseded <id> <pr>` closes only PRs the task file names.
+   * If a task must **start from another branch than `main`** (for example a Dependabot branch), name it and give the exact command: `just start-task <id> origin/<branch>`.
+   * Tasks a human performs alone (no Reviewer, e.g. building and tagging an image) carry the tag `human` from the start: CI exempts them from the `approved`-tag rule only if `human` was already on `main` before they are completed. `just pick` never hands them to an agent.
 5. **Validate & inspect tracks:**
    * Run `taskmd validate` and fix any schema errors.
    * Run `taskmd graph --format ascii` and `taskmd tracks` (`just tracks-template` in `AgenticWork_Base`) to verify the dependency graph and identify safe parallel tracks.
 6. **Commit and open the PR:**
-   * Commit `tasks/` on `plan/<slug>` and push it for a PR. Nothing is dispatched until the human merges it and pulls `main` (`git pull --ff-only`).
+   * Commit `tasks/` on `plan/<slug>`, then run `just publish` (no id) and `just pr-status` in the worktree. On `[CI:RED]` or `[PR:CONFLICT]`, fix it, commit and run both again; `just reopen` is only for tasks. Exit 3 means the human has to run the printed commands on the host.
+   * Nothing is dispatched until the human merges the PR. `just pick` and `just start-task` sync `main` afterwards, and `just cleanup-merged` removes the plan branch.
 7. **Human Gate 1b:**
    * Present the task list, dependency graph, and `taskmd tracks` output to the human for approval before launching Worker agents.
 
@@ -71,4 +75,4 @@ Workers log out-of-scope discoveries as `FOLLOW-UP: <description>` in their task
 1. Find unpromoted entries: `grep -rn "FOLLOW-UP:" tasks/ --include='*.md'`, minus those that already have a matching `PROMOTED:` line in the same worklog.
 2. Create each new task with `taskmd next-id` as above.
 3. Log the promotion in the **source** worklog so it is never promoted twice: `taskmd worklog <source-id> --add "PROMOTED: <description> -> <new-id>"`.
-4. Commit and merge via PR like any other plan.
+4. Commit and publish it like any other plan (step 6).

@@ -2,42 +2,55 @@
 name: work-task
 description: >-
   Use when acting as a Worker agent executing a driangle/taskmd task from tasks/.
-  Guides claiming an assigned task from a fresh main, TDD implementation, the
-  just handoff / just record-verdict lifecycle recipes, FOLLOW-UP logging, and
-  Herdr handoff to a Reviewer pane. Replaces Superpowers executing-plans for
-  this repository.
+  Guides picking or claiming a task in its own worktree, TDD implementation, the
+  just handoff / just record-verdict lifecycle recipes, FOLLOW-UP logging, Herdr
+  handoff to a Reviewer pane, and publishing the approved branch as a PR with
+  green CI. Replaces Superpowers executing-plans for this repository.
 ---
 
 # Execute a `taskmd` Task (Worker Role)
 
-Use this skill when implementing a task from `tasks/`. Compose it with the global Superpowers craft skills (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`, `using-git-worktrees`). The lifecycle follows ADR-0006: `main` only holds `pending` and `completed` tasks, and every state change in between happens on your task branch.
+Use this skill when implementing a task from `tasks/`. Compose it with the global Superpowers craft skills (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`). The lifecycle follows ADR-0006 and ADR-0012: `main` only holds `pending` and `completed` tasks, every state change in between happens on your task branch, you publish the approved branch yourself, and only the human merges.
 
 <HARD-GATE>
-1. Never commit to local `main`. Always work on a `task/<id>-<slug>` branch (or an isolated git worktree when running in parallel).
+1. Never commit to local `main`. Always work in the task's own worktree on a `task/<id>-<slug>` branch, both created by `just start-task`, even when you are the only Worker.
 2. Never hand off without a fresh passing gate: `just handoff` runs it for you (`just check`, or `just check-template` in `AgenticWork_Base`) and refuses on failure.
 3. Never expand scope silently and never create task files yourself: record unrelated bugs/ideas as `FOLLOW-UP: <description>` worklog entries for the Captain.
 4. Only set `completed` through `just record-verdict <id> complete` after `[REVIEW:APPROVED]`.
+5. Only the recipes push and call GitHub. Never run `git push` or `gh` yourself, never read `.env`, and never merge a PR.
 </HARD-GATE>
+
+## Exit Codes of the Git and GitHub Recipes
+
+| Code | Meaning | What you do |
+| :--- | :--- | :--- |
+| 0 | Success | Continue |
+| 1 | Error, or red CI, a conflict or a timeout from `pr-status` | Read the message and the envelope |
+| 2 | Nothing to do, or waiting for the human (`pick`) | Stop and report the reason |
+| 3 | Needs the host: no usable token (Tier 0), `main` not verifiably protected, or a push that changes `.github/workflows/` | Give the human the printed commands and wait. Do not work around it |
 
 ## Procedure
 
-### 1. Get an Assignment and a Fresh `main`
-* Work on the task ID the **Captain** assigned you. Only a single standalone Worker may pick its own task, and only from an up-to-date `main` (`taskmd next`; in `AgenticWork_Base` use `just next-template`, never plain `taskmd next`, which recommends derived-project task `001`).
-* Check `main` freshness before branching:
-  ```bash
-  git fetch origin main && git rev-list --count main..origin/main   # must print 0 (fast-forward main first if not)
-  ```
-  In Tier 0 (no container `GH_TOKEN`) the fetch may fail: say so, and ask the human to confirm they ran `git pull --ff-only` on the host after the last merge before you branch.
+### 1. Get a Task and a Worktree
+Run these from the **main checkout**, not from an old task worktree:
+```bash
+just cleanup-merged        # removes what was merged since; keeps anything dirty, unmerged or in use
+just pick                  # only without an assigned ID: prints the next task ID, or exits 2 with the reason
+just start-task <id>       # syncs main, creates or reuses .worktrees/task-<id>, prints its path last
+cd .worktrees/task-<id>
+```
+* Work on the task ID the **Captain** assigned you. Only a single standalone Worker may use `just pick`; it already skips `human` tasks, tasks in flight, overlapping `touches:`, and task `001` in `AgenticWork_Base`, and it stops while 2 agent PRs are open.
+* If the task file names a base branch (for example a Dependabot branch), pass it: `just start-task <id> origin/<branch>`.
+* **Private repository without a token (Tier 0):** `main` cannot be fetched in the container, so these recipes exit 3. Ask the human to run `git pull --ff-only` on the host, then use `just pick --offline` and `just start-task --offline <id>`. Never choose `--offline` without that confirmation: it uses `main` as it is.
 * Read the full task file, its linked `docs/specs/` file, `docs/architecture.md`, and any referenced ADRs in `docs/adr/`.
 
 ### 2. Claim on the Task Branch
-* Create `task/<id>-<slug>` from `main` (or a worktree under `.worktrees/task-<id>` via Superpowers `using-git-worktrees` when parallel Workers are active).
-* Mark the task in progress, log the claim, and **commit it right away** so `just active` shows it to everyone:
-  ```bash
-  taskmd set <id> --status in-progress
-  taskmd worklog <id> --add "Worker (<cli>) claimed task on branch task/<id>-<slug>"
-  git add tasks/ && git commit -m "chore(tasks): claim task <id>"
-  ```
+In the worktree, mark the task in progress, log the claim, and **commit it right away** so `just active` shows it to everyone:
+```bash
+taskmd set <id> --status in-progress
+taskmd worklog <id> --add "Worker (<cli>) claimed task on branch task/<id>-<slug>"
+git add tasks/ && git commit -m "chore(tasks): claim task <id>"
+```
 
 ### 3. Implement with Craft Discipline
 * Follow Superpowers **`test-driven-development`**: write a failing test first, verify it fails for the right reason, write minimal code to pass, then refactor.
@@ -61,15 +74,30 @@ envelope="$(just handoff <id> <round> "<what you tested, what you did not run>")
 Send the envelope with the `herdr-orchestrate` skill to `$REVIEWER_PANE_ID` (falling back to the pane labeled `reviewer` in `herdr pane list`).
 
 ### 6. Respond to Review Feedback
-The Reviewer writes its verdict (worklog entry, tag or status) into **your** working tree with `just verdict` and never commits there. As soon as a verdict arrives, commit it:
-```bash
-just record-verdict <id>
-```
-* **`[REVIEW:CHANGES_REQUESTED]`** (status is back to `in-progress`): follow Superpowers **`receiving-code-review`**. Read every blocking item; push back with technical evidence if a critique contradicts the spec or an ADR. Fix valid items via TDD, commit, then `just handoff <id> <next round>` and send the new envelope.
-* **`[REVIEW:APPROVED]`**: make completion the branch's final commit, then stop and report so the human can push, review, and merge:
-  ```bash
-  just record-verdict <id> complete   # status: completed, tag approved kept; refuses without approved or with unreviewed changes
-  ```
-  Merging the PR marks the task `completed` on `main` atomically; CI rejects `completed` without `approved`.
+The Reviewer writes its verdict (worklog entry, tag or status) into **your** working tree with `just verdict` and never commits there. Commit it as soon as it arrives:
+* **`[REVIEW:CHANGES_REQUESTED]`** (status is back to `in-progress`): run `just record-verdict <id>`, then follow Superpowers **`receiving-code-review`**. Read every blocking item; push back with technical evidence if a critique contradicts the spec or an ADR. Fix valid items via TDD, commit, then `just handoff <id> <next round>` and send the new envelope.
+* **`[REVIEW:APPROVED]`**: run `just record-verdict <id> complete`. It makes `status: completed` (tag `approved` kept) the branch's final commit, and refuses without `approved` or with unreviewed changes. Then publish (step 7).
 * **`[ESCALATE:BLOCKED]`** (after Round 3): run `just record-verdict <id>` and stop immediately—do not keep iterating without human input.
-* **Human requests changes on the PR** after completion: set the task back with `taskmd set <id> --status in-progress --remove-tag approved`, commit, fix, and hand off the next round (after Round 3 there is none: escalate to the human).
+
+### 7. Publish and Watch CI
+In the task's worktree:
+```bash
+just publish <id>          # checks main's protection, re-runs the gate, pushes, opens a draft PR: [PR:OPENED]
+just pr-status <id>        # waits for CI on the pushed commit, up to 50 minutes
+```
+If the task file names a PR that this one replaces, run `just close-superseded <id> <pr>` after publishing.
+
+| `pr-status` prints | What you do |
+| :--- | :--- |
+| `[CI:GREEN]` | The PR is now marked ready for review. Report its URL to the Captain or human. You may continue with step 1 for the next task |
+| `[CI:RED] failed=<names>` | Read the log excerpt it shows, then `just reopen <id> "<reason, with the run's URL>"` |
+| `[PR:CONFLICT]` | `just reopen <id> "conflict with main"` |
+| `[CI:TIMEOUT]` | The PR keeps its state. Report it to the human |
+
+It also shows review comments by the repository owner, and only counts those of other accounts. When the human requests changes on the PR, use `just reopen <id> "<summary of the request>"` as well.
+
+`just reopen` removes `approved`, turns the PR back into a draft and prints what comes next:
+* **`[TASK:REOPENED] next_round=<N>`**: the task is `in-progress` again. Fix it test-first. For a conflict, run `just sync-main` and then `git merge origin/main` in the worktree. Commit, then continue with step 5 for round `<N>`; after approval, complete, publish and watch CI again. This round counts toward the limit of 3.
+* **`[ESCALATE:BLOCKED]`**: Round 3 is used up. The task is `blocked`, and the PR says so. Stop and report to the human.
+
+**When `publish` exits 3** the branch is complete but not on GitHub: hand the printed commands to the human. In Tier 0 the human then also watches CI. After a host push for a workflow change, continue with `just pr-status <id>`.
