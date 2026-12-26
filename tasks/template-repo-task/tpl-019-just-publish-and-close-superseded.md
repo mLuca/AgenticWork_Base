@@ -1,7 +1,7 @@
 ---
 id: "tpl-019"
 title: "Add just publish (verified push and draft PR) and just close-superseded"
-status: in-progress
+status: in-review
 priority: high
 dependencies: ["tpl-016"]
 touches:
