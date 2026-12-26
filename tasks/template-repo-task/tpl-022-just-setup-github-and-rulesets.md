@@ -1,7 +1,7 @@
 ---
 id: "tpl-022"
 title: "Add just setup-github and tracked ruleset definitions; init-project deletes the template-only ones"
-status: in-progress
+status: in-review
 priority: high
 dependencies: ["tpl-016"]
 touches:
