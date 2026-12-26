@@ -133,6 +133,10 @@ start-task id base="" offline="":
 pick offline="":
     @bash ./scripts/agent-flow.sh pick {{offline}}
 
+# Remove local and remote branches, worktrees and Reviewer-clone branches of merged PRs; prints what was removed and kept
+cleanup-merged:
+    @AGENT_CALLER_DIR={{quote(invocation_directory())}} bash ./scripts/agent-flow.sh cleanup-merged
+
 # ==============================================================================
 # Agent Pull Requests (ADR-0012; logic in scripts/agent-pr.sh)
 # ==============================================================================
