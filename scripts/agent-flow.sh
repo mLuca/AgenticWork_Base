@@ -3,7 +3,8 @@
 # Called by `just sync-main` and `just start-task`; works from any worktree of the repository.
 #
 #   agent-flow.sh sync-main               fetch origin and fast-forward local main (never commits)
-#   agent-flow.sh start-task <id> [base]  sync main, then create or reuse .worktrees/task-<id>
+#   agent-flow.sh start-task [--offline] <id> [base]
+#                                         sync main, then create or reuse .worktrees/task-<id>
 #
 # The worktree path is the only output on stdout; progress and git output go to stderr.
 # Exit codes are the shared ones of agent-github.sh: 0 success, 1 error, 3 needs host.
@@ -14,48 +15,6 @@ set -euo pipefail
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit "${AGH_ERROR}"; }
 info() { printf '==> %s\n' "$*" >&2; }
-
-# --- fetch -----------------------------------------------------------------------
-
-AUTH_ERRORS='Authentication failed|Invalid username or token|could not read (Username|Password)'
-
-# run_fetch [<git -c options>...] -- <fetch arguments>: fetch without prompting. Git's output goes to
-# stderr; returns 1 on failure, or 3 when origin wants a (different) credential.
-run_fetch() {
-    local -
-    set +x
-    local out rc=0
-    local -a opts=()
-    while [ "$1" != -- ]; do opts+=("$1"); shift; done
-    shift
-    out="$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' LC_ALL=C git "${opts[@]}" fetch "$@" 2>&1)" || rc=$?
-    [ "${rc}" -ne 0 ] || { [ -z "${out}" ] || printf '%s\n' "${out}" >&2; return 0; }
-    if grep -qE "${AUTH_ERRORS}" <<<"${out}"; then return "${AGH_NEEDS_HOST}"; fi
-    printf '%s\n' "${out}" >&2
-    return "${AGH_ERROR}"
-}
-
-# fetch_origin <fetch arguments>: a public origin needs no token, so .env is read only after origin
-# asked for a credential. The token then reaches just this git process, as in agh_push.
-fetch_origin() {
-    local -
-    set +x
-    local rc=0
-    run_fetch -- "$@" || rc=$?
-    [ "${rc}" -ne 0 ] || return 0
-    [ "${rc}" -eq "${AGH_NEEDS_HOST}" ] || die "could not fetch from origin."
-
-    rc=0
-    agh_load_token || rc=$?
-    [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || needs_host_pull "origin is private and there is no GH_TOKEN in the main checkout's .env (Tier 0), see .env.example"
-    [ "${rc}" -eq 0 ] || exit "${rc}"
-    agh_origin_repo >/dev/null || exit "$?"
-    GH_TOKEN="${_AGH_TOKEN}" run_fetch -c credential.helper= -c 'credential.helper=!gh auth git-credential' -- "$@" || rc=$?
-    [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || needs_host_pull "token invalid or expired, see .env.example"
-    [ "${rc}" -eq 0 ] || die "could not fetch from origin."
-}
-
-needs_host_pull() { agh_tier0 "sync main" "$1" "git switch main" "git pull --ff-only"; }
 
 # --- worktrees and branches ------------------------------------------------------
 
@@ -82,11 +41,14 @@ require_worktree_dir() {
 
 cmd_sync_main() {
     [ "$#" -eq 0 ] || die "usage: agent-flow.sh sync-main"
-    local root wt changes ahead
+    local root wt changes ahead target old=""
     root="$(agh_main_root)"
     cd "${root}"
-    fetch_origin --prune origin
+    agh_set_host_fallback "sync main" "git switch main" "git pull --ff-only"
+    agh_fetch --prune origin
     ref_exists refs/remotes/origin/main || die "origin has no 'main' branch."
+    # Read once: what is checked below is exactly what the ref update uses.
+    target="$(git rev-parse refs/remotes/origin/main)"
 
     wt="$(worktree_of main)"
     if [ -n "${wt}" ]; then
@@ -98,9 +60,10 @@ Commit them on a branch, stash or discard them, then try again."
     fi
 
     if ref_exists refs/heads/main; then
-        ahead="$(git rev-list --count refs/remotes/origin/main..refs/heads/main)"
+        old="$(git rev-parse refs/heads/main)"
+        ahead="$(git rev-list --count "${target}..${old}")"
         [ "${ahead}" -eq 0 ] || die "local main has ${ahead} commit(s) that origin/main does not (diverged, or committed locally). Nobody commits to main (ADR-0006): move them to a branch, then reset main."
-        if [ "$(git rev-parse refs/heads/main)" = "$(git rev-parse refs/remotes/origin/main)" ]; then
+        if [ "${old}" = "${target}" ]; then
             info "main is up to date ($(git rev-parse --short refs/heads/main))."
             return 0
         fi
@@ -109,8 +72,9 @@ Commit them on a branch, stash or discard them, then try again."
     if [ -n "${wt}" ]; then
         git -C "${wt}" merge --ff-only refs/remotes/origin/main >&2 || die "could not fast-forward main in ${wt}."
     else
-        # Fast-forward only, because the refspec has no leading '+'.
-        fetch_origin origin refs/heads/main:refs/heads/main
+        # A fast-forward, as checked above. Git refuses if main is no longer at <old> (empty: must not exist).
+        git update-ref -m "sync-main: fast-forward to origin/main" refs/heads/main "${target}" "${old}" \
+            || die "could not update main. If it changed in the meantime, try again."
     fi
     info "main is now at $(git log -1 --format='%h %s' refs/heads/main)."
 }
@@ -178,12 +142,27 @@ WARNING: could not create the workspace link .claude/skills -> ../.agents/skills
 WARN
 }
 
+# In place of sync-main for --offline: change to the main worktree root and use main as it is.
+use_main_offline() {
+    local root
+    root="$(agh_main_root)"
+    cd "${root}"
+    ref_exists refs/heads/main || die "there is no local 'main' branch. Run on the host, in the main checkout: git switch main"
+    info "WARNING: --offline skips sync-main, so main may be stale ($(git log -1 --format='%h %s' refs/heads/main)). Keeping it fresh is the human's job: run git pull --ff-only on the host."
+}
+
 cmd_start_task() {
-    [ "$#" -ge 1 ] && [ "$#" -le 2 ] && [ -n "$1" ] || die "usage: agent-flow.sh start-task <id> [<base>]"
+    local offline=0
+    if [ "${1:-}" = --offline ]; then
+        offline=1
+        shift
+    fi
+    [ "$#" -ge 1 ] && [ "$#" -le 2 ] && [ -n "$1" ] || die "usage: agent-flow.sh start-task [--offline] <id> [<base>]"
     local id="$1" base="${2:-}" path branch wt start
     # The id becomes part of a path, a branch name and a ref pattern.
     [[ "${id}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "'${id}' is not a task id."
-    cmd_sync_main # also changes to the main worktree root
+    # Both change to the main worktree root.
+    if [ "${offline}" -eq 1 ]; then use_main_offline; else cmd_sync_main; fi
     load_task_title "${id}"
     path="${PWD}/.worktrees/task-${id}"
     branch="$(find_task_branch "${id}")"
@@ -226,7 +205,7 @@ main() {
     case "${cmd}" in
         sync-main) cmd_sync_main "$@" ;;
         start-task) cmd_start_task "$@" ;;
-        *) die "usage: agent-flow.sh <sync-main|start-task <id> [<base>]>" ;;
+        *) die "usage: agent-flow.sh <sync-main|start-task [--offline] <id> [<base>]>" ;;
     esac
 }
 

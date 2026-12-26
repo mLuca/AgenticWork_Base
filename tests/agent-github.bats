@@ -55,6 +55,40 @@ push_setup() {
     git commit -q --allow-empty -m "work"
 }
 
+# An https origin that wants a credential: a fetch succeeds only when Git's credential helpers answer
+# with tok-good, and then reads a local bare repository. Every fetch says <text> (default: nothing),
+# and $FETCH_LOG gets one line per attempt. Usage: fetch_setup [<text>]
+fetch_setup() {
+    BARE="${BATS_TEST_TMPDIR}/remote.git"
+    git init -q --bare -b main "${BARE}"
+    git push -q "${BARE}" HEAD:refs/heads/main
+    REAL_GIT="$(command -v git)"
+    FETCH_LOG="${BATS_TEST_TMPDIR}/fetch.log"
+    FETCH_SAYS="${1:-}"
+    export BARE REAL_GIT FETCH_LOG FETCH_SAYS
+    : > "${FETCH_LOG}"
+    cat > "${STUB_GH_DIR}/bin/git" <<'STUB'
+#!/usr/bin/env bash
+n=1
+while [[ "${!n:-}" == -* ]]; do
+    case "${!n}" in -c | -C) n=$((n + 2)) ;; *) n=$((n + 1)) ;; esac
+done
+[ "${!n:-}" = fetch ] || exec "${REAL_GIT}" "$@"
+printf 'token=%s prompt=%s askpass=%s %s\n' "$([ -n "${GH_TOKEN:-}" ] && echo set || echo unset)" \
+    "${GIT_TERMINAL_PROMPT-unset}" "${GIT_ASKPASS-unset}" "$*" >> "${FETCH_LOG}"
+[ -z "${FETCH_SAYS}" ] || printf '%s\n' "${FETCH_SAYS}" >&2
+cred="$(printf 'protocol=https\nhost=github.com\n\n' | "${REAL_GIT}" "${@:1:n-1}" credential fill 2>/dev/null)"
+case "${cred}" in
+    *password=tok-good*) exec "${REAL_GIT}" -c "url.${BARE}.insteadOf=https://github.com/acme/widgets.git" "$@" ;;
+    *password=*) echo "fatal: Authentication failed for 'https://github.com/acme/widgets.git/'" >&2 ;;
+    *) echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2 ;;
+esac
+exit 128
+STUB
+    chmod +x "${STUB_GH_DIR}/bin/git"
+    hash -r
+}
+
 # --- sourcing and exit codes ----------------------------------------------------
 
 @test "library: sources silently (also twice) in strict mode and names the exit codes" {
@@ -560,6 +594,107 @@ fatal: Authentication failed for 'https://github.com/acme/widgets.git/'"
     [ "${status}" -eq 1 ]
     assert_output_contains "git remote set-url origin https://github.com/acme/widgets.git"
     [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+# --- fetch helper ---------------------------------------------------------------
+
+@test "fetch: an origin that asks for nothing is fetched without a token, gh or the https check" {
+    fetch_setup
+    rm "${STUB_GH_DIR}/bin/git"
+    git remote set-url origin "${BARE}"
+    printf 'GH_TOKEN=tok-good\n' > .env
+    run --separate-stderr agh 'agh_fetch --prune origin; echo "token=${_AGH_TOKEN:-none}"'
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    [ "${output}" = "token=none" ]
+    [[ "${stderr}" == *"origin/main"* ]] || fail "${stderr}"
+    [ "$(git rev-parse refs/remotes/origin/main)" = "$(git rev-parse HEAD)" ]
+    [ ! -s "${STUB_GH_LOG}" ]
+}
+
+@test "fetch: configured credential helpers are never asked, with or without a token" {
+    fetch_setup
+    # Either helper would let the tokenless attempt through.
+    helper="!touch '${BATS_TEST_TMPDIR}/helper-called'; echo username=other; echo password=tok-good; :"
+    git config credential.helper "${helper}"
+    git config credential.https://github.com.helper "${helper}"
+    GIT_ASKPASS=/bin/false run agh 'agh_fetch origin'
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${output}"
+    run cat "${FETCH_LOG}"
+    [ "${#lines[@]}" -eq 1 ]
+    assert_output_contains "token=unset prompt=0 askpass= "
+    printf 'GH_TOKEN=tok-good\n' > .env
+    run agh 'agh_fetch origin'
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ ! -e "${BATS_TEST_TMPDIR}/helper-called" ]
+}
+
+@test "fetch: a private origin is retried once with the token, which is masked and never traced" {
+    fetch_setup "remote: hello tok-good"
+    printf 'GH_TOKEN=tok-good\n' > .env
+    run --separate-stderr agh 'set -x; agh_fetch --prune origin; unset FETCH_SAYS; env'
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    [[ "${output}" != *tok-good* ]] || fail "${output}"
+    output="${stderr}"
+    assert_output_contains "remote: hello ***"
+    assert_output_lacks "tok-good"
+    assert_output_lacks "could not read Username"
+    [ "$(git rev-parse refs/remotes/origin/main)" = "$(git rev-parse HEAD)" ]
+    run cat "${FETCH_LOG}"
+    [ "${#lines[@]}" -eq 2 ]
+    [[ "${lines[0]}" == "token=unset "* ]]
+    [[ "${lines[1]}" == "token=set prompt=0 askpass= "*"fetch --prune origin" ]]
+    assert_output_lacks "tok-good"
+}
+
+@test "fetch: without a token a private origin prints the host commands once and exits 3" {
+    fetch_setup
+    run --separate-stderr agh 'agh_set_host_fallback "sync main" "git pull --ff-only"; agh_fetch origin; echo not-reached'
+    [ "${status}" -eq 3 ]
+    [ -z "${output}" ]
+    output="${stderr}"
+    assert_output_contains "no GH_TOKEN"
+    [ "$(grep -c '^    git pull --ff-only' <<<"${output}")" -eq 1 ]
+}
+
+@test "fetch: a rejected token names the token problem, masks it and exits 3" {
+    fetch_setup "remote: bad tok-bad"
+    printf 'GH_TOKEN=tok-bad\n' > .env
+    run agh 'agh_set_host_fallback "sync main" "git pull --ff-only"; agh_fetch origin'
+    [ "${status}" -eq 3 ]
+    assert_output_contains "token invalid or expired, see .env.example"
+    assert_output_contains "    git pull --ff-only"
+    assert_output_contains "remote: bad ***"
+    assert_output_lacks "tok-bad"
+}
+
+@test "fetch: the token goes only to an https GitHub origin" {
+    fetch_setup
+    printf 'GH_TOKEN=tok-good\n' > .env
+    git remote set-url origin https://gitlab.com/acme/widgets.git
+    run agh 'agh_fetch origin'
+    [ "${status}" -eq 1 ]
+    assert_output_contains "https://github.com/<owner>/<repo>"
+    run cat "${FETCH_LOG}"
+    [ "${#lines[@]}" -eq 1 ]
+    assert_output_lacks "token=set"
+}
+
+@test "fetch: any other failure keeps git's message intact and is an error, without a retry" {
+    fetch_setup
+    rm "${STUB_GH_DIR}/bin/git"
+    git remote set-url origin "${BATS_TEST_TMPDIR}/nowhere.git"
+    printf 'GH_TOKEN=tok-good\n' > .env
+    run agh 'agh_fetch origin'
+    [ "${status}" -eq 1 ]
+    assert_output_contains "'${BATS_TEST_TMPDIR}/nowhere.git' does not appear to be a git repository"
+    assert_output_contains "could not fetch from origin"
+    assert_output_lacks "***"
+    [ ! -s "${STUB_GH_LOG}" ]
+}
+
+@test "masking: output is unchanged while no token is loaded" {
+    run agh '_agh_show_masked "a *b* c"; _AGH_TOKEN="b"; _agh_show_masked "a *b* c"'
+    [ "${output}" = "a *b* c"$'\n'"a ***** c" ]
 }
 
 # --- Tier 0 before the origin check ----------------------------------------------

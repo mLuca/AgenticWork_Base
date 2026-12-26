@@ -4,6 +4,7 @@
 #
 #   . "$(dirname "${BASH_SOURCE[0]}")/agent-github.sh"
 #   agh_set_host_fallback publish "git push -u origin ${branch}" "gh pr create --draft ..."
+#   agh_fetch --prune origin                  # tokenless unless origin asks for a credential
 #   agh_verify_main_rules                     # before every push
 #   agh_push -u origin "${branch}"
 #   url="$(agh_gh pr view --json url --jq .url)"
@@ -11,7 +12,7 @@
 # Contract of every function:
 #   * Failures are returned as AGH_ERROR or AGH_NEEDS_HOST, so an unhandled one ends a `set -e` caller
 #     with the exit code the recipes share. Only agh_tier0 exits by itself.
-#   * Results go to stdout; messages, host commands and git's push output go to stderr.
+#   * Results go to stdout; messages, host commands and git's output go to stderr.
 #   * The token stays in a non-exported variable and reaches only the `gh` and `git` processes started
 #     here. Functions that touch it switch xtrace off, so `bash -x` does not print it.
 
@@ -113,11 +114,13 @@ _agh_require_token() {
     return "${rc}"
 }
 
-# Print captured output on stderr with the token masked.
+# Print captured output on stderr, with the token masked when one is loaded.
 _agh_show_masked() {
     local -
     set +x
-    [ -z "$1" ] || printf '%s\n' "${1//"${_AGH_TOKEN}"/***}" >&2
+    local out="$1"
+    [ -z "${_AGH_TOKEN}" ] || out="${out//"${_AGH_TOKEN}"/***}"
+    [ -z "${out}" ] || printf '%s\n' "${out}" >&2
 }
 
 # --- gh -------------------------------------------------------------------------
@@ -217,6 +220,50 @@ agh_required_checks() {
     printf '%s\n' "${names}"
 }
 
+# --- git over the network -------------------------------------------------------
+
+# What git prints when origin wants a (different) credential.
+_AGH_GIT_AUTH_ERRORS='Authentication failed|Invalid username or token|could not read (Username|Password)'
+
+# _agh_git <git arguments>: run git without prompts or configured credential helpers (the empty helper
+# clears them), so only what the caller adds can authenticate. All output goes to stdout, to be captured.
+_agh_git() {
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' LC_ALL=C git -c credential.helper= "$@" 2>&1
+}
+
+# The same with the token, delivered through gh to this one git process.
+_agh_git_with_token() {
+    local -
+    set +x
+    GH_TOKEN="${_AGH_TOKEN}" _agh_git -c 'credential.helper=!gh auth git-credential' "$@"
+}
+
+# --- fetch ----------------------------------------------------------------------
+
+# agh_fetch <fetch arguments>
+# A public origin needs no token, so the first attempt has none. Only when origin asks for a credential
+# is the token loaded, origin checked, and the fetch retried with it.
+# Returns 3 with the fallback for a missing or rejected token, 1 for other failures.
+agh_fetch() {
+    local -
+    set +x
+    local out rc=0
+    out="$(_agh_git fetch "$@")" || rc=$?
+    if [ "${rc}" -ne 0 ] && grep -qE "${_AGH_GIT_AUTH_ERRORS}" <<<"${out}"; then
+        _agh_require_token || return
+        agh_origin_repo >/dev/null || return
+        rc=0
+        out="$(_agh_git_with_token fetch "$@")" || rc=$?
+    fi
+    _agh_show_masked "${out}"
+    [ "${rc}" -ne 0 ] || return 0
+    if grep -qE "${_AGH_GIT_AUTH_ERRORS}" <<<"${out}"; then
+        _agh_token_rejected
+    else
+        _agh_error "could not fetch from origin."
+    fi
+}
+
 # --- push -----------------------------------------------------------------------
 
 # agh_push [-u|--set-upstream] [-d|--delete] origin <branch>
@@ -258,15 +305,12 @@ agh_push() {
     else
         options+=(origin "refs/heads/${branch}:refs/heads/${branch}")
     fi
-    # The empty helper clears configured ones, and prompts are off: only our token can authenticate.
-    out="$(GH_TOKEN="${_AGH_TOKEN}" GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' LC_ALL=C \
-        git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
-        push "${options[@]}" 2>&1)" || rc=$?
+    out="$(_agh_git_with_token push "${options[@]}")" || rc=$?
     _agh_show_masked "${out}"
     [ "${rc}" -ne 0 ] || return 0
     if grep -qE 'refusing to allow .*workflow' <<<"${out}"; then
         _agh_needs_host "needs host push (workflow files changed)"
-    elif grep -qE 'Authentication failed|Invalid username or token|could not read (Username|Password)' <<<"${out}"; then
+    elif grep -qE "${_AGH_GIT_AUTH_ERRORS}" <<<"${out}"; then
         _agh_token_rejected
     else
         _agh_error "git push of '${branch}' failed."

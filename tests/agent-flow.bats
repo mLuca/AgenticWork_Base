@@ -120,10 +120,31 @@ STUB
     [ "${status}" -eq 0 ] || fail "${output}"
     assert_main_synced
     [ "$(cat code.txt)" = v1 ]
+    [ "$(git reflog -1 --format=%gs main)" = "sync-main: fast-forward to origin/main" ]
     git branch -q -D main
     run flow sync-main
     [ "${status}" -eq 0 ] || fail "${output}"
     assert_main_synced
+    [ "$(git reflog -1 --format=%gs main)" = "sync-main: fast-forward to origin/main" ]
+}
+
+@test "sync-main: main checked out nowhere is not moved if it changed in the meantime" {
+    git switch -q -c task/x
+    other="$(git commit-tree -m "someone else" -p main 'main^{tree}')"
+    upstream v2
+    REAL_GIT="$(command -v git)"
+    export REAL_GIT other
+    cat > "${STUB_GH_DIR}/bin/git" <<'STUB'
+#!/usr/bin/env bash
+[ "${1:-}" != update-ref ] || "${REAL_GIT}" update-ref refs/heads/main "${other}"
+exec "${REAL_GIT}" "$@"
+STUB
+    chmod +x "${STUB_GH_DIR}/bin/git"
+    hash -r
+    run flow sync-main
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "could not update main"
+    [ "$(git rev-parse main)" = "${other}" ]
 }
 
 @test "sync-main: a second run changes nothing" {
@@ -233,7 +254,7 @@ STUB
     assert_output_lacks "tok-good"
 }
 
-@test "sync-main: the private fetch also works when main is checked out nowhere" {
+@test "sync-main: main checked out nowhere needs only one private fetch" {
     git switch -q -c task/x
     upstream v2
     private_origin
@@ -241,6 +262,8 @@ STUB
     run flow sync-main
     [ "${status}" -eq 0 ] || fail "${output}"
     assert_main_synced
+    [ "$(grep -c '^token=set' "${FETCH_LOG}")" -eq 1 ] || fail "$(cat "${FETCH_LOG}")"
+    [ "$(wc -l < "${FETCH_LOG}")" -eq 2 ]
 }
 
 @test "sync-main: a private origin without a token, or with a rejected one, needs the host" {
@@ -394,6 +417,56 @@ STUB
     [ "$(git -C .worktrees/task-t-2 symbolic-ref --short HEAD)" = task/t-2-add-just-sync-main-and-just-start-task-container ]
 }
 
+# --- start-task --offline --------------------------------------------------------
+
+@test "start-task --offline: creates the worktree without fetching and warns about freshness" {
+    upstream v2
+    private_origin
+    before="$(git rev-parse main)"
+    run --separate-stderr flow start-task --offline t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    [ "${output}" = "${WT}" ]
+    [[ "${stderr}" == *"WARNING"*"git pull --ff-only"* ]] || fail "${stderr}"
+    [ ! -s "${FETCH_LOG}" ]
+    [ "$(git rev-parse main)" = "${before}" ]
+    [ "$(git -C "${WT}" symbolic-ref --short HEAD)" = "${BRANCH}" ]
+    [ "$(git -C "${WT}" rev-parse HEAD)" = "${before}" ]
+    assert_skills_link "${WT}"
+}
+
+@test "start-task --offline: works from the main checkout, also when called from elsewhere" {
+    git switch -q -c task/x
+    git worktree add -q "${BATS_TEST_TMPDIR}/linked" -b task/other
+    mkdir -p sub/dir
+    for dir in sub/dir "${BATS_TEST_TMPDIR}/linked"; do
+        run --separate-stderr bash -c 'cd "$1" && bash "${REPO_ROOT}/scripts/agent-flow.sh" start-task --offline t-1' _ "${dir}"
+        [ "${status}" -eq 0 ] || fail "from ${dir}: ${stderr}"
+        [ "${output}" = "${WT}" ] || fail "from ${dir}: ${output}"
+        [ ! -e "${dir}/.worktrees" ]
+        git worktree remove --force "${WT}"
+        git branch -q -D "${BRANCH}"
+    done
+}
+
+@test "start-task --offline: refuses without a local main and creates nothing" {
+    git switch -q -c task/x
+    git branch -q -D main
+    run flow start-task --offline t-1
+    [ "${status}" -eq 1 ]
+    assert_output_contains "no local 'main'"
+    [ ! -e .worktrees ]
+    run git rev-parse --verify --quiet refs/heads/main
+    [ "${status}" -ne 0 ]
+}
+
+@test "start-task: never goes offline by itself" {
+    private_origin
+    run flow start-task t-1
+    [ "${status}" -eq 3 ]
+    assert_output_contains "git pull --ff-only"
+    [ ! -e "${WT}" ]
+}
+
 # --- recipes ---------------------------------------------------------------------
 
 @test "just recipes: pass arguments, stdout and exit codes through" {
@@ -403,18 +476,33 @@ STUB
     cp "${REPO_ROOT}"/scripts/agent-*.sh "${SEED}/scripts/"
     git -C "${SEED}" add -A
     git -C "${SEED}" commit -q -m "recipes"
-    git -C "${SEED}" push -q origin main
+    git -C "${SEED}" push -q origin main main~1:refs/heads/task/base
     git pull -q --ff-only
-    run --separate-stderr just start-task t-1 origin/main
+    for args in "t-1" "t-1 origin/task/base" "--offline t-1" "--offline t-1 origin/task/base"; do
+        # shellcheck disable=SC2086 # split on purpose
+        run --separate-stderr just start-task ${args}
+        [ "${status}" -eq 0 ] || fail "${args}: ${stderr}"
+        [ "${output}" = "${WT}" ] || fail "${args}: ${output}"
+        want=main
+        [[ "${args}" != *origin/* ]] || want=origin/task/base
+        [ "$(git -C "${WT}" rev-parse HEAD)" = "$(git rev-parse "${want}")" ] || fail "${args}: wrong base"
+        git worktree remove --force "${WT}"
+        git branch -q -D "${BRANCH}"
+    done
+    cd / # just changes to the justfile's directory
+    run --separate-stderr just --justfile "${R}/justfile" start-task --offline t-1
     [ "${status}" -eq 0 ] || fail "${stderr}"
     [ "${output}" = "${WT}" ]
+    cd "${R}"
     private_origin
     run just sync-main
     [ "${status}" -eq 3 ] || fail "${output}"
+    run just start-task
+    [ "${status}" -ne 0 ]
 }
 
 @test "usage: unknown commands and missing arguments fail" {
-    for args in "" "nope" "start-task" "sync-main extra"; do
+    for args in "" "nope" "start-task" "start-task --offline" "start-task t-1 main extra" "sync-main extra"; do
         # shellcheck disable=SC2086 # split on purpose
         run flow ${args}
         [ "${status}" -eq 1 ] || fail "'${args}': ${output}"

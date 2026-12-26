@@ -120,8 +120,9 @@ sync-main:
     @bash ./scripts/agent-flow.sh sync-main
 
 # Sync main, then create or reuse .worktrees/task-<id> on task/<id>-<slug>; prints the worktree path last
-start-task id base="":
-    @bash ./scripts/agent-flow.sh start-task {{quote(id)}} {{quote(base)}}
+[arg("offline", long="offline", value="--offline", help="skip sync-main (private origin without a token); keeping main fresh is then the human's job")]
+start-task id base="" offline="":
+    @bash ./scripts/agent-flow.sh start-task {{offline}} {{quote(id)}} {{quote(base)}}
 
 # ==============================================================================
 # Herdr Multi-Agent Workspace Helpers
