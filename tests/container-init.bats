@@ -27,7 +27,7 @@ init() {
     bash "${INIT}" "${WS}"
 }
 
-MANAGED_DENY='["command(git push --force)","command(git push -f)","command(git push origin main)","command(git push origin master)","command(gh repo delete)","command(gh pr merge)","command(rm -rf /)"]'
+MANAGED_DENY='["command(git push --force)","command(git push -f)","command(git push origin main)","command(git push origin master)","command(gh repo delete)","command(gh pr merge)","command(rm -rf /)","command(cat .env)","command(cat ./.env)","read_file(.env)"]'
 
 @test "adds the workspace to safe.directory exactly once across runs" {
     git_init "${WS}"
@@ -141,7 +141,22 @@ EOF
     [ "$(jq -r '.permissions.deny[0]' "${AGY}")" = "command(curl)" ]  # user rules first, kept
     # every managed rule present exactly once, and nothing else added
     [ "$(jq --argjson m "${MANAGED_DENY}" '[$m[] as $r | [.permissions.deny[] | select(. == $r)] | length == 1] | all' "${AGY}")" = "true" ]
-    [ "$(jq '.permissions.deny | length' "${AGY}")" -eq 8 ]
+    [ "$(jq '.permissions.deny | length' "${AGY}")" -eq 11 ]
+}
+
+@test "adds the .env deny rules once to the settings an older image wrote, after the user's own rules" {
+    mkdir -p "$(dirname "${AGY}")"
+    # 0.2.4's managed rules, one of the new rules already added by the user, and a rule of their own.
+    jq -n --argjson m "${MANAGED_DENY}" \
+        '{permissions: {deny: (["read_file(.env)", "command(curl)"] + ($m | map(select(contains(".env") | not))))}}' > "${AGY}"
+    init
+    init
+    run jq -c '[.permissions.deny[] | select(contains(".env"))]' "${AGY}"
+    [ "${output}" = '["read_file(.env)","command(cat .env)","command(cat ./.env)"]' ] || fail "${output}"
+    [ "$(jq -c '.permissions.deny[:2]' "${AGY}")" = '["read_file(.env)","command(curl)"]' ]
+    # .env.example documents the token tiers and must stay readable.
+    run jq -e '[.permissions.deny[] | select(contains(".env.example") or contains(".env*"))] | length == 0' "${AGY}"
+    [ "${status}" -eq 0 ] || fail "a rule covers .env.example"
 }
 
 @test "backs up invalid agy settings and reseeds them" {

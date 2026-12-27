@@ -40,7 +40,9 @@ echo "==> [agent-container-init] Converging container-safe default agent configs
 # 1. Antigravity CLI (agy): disable nested Linux sandbox inside Docker; allow autonomous runs
 #    with best-effort deny rules mirroring .claude/settings.json. `command(...)` rules match by
 #    literal token prefix, so these are soft defense-in-depth (the pre-push hook and GitHub
-#    branch protection are the real guards).
+#    branch protection are the real guards). `read_file(...)` covers agy's own file tool, relative
+#    to its workspace. The .env rules guard the agents' GitHub token against a casual read
+#    (ADR-0012). They name only .env itself: agents need to read .env.example.
 AGY_SETTINGS="${HOME}/.gemini/antigravity-cli/settings.json"
 AGY_MANAGED='{
   "agentMode": "auto",
@@ -54,7 +56,10 @@ AGY_MANAGED='{
       "command(git push origin master)",
       "command(gh repo delete)",
       "command(gh pr merge)",
-      "command(rm -rf /)"
+      "command(rm -rf /)",
+      "command(cat .env)",
+      "command(cat ./.env)",
+      "read_file(.env)"
     ]
   }
 }'
