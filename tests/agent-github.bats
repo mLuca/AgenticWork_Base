@@ -723,6 +723,68 @@ fatal: Authentication failed for 'https://github.com/acme/widgets.git/'"
     done
 }
 
+# --- helpers for PR recipes -------------------------------------------------------
+
+@test "sh_quote: a quoted value survives a shell unchanged, with quotes, spaces, newlines or empty" {
+    local value
+    for value in "it's" "'" "''a'" 'two  words' '' '$HOME `id` "x" \n *' $'line 1\nline 2'; do
+        export value
+        run agh 'eval "printf %s $(agh_sh_quote "${value}")"; printf .'
+        [ "${status}" -eq 0 ] || fail "${value}: exit ${status}" "${output}"
+        [ "${output}" = "${value}." ] || fail "expected <${value}.>, got <${output}>"
+    done
+    # Readable for the human who pastes it, and an empty value stays one argument.
+    [ "$(agh "agh_sh_quote \"it's ok\"")" = "'it'\\''s ok'" ]
+    [ "$(agh 'agh_sh_quote ""')" = "''" ]
+}
+
+# pr <number> <isDraft> <isCrossRepository> -> one entry of `gh pr list`
+pr() { printf '{"url":"https://github.com/acme/widgets/pull/%s","isDraft":%s,"isCrossRepository":%s}' "$@"; }
+
+@test "open_pr: prints the draft state and URL of the branch's open PR into main" {
+    printf 'GH_TOKEN=tok-1\n' > .env
+    for draft in true false; do
+        stub_gh_reset
+        stub_gh_respond 'pr list *' "[$(pr 7 "${draft}" false)]"
+        run --separate-stderr agh 'agh_open_pr acme/widgets task/t-1-one'
+        [ "${status}" -eq 0 ]
+        [ "${output}" = "${draft} https://github.com/acme/widgets/pull/7" ] || fail "${output}"
+    done
+    grep -q '^token=set pr list -R acme/widgets --head task/t-1-one --base main --state open ' "${STUB_GH_LOG}"
+}
+
+@test "open_pr: leaves out a fork's PR from a branch with the same name" {
+    printf 'GH_TOKEN=tok-1\n' > .env
+    stub_gh_respond --once 'pr list *' "[$(pr 99 false true),$(pr 7 true false)]"
+    stub_gh_respond 'pr list *' "[$(pr 99 false true)]"
+    [ "$(agh 'agh_open_pr acme/widgets task/t-1-one')" = "true https://github.com/acme/widgets/pull/7" ]
+    run agh 'agh_open_pr acme/widgets task/t-1-one'
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ] || fail "${output}"
+}
+
+@test "open_pr: no open PR gives empty output and success" {
+    printf 'GH_TOKEN=tok-1\n' > .env
+    stub_gh_respond 'pr list *' '[]'
+    run agh 'agh_open_pr acme/widgets task/t-1-one'
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ] || fail "${output}"
+}
+
+@test "open_pr: a failed call, a rejected token and an odd answer never read as 'no PR'" {
+    printf 'GH_TOKEN=tok-1\n' > .env
+    stub_gh_respond --once --rc 1 --stderr "HTTP 502" 'pr list *'
+    stub_gh_respond --once --rc 1 --stderr "HTTP 401: Bad credentials" 'pr list *'
+    stub_gh_respond 'pr list *' '{"message":"odd"}'
+    run agh 'agh_open_pr acme/widgets task/t-1-one'
+    [ "${status}" -eq 1 ] || fail "502: exit ${status}"
+    run agh 'agh_open_pr acme/widgets task/t-1-one'
+    [ "${status}" -eq 3 ] || fail "401: exit ${status}"
+    run agh 'agh_open_pr acme/widgets task/t-1-one'
+    [ "${status}" -eq 1 ] || fail "odd: exit ${status}"
+    assert_output_contains "unexpected answer from gh pr list"
+}
+
 # --- agent CLI settings (soft guard) --------------------------------------------
 
 @test "settings: .env files are denied to Claude Code, .env.example stays readable" {

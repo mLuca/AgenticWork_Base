@@ -1,7 +1,7 @@
 ---
 id: "tpl-031"
 title: "Move sh_quote and the open-PR lookup into agent-github.sh"
-status: pending
+status: completed
 priority: low
 dependencies: ["tpl-020"]
 touches:
@@ -11,12 +11,13 @@ touches:
   - "tests/agent-github.bats"
   - "tests/agent-pr.bats"
   - "tests/task-workflow.bats"
-tags: ["template-maintenance", "agent-prs", "github", "refactor"]
+tags: ["template-maintenance", "agent-prs", "github", "refactor", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-github.bats tests/agent-pr.bats tests/task-workflow.bats"
+completed_at: 2026-12-27
 ---
 
 # Shared PR Helpers in `agent-github.sh`

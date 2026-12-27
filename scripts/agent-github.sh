@@ -143,6 +143,24 @@ agh_gh() {
     return "${AGH_ERROR}"
 }
 
+# --- helpers for PR recipes -----------------------------------------------------
+
+# agh_sh_quote <value>: quote for a POSIX shell, readable: these commands are pasted by a human.
+agh_sh_quote() {
+    local escaped="'\\''"
+    printf "'%s'" "${1//\'/"${escaped}"}"
+}
+
+# agh_open_pr <owner/repo> <branch>: print "<isDraft> <url>" of the branch's open PR into main; nothing
+# when there is none. `--head` matches the bare branch name, so a fork's PR from a branch with the same
+# name has to be left out.
+agh_open_pr() {
+    local json
+    json="$(agh_gh pr list -R "$1" --head "$2" --base main --state open --json url,isDraft,isCrossRepository)" || return
+    jq -r '[.[] | select(.isCrossRepository == false)][0] // empty | "\(.isDraft) \(.url)"' \
+        <<<"${json}" 2>/dev/null || _agh_error "unexpected answer from gh pr list."
+}
+
 # --- origin ---------------------------------------------------------------------
 
 # Print <owner>/<repo> of origin. Only plain HTTPS GitHub URLs pass: the credential helper does not

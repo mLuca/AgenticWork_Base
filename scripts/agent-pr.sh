@@ -114,22 +114,6 @@ pr_body() {
     fi
 }
 
-# --- GitHub ----------------------------------------------------------------------
-
-# Quote for a POSIX shell, readable: these commands are pasted by a human.
-sh_quote() {
-    local escaped="'\\''"
-    printf "'%s'" "${1//\'/"${escaped}"}"
-}
-
-# Print the URL of the branch's open PR into main; empty when there is none. `--head` matches the bare
-# branch name, so a fork's PR from a branch with the same name has to be left out.
-open_pr_url() {
-    local json
-    json="$(agh_gh pr list -R "$1" --head "${BRANCH}" --base main --state open --json url,isCrossRepository)" || return
-    jq -r '[.[] | select(.isCrossRepository == false) | .url][0] // ""' <<<"${json}" 2>/dev/null || die "unexpected answer from gh pr list."
-}
-
 # --- publish ---------------------------------------------------------------------
 
 cmd_publish() {
@@ -157,7 +141,7 @@ ${changes}"
     repo="$(agh_origin_repo 2>/dev/null)" || repo=""
     body="$(pr_body "${repo}" "${id}")" || exit "$?"
     agh_set_host_fallback publish "git push -u origin ${BRANCH}" \
-        "gh pr create --draft --base main --head ${BRANCH} --title $(sh_quote "${title}") --body $(sh_quote "${body}")"
+        "gh pr create --draft --base main --head ${BRANCH} --title $(agh_sh_quote "${title}") --body $(agh_sh_quote "${body}")"
     agh_verify_main_rules # token, HTTPS origin and branch rules, in this order
 
     gate=check
@@ -177,7 +161,8 @@ ${changes}"
 # Print the URL of the branch's open PR, after giving it <body>, or of a new draft PR.
 create_or_refresh_pr() {
     local repo="$1" title="$2" body="$3" url
-    url="$(open_pr_url "${repo}")" || return
+    url="$(agh_open_pr "${repo}" "${BRANCH}")" || return
+    url="${url#* }" # without the draft state
     if [ -n "${url}" ]; then
         info "Reusing ${url} and refreshing its body."
         agh_gh pr edit "${url}" -R "${repo}" --body "${body}" >&2 || return
@@ -254,7 +239,8 @@ cmd_pr_status() {
     agh_set_host_fallback pr-status "gh pr checks ${BRANCH} --watch && gh pr ready ${BRANCH}"
     required="$(agh_required_checks)" || exit "$?" # token first, then an HTTPS origin
     repo="$(agh_origin_repo)" || exit "$?"
-    url="$(open_pr_url "${repo}")" || exit "$?"
+    url="$(agh_open_pr "${repo}" "${BRANCH}")" || exit "$?"
+    url="${url#* }" # without the draft state
     [ -n "${url}" ] || die "${BRANCH} has no open PR. Run first: just publish${id:+ ${id}}"
     about="task=${id:--} branch=${BRANCH} pr=${url}"
     info "Watching ${url} for up to ${minutes} minutes."
@@ -405,13 +391,14 @@ cmd_close_superseded() {
     repo="$(agh_origin_repo 2>/dev/null)" || repo=""
     task_names_pr "${file}" "${repo}" "${pr}" || die "${file} does not name PR #${pr}, so it is not closed."
 
-    host_command="gh pr close ${pr} --comment $(sh_quote "Superseded by the PR of ${BRANCH} (task ${id}).")"
+    host_command="gh pr close ${pr} --comment $(agh_sh_quote "Superseded by the PR of ${BRANCH} (task ${id}).")"
     agh_set_host_fallback close-superseded "${host_command}"
     agh_load_token || rc=$?
     [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || agh_tier0 close-superseded "no GH_TOKEN in the main checkout's .env (Tier 0), see .env.example" "${host_command}"
     [ "${rc}" -eq 0 ] || exit "${rc}"
     repo="$(agh_origin_repo)" || exit "$?"
-    url="$(open_pr_url "${repo}")" || exit "$?"
+    url="$(agh_open_pr "${repo}" "${BRANCH}")" || exit "$?"
+    url="${url#* }" # without the draft state
     [ -n "${url}" ] || die "${BRANCH} has no open PR to point at. Run first: just publish ${id}"
     [ "${url##*/}" != "${pr}" ] || die "#${pr} is the PR of task ${id} itself."
     agh_gh pr close "${pr}" -R "${repo}" --comment "Superseded by ${url} (task ${id})." >&2
