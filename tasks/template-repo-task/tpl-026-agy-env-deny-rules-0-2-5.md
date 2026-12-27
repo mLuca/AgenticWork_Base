@@ -1,7 +1,7 @@
 ---
 id: "tpl-026"
 title: "Deny .env reads in agy's baked-in settings and bump the base image to 0.2.5"
-status: pending
+status: completed
 priority: low
 dependencies: ["tpl-014"]
 touches:
@@ -10,12 +10,13 @@ touches:
   - ".devcontainer/Dockerfile"
   - "tests/container-init.bats"
   - "explainer/"
-tags: ["template-maintenance", "agent-prs", "base-image"]
+tags: ["template-maintenance", "agent-prs", "base-image", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/container-init.bats"
+completed_at: 2026-12-27
 ---
 
 # Deny `.env` Reads for `agy` (Base Image `0.2.5`)
