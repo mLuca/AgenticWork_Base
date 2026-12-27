@@ -1,7 +1,7 @@
 ---
 id: "tpl-029"
 title: "Task 001 adds the project-checks job to the main ruleset; ADR-0012's spec link holds in derived projects"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-022"]
 touches:
