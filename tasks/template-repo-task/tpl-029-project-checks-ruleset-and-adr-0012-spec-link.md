@@ -1,13 +1,13 @@
 ---
 id: "tpl-029"
 title: "Task 001 adds the project-checks job to the main ruleset; ADR-0012's spec link holds in derived projects"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-022"]
 touches:
   - "tasks/001-configure-project-toolchain.md"
   - "docs/adr/0012-agent-published-draft-prs.md"
-tags: ["template-maintenance", "agent-prs", "github", "docs"]
+tags: ["template-maintenance", "agent-prs", "github", "docs", "approved"]
 verify:
   - type: bash
     run: "just check-template"
@@ -15,6 +15,7 @@ verify:
     run: "grep -q 'integration_id' tasks/001-configure-project-toolchain.md && grep -q 'setup-github' tasks/001-configure-project-toolchain.md"
   - type: bash
     run: "grep -q 'init-project' docs/adr/0012-agent-published-draft-prs.md"
+completed_at: 2026-12-27
 ---
 
 # Task 001 Requires `project-checks` in the Ruleset; ADR-0012's Spec Link
