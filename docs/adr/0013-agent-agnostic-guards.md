@@ -2,7 +2,7 @@
 
 * **Status:** Proposed (accepted when the human approves `docs/specs/0002-agent-agnostic-guards.md`)
 * **Date:** 2026-12-27
-* **Related Spec:** `docs/specs/0002-agent-agnostic-guards.md`
+* **Related Spec:** `docs/specs/0002-agent-agnostic-guards.md` (exists only in the template repository; `just init-project` removes it in derived projects)
 * **Amends:** ADR-0005 and ADR-0012 Decision 2 (whose token Tier 2 uses), ADR-0012 Decision 8 and spec 0001 Decision D1 (the merge gate becomes hard)
 
 ---
@@ -35,8 +35,9 @@
 2. **Phase 2: the agents get their own GitHub identity, and `main` requires the human's approval.**
    * **Identity and token:** a machine user, invited only to agent-run projects, with a classic token without `workflow`, `admin:*` or `delete_repo`. It replaces the human-account token as Tier 2.
    * **Approval ruleset:** `setup-github` adds one requiring 1 approval, with stale approvals dismissed on push and the last push approved. Its only bypass is the admin role for pull requests, so the human's own PRs still merge.
-   * **Tags:** the tag ruleset gains a `creation` rule with the same bypass.
-   * **Checks:** `publish` verifies both rulesets.
+   * **Tags (template only):** the `Base image tags` ruleset gains a `creation` rule with an admin bypass in `always` mode, because tag rulesets have no pull-request mode.
+   * **Checks:** `publish` verifies that at least one `pull_request` rule on `main` requires an approval with both push settings. `setup-github` verifies every ruleset's exact bypass list, the tag rule included.
+   * **Token expiry:** 90 days at most, stated explicitly because classic tokens allow no expiry.
 3. **Phase 3: a token broker sidecar, designed now and built when triggered.**
    * **Design** (spec 0002 §4.5): Docker Compose; a hardened broker built from the same image pin; the token and `owner/repo` in a named volume that only the broker mounts; its own bare mirror; a receive hook for agent branches only; a typed, allow-listed API.
    * **Triggers:** ADR-0008's egress proxy is needed, another secret has to enter the container, agents start working with untrusted input, or the human decides a readable token is no longer acceptable.

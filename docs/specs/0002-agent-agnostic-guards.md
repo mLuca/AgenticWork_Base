@@ -132,16 +132,29 @@ So the deny list doesn't chase spellings. Inside the container it denies **whole
 * **Scope:** `public_repo` for public repositories, `repo` for private ones. Never `workflow` (as today, workflow changes stay with the human, ADR-0012 Decision 2), `admin:*` or `delete_repo`.
 * **Reach:** a classic token reaches every repository the machine user can write to, so it is invited only to projects run with agents.
 * **Organizations:** if the human's projects move to an organization, a fine-grained token per project restores ADR-0002's per-project scope.
+* **Expiry:** 90 days at most, as for today's token. GitHub allows classic tokens without an expiry, so `setup-github`'s instructions state the limit explicitly.
+* **Status checks:** `public_repo` and `repo` also let the token set commit statuses. The required checks are pinned to the GitHub Actions app (`integration_id` 15368), so a status the token posts can't satisfy them.
+* **Review comments:** `pr-status` shows only comments by the repository owner (`${repo%%/*}`), which stays the human, not the token's account.
 * **To confirm** in the phase's first task: that the collaborator token can do everything the recipes do (push, PRs, ready, comments, failed-run logs, branch rules).
 
 **Rulesets** (`setup-github`):
 * **A new ruleset, "Human approval for main",** requires 1 approving review, with **dismiss stale approvals on push** and **require approval of the most recent push**. Without those two settings, an agent could push again after the human's approval and merge with its own token.
 * **Its only bypass actor is the repository admin role, in "pull requests only" mode,** so the human's own PRs (plan PRs, host fixes) still merge. The existing rulesets keep no bypass actors, so the required checks still apply to every PR, the human's included.
-* **The tag ruleset gets a `creation` rule** with the same admin bypass. Only the human can create `base-image/v*` tags, which closes spec 0001's tag-squatting risk.
+* **The template's tag ruleset (`Base image tags`) gets a `creation` rule** with an admin bypass in `always` mode, since tag rulesets have no pull requests and GitHub rejects `pull_request` mode there. The machine user isn't an admin, so only the human can create, move or delete `base-image/v*` tags. That closes spec 0001's tag-squatting risk. Derived projects have no tag ruleset and no base-image tags.
 * The agent account can't approve its own PRs (GitHub refuses that), and as a collaborator with write access it can't change rulesets or settings.
 
 **Recipes and docs.**
-* `publish`'s protection check additionally requires the approval ruleset and its two push settings.
+* **`publish`'s protection check** (`agh_verify_main_rules`) reads `rules/branches/main`, which returns every branch rule active on `main`, merged from all rulesets.
+  * With `PRs for main` (0 approvals) and `Human approval for main` (1 approval), it gets two `pull_request` rules. It passes if **any** of them requires at least 1 approval with `dismiss_stale_reviews_on_push` and `require_last_push_approval`.
+  * That endpoint doesn't show tag rulesets, so `publish` doesn't check the tag rule. `setup-github` verifies it when it writes it.
+* **`setup-github`'s read-back** asserts the exact bypass list per ruleset, instead of today's empty list for all:
+
+  | Ruleset | Expected bypass list |
+  | :--- | :--- |
+  | `PRs for main` | empty |
+  | `Template checks for main` | empty |
+  | `Human approval for main` | admin role, `pull_request` mode |
+  | `Base image tags` | admin role, `always` mode |
 * The Tier 2 token in `.env` becomes the machine user's token. `pr-status`, `reopen` and `cleanup-merged` don't change.
 * `AGENTS.md` §6, `README.md`, `explainer/index.html` and `setup-github`'s output describe the new routine: the human approves, then merges.
 * Agents still never merge, even though after the human's approval GitHub would let them.
@@ -153,7 +166,7 @@ So the deny list doesn't chase spellings. Inside the container it denies **whole
 This section is the design to build when a trigger in §4.2 occurs. Approving this spec approves the design, not its implementation, which starts with its own plan PR.
 
 **Compose wiring.** Dev Containers expands its variables (`${localWorkspaceFolderBasename}`, `${devcontainerId}`, `${localEnv:…}`) only in `devcontainer.json`, never in a Compose file. Compose interpolates only host environment variables. On a Windows host even `~`/`HOME` aren't reliable. So the wiring keeps every project-specific value in `devcontainer.json` and needs no host path in the Compose file:
-* `devcontainer.json` switches from `build` to `dockerComposeFile: docker-compose.yml`, `service: dev`, `runServices: ["dev", "broker"]`, and keeps `workspaceFolder`, `remoteUser`, `containerEnv` and today's five per-project named volumes under `mounts`. The workspace bind mount moves into `mounts` too: `source=${localWorkspaceFolder},target=/workspaces/${localWorkspaceFolderBasename},type=bind`. Dev Containers applies `mounts` to the Compose service through its generated override file. Because the volume names don't change, existing logins and git identities carry over. *To verify in the first Phase 2 task on Windows, macOS and Linux:* that `mounts` and `workspaceFolder` behave there as they do today.
+* `devcontainer.json` switches from `build` to `dockerComposeFile: docker-compose.yml`, `service: dev`, `runServices: ["dev", "broker"]`, and keeps `workspaceFolder`, `remoteUser`, `containerEnv` and today's five per-project named volumes under `mounts`. The workspace bind mount moves into `mounts` too: `source=${localWorkspaceFolder},target=/workspaces/${localWorkspaceFolderBasename},type=bind`. Dev Containers applies `mounts` to the Compose service through its generated override file. Because the volume names don't change, existing logins and git identities carry over. *To verify in the first Phase 3 task on Windows, macOS and Linux:* that `mounts` and `workspaceFolder` behave there as they do today.
 * `.devcontainer/docker-compose.yml` defines only the two services and the broker's two named volumes. Compose prefixes those volumes with the project name that Dev Containers sets (`<folder>_devcontainer`), so they're per project without any variable. The workspace is never mounted into `broker`.
 * **One image pin.** `broker` has the same `build:` section as `dev` (`.devcontainer/Dockerfile`, `BASE_IMAGE_TAG`), so it reuses the cached build and no second pin can drift. It only differs in `command:` and `user:`.
 * **Hardening of `broker`:** `read_only: true` with a `tmpfs` for `/tmp`, `cap_drop: [ALL]`, `security_opt: ["no-new-privileges:true"]`, a non-root user, and no Docker socket. Its only writable paths are its two volumes.
@@ -235,7 +248,7 @@ Copilot CLI follows this checklist when it's added. §4.3 already records its ru
 | D5 | Where container rules live | Root-owned system files where a CLI supports them (Claude Code, Codex, Copilot), seeded user files elsewhere (`agy`) | Seeded user files for all (agents can edit them) |
 | D6 | Agent identity type (§4.4) | Machine user with a classic token, invited only to agent-run projects | GitHub App (its key needs the broker); move the projects to an organization for fine-grained tokens |
 | D7 | The human's own PRs under the approval rule | Admin bypass, "pull requests only", on the approval ruleset alone | No bypass, which needs a second human reviewer |
-| D8 | Tag creation | `creation` rule on the tag ruleset with the same admin bypass | Leave it to Phase 3's broker |
+| D8 | Tag creation (template only) | `creation` rule on `Base image tags`, admin bypass in `always` mode | Leave it to Phase 3's broker |
 | D9 | (Phase 3) How the broker gets the commits | Own bare mirror; `dev` pushes to it over the Compose network | Read the workspace `.git` read-only (rejected: a tampered `.git/config` would run next to the token) |
 | D10 | (Phase 3) Where the broker's code comes from | Baked into the base image, built through the same `build:` section as `dev` (one pin) | A separate small image |
 | D11 | (Phase 3) Where the token and `owner/repo` live | A named volume mounted only into `broker`, filled by `broker-setup` through `docker exec` | A host directory mounted read-only (not portable to Windows, must exist before start-up) |
@@ -260,7 +273,8 @@ Copilot CLI follows this checklist when it's added. §4.3 already records its ru
 | Agent tries `bash -c 'gh pr merge 1'` or `env gh …` | No CLI rule catches it. After Phase 2, GitHub refuses the merge without the human's approval; after Phase 3 the container has no token at all |
 | Agent pushes to its branch after the human approved, then tries to merge | The push dismisses the approval and the last push needs a new one; GitHub refuses the merge |
 | Agent tries to approve its own PR | GitHub refuses: an author can't approve their own PR |
-| Agent creates a `base-image/v*` tag | The tag ruleset's `creation` rule refuses it (Phase 2) |
+| Agent creates a `base-image/v*` tag in the template | The tag ruleset's `creation` rule refuses it (Phase 2) |
+| A bypass actor is added or removed on a ruleset by hand | `setup-github`'s read-back reports the difference from the expected list; `publish` only notices if the approval rule itself is gone |
 | The human merges their own plan PR | The admin bypass on the approval ruleset lets it through; the required checks still apply |
 | Classic token can't do one of the recipes' operations | Found by the first Phase 2 task; that operation exits 3 with the host commands until solved |
 | Copilot's managed settings don't apply (plan or mode), or its schema differs from the docs | The launch wrapper's `--deny-tool` flags apply instead; the schema check and the live check in §8 decide which one the image ships |
@@ -276,7 +290,7 @@ Copilot CLI follows this checklist when it's added. §4.3 already records its ru
   * **Phase 3, when built,** amends ADR-0012 Decision 2 again (token in the broker's volume) and ADR-0008 (Compose layout).
 * **ADR-0005 tiers stay:** Tier 0 has no token, and Tier 2's token is the machine user's.
 * **Docs:** `README.md` ("Architecture at a Glance"), `explainer/index.html` (safety table, the human's routine), `.env.example`, `AGENTS.md` §3 and §6 (the human approves and merges), and `setup-github`'s instructions.
-* **Derived projects:** `init-project` keeps everything. Each project needs the Phase 2 host steps once, and `setup-github` creates its rulesets.
+* **Derived projects:** `just init-project` keeps the deny list, its renderers and the approval ruleset. As for spec 0001, it deletes this spec and the `template-*.json` rulesets, the tag ruleset included. Each project needs the Phase 2 host steps once, and `setup-github` creates its rulesets.
 
 ## 7. Acceptance Criteria
 
@@ -290,7 +304,9 @@ Phase 1, shared deny list:
 * [ ] `codex execpolicy check` reports `forbidden` for each rendered Codex rule.
 
 Phase 2, agent identity:
-* [ ] `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass for pull requests only) and the tag `creation` rule, and `publish` refuses to push when they're missing.
+* [ ] `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass in `pull_request` mode) and, in the template, the tag `creation` rule (admin bypass in `always` mode). Its read-back checks the exact bypass list of every ruleset.
+* [ ] `publish` refuses to push unless at least one `pull_request` rule on `main` requires an approval with both push settings.
+* [ ] `setup-github`'s token instructions name the classic scopes and the 90-day expiry.
 * [ ] A PR opened by the machine user can't be merged until the human approves it, and an agent push after the approval dismisses it.
 * [ ] The human's own PRs still merge, with every required check.
 * [ ] The recipes work end to end with the machine user's token (a live run like `tpl-025`).
@@ -317,7 +333,7 @@ Phase 3, broker (when built):
     * Claude reads `.env.example` but not `.env` from inside a worktree.
   * **Copilot,** in a scratch container: install the version to pin and settle its managed-settings schema before its renderer is written.
 * **Phase 2:**
-  * bats tests for `setup-github`'s new ruleset payloads and `publish`'s extended protection check;
+  * bats tests for `setup-github`'s new ruleset payloads and per-ruleset bypass read-back, and for `publish`'s protection check with one, two or no qualifying `pull_request` rules;
   * a live run: the machine user publishes a PR, a merge attempt with its token fails, an agent push after approval dismisses the approval, the human approves and merges, and the human merges a plan PR through the bypass;
   * an attempt to create a `base-image/v*` tag with the machine user's token fails.
 * **Phase 3:**
