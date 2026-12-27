@@ -324,12 +324,6 @@ cmd_record_verdict() {
 
 # --- reopen --------------------------------------------------------------------
 
-# Quote for a POSIX shell, readable: these commands are pasted by a human.
-sh_quote() {
-    local escaped="'\\''"
-    printf "'%s'" "${1//\'/"${escaped}"}"
-}
-
 # The longest matching id owns a task branch (`t-1-b` before `t-1`), as in agent-flow.sh.
 require_branch_of_task() {
     local branch="$1" id="$2" f other
@@ -359,17 +353,16 @@ reopen_step() {
     return "${AGH_ERROR}"
 }
 
-# Set REPO and PR for <branch>. `--head` matches the bare branch name, so a fork's PR is left out.
-find_open_pr() {
-    local json rc=0
+# load_open_pr <branch>: set REPO, and PR to "<isDraft> <url>" or nothing.
+load_open_pr() {
+    local rc=0
     agh_load_token || rc=$? # before origin is looked at: Tier 0 hosts often use SSH
     if [ "${rc}" -eq "${AGH_NEEDS_HOST}" ]; then
         (agh_tier0 reopen "no GH_TOKEN in the main checkout's .env (Tier 0), see .env.example" "${LEFT[@]}") || return
     fi
     [ "${rc}" -eq 0 ] || return "${rc}"
     REPO="$(agh_origin_repo)" || return
-    json="$(agh_gh pr list -R "${REPO}" --head "$1" --base main --state open --json url,isDraft,isCrossRepository)" || return
-    PR="$(jq -r '[.[] | select(.isCrossRepository == false)][0] // empty | "\(.isDraft) \(.url)"' <<<"${json}")" || return "${AGH_ERROR}"
+    PR="$(agh_open_pr "${REPO}" "$1")" || return
 }
 
 # pr_to_draft <branch> [<comment>]: make the branch's open PR a draft again and comment on it.
@@ -377,8 +370,8 @@ find_open_pr() {
 pr_to_draft() {
     local branch="$1" comment="${2:-}"
     LEFT=("gh pr ready ${branch} --undo")
-    [ -z "${comment}" ] || LEFT+=("gh pr comment ${branch} --body $(sh_quote "${comment}")")
-    reopen_step find_open_pr "${branch}" || return
+    [ -z "${comment}" ] || LEFT+=("gh pr comment ${branch} --body $(agh_sh_quote "${comment}")")
+    reopen_step load_open_pr "${branch}" || return
     if [ -z "${PR}" ]; then
         info "${branch} has no open PR, so there is nothing to change on GitHub."
         return 0
@@ -430,7 +423,7 @@ cmd_reopen() {
     taskmd worklog "${id}" --add "Worker: blocked, reopened after Round 3/3: ${reason}" >&2
     commit_tasks "chore(tasks): block task ${id} after round 3/3"
     comment="Task ${id} is blocked after review round 3/3: ${reason}"
-    LEFT=("git push origin ${branch}" "gh pr ready ${branch} --undo" "gh pr comment ${branch} --body $(sh_quote "${comment}")")
+    LEFT=("git push origin ${branch}" "gh pr ready ${branch} --undo" "gh pr comment ${branch} --body $(agh_sh_quote "${comment}")")
     agh_set_host_fallback reopen "${LEFT[@]}"
     { agh_verify_main_rules && agh_push origin "${branch}"; } || rc=$?
     if [ "${rc}" -eq 0 ]; then
