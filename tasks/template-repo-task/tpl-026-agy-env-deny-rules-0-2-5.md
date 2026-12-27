@@ -32,6 +32,7 @@ verify:
 In scope:
 * Add `command(cat .env)` (and any other literal-prefix forms that read `.env`, e.g. `command(cat ./.env)`) to `AGY_MANAGED`'s deny list. Keep the existing merge behaviour (user entries preserved, no duplicates).
 * Bump `base-image/VERSION`, `ARG BASE_IMAGE_TAG` in `.devcontainer/Dockerfile` and the version in `explainer/index.html` to `0.2.5`.
+* Update the `agy` row of the explainer's safety table, which still says "not yet the `.env` rule" (promoted from `tpl-024`).
 * `tests/container-init.bats`: the new rules appear once after repeated init runs, alongside existing user rules.
 
 Out of scope:
@@ -41,6 +42,7 @@ Out of scope:
 
 * [ ] The `agy` settings deny `.env` reads, idempotently.
 * [ ] Version bumped to `0.2.5` consistently (`check-image-version-bump`, explainer drift check).
+* [ ] The explainer's safety table lists the `agy` `.env` rule as in place.
 * [ ] `just check-template` passes.
 
 ## Verification
