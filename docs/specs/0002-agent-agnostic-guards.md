@@ -2,7 +2,7 @@
 
 * **Status:** Draft
 * **Date:** 2026-12-27
-* **Related ADRs:** `docs/adr/0013-agent-agnostic-guards.md` (Proposed; amends ADR-0005, ADR-0012 Decision 8 and spec 0001 Decision D1), ADR-0002, ADR-0003, ADR-0008, ADR-0010, ADR-0012
+* **Related ADRs:** `docs/adr/0013-agent-agnostic-guards.md` (Proposed; amends ADR-0005, ADR-0012 Decision 8 and spec 0001 Decision D1), ADR-0002, ADR-0003, ADR-0008, ADR-0010, ADR-0012, ADR-0014 (spec 0003: Phase 2 is chosen per project)
 
 ---
 
@@ -27,7 +27,7 @@ More importantly, deny lists can't protect the agents' GitHub token. Every agent
 ## 2. Goals
 
 * **Phase 1:** the per-CLI deny rules come from **one canonical list**, rendered into each CLI's format, in files agents can't edit wherever the CLI allows it. A test fails when one CLI misses a rule.
-* **Phase 2:** **no token the agents hold can merge** a PR into `main`. GitHub itself requires the human's approval, so the gate holds whatever CLI runs the agent, however it spells a command, and even if the token leaks.
+* **Phase 2,** in projects that declare the `approval` merge gate (spec 0003 §4.4): **no token the agents hold can merge** a PR into `main`. GitHub itself requires the human's approval, so the gate holds whatever CLI runs the agent, however it spells a command, and even if the token leaks.
 * **Phase 3, when triggered (§4.5):** the token never enters the dev container, and agents can perform only an allow list of GitHub operations.
 * Approving, deleting the repository, pushing to `main`, force-pushing and creating, moving or deleting tags stay impossible for agents, enforced outside the agent's process.
 * The recipes (`just publish`, `pr-status`, `reopen`, `pick`, `cleanup-merged`, `sync-main`, `start-task`, `close-superseded`) keep their interface, envelopes and exit codes (spec 0001 §4.3).
@@ -50,7 +50,7 @@ A guard is only as strong as the place it runs. This spec moves the important on
 | Layer | Agent-agnostic | Strength | What it stops |
 | :--- | :--- | :--- | :--- |
 | Server-side rulesets (`setup-github`) | Yes | Hard | Pushes to `main`, history rewrites, tag updates and deletions, merges without green checks |
-| **Required human approval with a separate agent identity (Phase 2, §4.4)** | Yes | Hard, even for a leaked token | Merges without the human's approval; creating tags |
+| **Required human approval with a separate agent identity (Phase 2, §4.4; projects with the `approval` gate)** | Yes | Hard, even for a leaked token | Merges without the human's approval; creating tags |
 | **Token broker (Phase 3, when triggered, §4.5)** | Yes | Hard against agents | Reading the token; any GitHub operation outside an allow list |
 | Host VS Code settings (ADR-0010) | Yes | Hard while applied | Agents borrowing the human's credentials through VS Code |
 | `.githooks/pre-push` | Yes | Soft (`--no-verify`) | Accidental pushes to `main` and force pushes |
@@ -126,6 +126,8 @@ So the deny list doesn't chase spellings. Inside the container it denies **whole
 
 ### 4.4 Agent identity with a required approval (option D, Phase 2)
 
+**Chosen per project.** Phase 2 is the `approval` value of `github.merge_gate` in `.agenticwork.json` (spec 0003 §4.4). A project that declares `human` (the default) keeps a single account and a fine-grained token, as today, and `setup-github` and `publish` behave as before. Everything below applies to projects that declare `approval`.
+
 **Identity.** A **machine user** is the recommended identity: a second GitHub account the human controls, which GitHub's terms allow for automation. A GitHub App would give short-lived tokens scoped to one repository, but minting them needs the App's private key. That key would then sit in the container, which is worse than a token, until the broker (Phase 3) holds it.
 
 **Token.** Fine-grained tokens only cover repositories owned by the token's owner or by an organization it belongs to. As a collaborator on the human's personal repositories, the machine user therefore needs a classic token:
@@ -138,13 +140,13 @@ So the deny list doesn't chase spellings. Inside the container it denies **whole
 * **To confirm** in the phase's first task: that the collaborator token can do everything the recipes do (push, PRs, ready, comments, failed-run logs, branch rules).
 
 **Rulesets** (`setup-github`):
-* **A new ruleset, "Human approval for main",** requires 1 approving review, with **dismiss stale approvals on push** and **require approval of the most recent push**. Without those two settings, an agent could push again after the human's approval and merge with its own token.
+* **A new ruleset, "Human approval for main",** created only when the declared gate is `approval`, requires 1 approving review, with **dismiss stale approvals on push** and **require approval of the most recent push**. Without those two settings, an agent could push again after the human's approval and merge with its own token.
 * **Its only bypass actor is the repository admin role, in "pull requests only" mode,** so the human's own PRs (plan PRs, host fixes) still merge. The existing rulesets keep no bypass actors, so the required checks still apply to every PR, the human's included.
 * **The template's tag ruleset (`Base image tags`) gets a `creation` rule** with an admin bypass in `always` mode, since tag rulesets have no pull requests and GitHub rejects `pull_request` mode there. The machine user isn't an admin, so only the human can create, move or delete `base-image/v*` tags. That closes spec 0001's tag-squatting risk. Derived projects have no tag ruleset and no base-image tags.
 * The agent account can't approve its own PRs (GitHub refuses that), and as a collaborator with write access it can't change rulesets or settings.
 
 **Recipes and docs.**
-* **`publish`'s protection check** (`agh_verify_main_rules`) reads `rules/branches/main`, which returns every branch rule active on `main`, merged from all rulesets.
+* **`publish`'s protection check** (`agh_verify_main_rules`), when the declared gate is `approval`, reads `rules/branches/main`, which returns every branch rule active on `main`, merged from all rulesets.
   * With `PRs for main` (0 approvals) and `Human approval for main` (1 approval), it gets two `pull_request` rules. It passes if **any** of them requires at least 1 approval with `dismiss_stale_reviews_on_push` and `require_last_push_approval`.
   * That endpoint doesn't show tag rulesets, so `publish` doesn't check the tag rule. `setup-github` verifies it when it writes it.
 * **`setup-github`'s read-back** asserts the exact bypass list per ruleset, instead of today's empty list for all:
@@ -234,7 +236,7 @@ Copilot CLI follows this checklist when it's added. §4.3 already records its ru
 ### 4.7 Rollout
 
 1. **Phase 1, shared deny list** (§4.3): the source file, the renderers for Claude Code, Codex and `agy`, the drift test, the system rule files, and the seeded `agy` rules. Needs one base-image bump, the first after `tpl-026`/`tpl-027` (0.2.5). It replaces `tpl-026`'s single `agy` rule with the generated set.
-2. **Phase 2, agent identity** (§4.4): `setup-github`, `publish`'s protection check and the docs; no base-image bump. One-time host steps: create the machine user, invite it, create its token and put it in `.env`, run `setup-github`.
+2. **Phase 2, agent identity** (§4.4), as the `approval` gate of spec 0003 (after its config file): `setup-github`, `publish`'s protection check and the docs; no base-image bump. One-time host steps, per project that declares `approval`: create the machine user (once), invite it, create its token and put it in `.env`, run `setup-github`. The template itself switches to `approval` in this phase's live run.
 3. **Phase 3, broker** (§4.5), only when a trigger in §4.2 occurs, with its own plan PR. Its first task is a spike that checks the Compose wiring (`mounts`, `workspaceFolder`, project-scoped volumes, `broker-setup` through `docker exec`) on a Windows host, and on macOS or Linux where available.
 
 ### 4.8 Decisions for the Human Gate
@@ -253,6 +255,7 @@ Copilot CLI follows this checklist when it's added. §4.3 already records its ru
 | D10 | (Phase 3) Where the broker's code comes from | Baked into the base image, built through the same `build:` section as `dev` (one pin) | A separate small image |
 | D11 | (Phase 3) Where the token and `owner/repo` live | A named volume mounted only into `broker`, filled by `broker-setup` through `docker exec` | A host directory mounted read-only (not portable to Windows, must exist before start-up) |
 | D12 | (Phase 3) How the library talks to the broker | Typed functions and `(op, args)` payloads; callers change mechanically | Keep `agh_gh` and translate `gh` argument lists (brittle) |
+| D13 | Which projects get Phase 2 | Those that declare `merge_gate: "approval"` (spec 0003); `human` stays the default, `approval` is recommended for public or shared projects | Every project (needs a second account before the first publish) |
 
 ## 5. Edge Cases & Failure Modes
 
@@ -274,6 +277,7 @@ Copilot CLI follows this checklist when it's added. §4.3 already records its ru
 | Agent pushes to its branch after the human approved, then tries to merge | The push dismisses the approval and the last push needs a new one; GitHub refuses the merge |
 | Agent tries to approve its own PR | GitHub refuses: an author can't approve their own PR |
 | Agent creates a `base-image/v*` tag in the template | The tag ruleset's `creation` rule refuses it (Phase 2) |
+| A project declares `human` (spec 0003) | No approval ruleset, no machine user; `publish` checks today's rules only. The merge gate stays soft, as before Phase 2 |
 | A bypass actor is added or removed on a ruleset by hand | `setup-github`'s read-back reports the difference from the expected list; `publish` only notices if the approval rule itself is gone |
 | The human merges their own plan PR | The admin bypass on the approval ruleset lets it through; the required checks still apply |
 | Classic token can't do one of the recipes' operations | Found by the first Phase 2 task; that operation exits 3 with the host commands until solved |
@@ -288,9 +292,9 @@ Copilot CLI follows this checklist when it's added. §4.3 already records its ru
   * amends ADR-0012 Decision 8 and spec 0001 Decision D1: the merge gate becomes hard, option B;
   * closes spec 0001's tag-squatting risk.
   * **Phase 3, when built,** amends ADR-0012 Decision 2 again (token in the broker's volume) and ADR-0008 (Compose layout).
-* **ADR-0005 tiers stay:** Tier 0 has no token, and Tier 2's token is the machine user's.
+* **ADR-0005 tiers stay:** Tier 0 has no token, and Tier 2's token is the machine user's in projects with the `approval` gate. ADR-0014 makes Phase 2 a per-project choice (spec 0003).
 * **Docs:** `README.md` ("Architecture at a Glance"), `explainer/index.html` (safety table, the human's routine), `.env.example`, `AGENTS.md` §3 and §6 (the human approves and merges), and `setup-github`'s instructions.
-* **Derived projects:** `just init-project` keeps the deny list, its renderers and the approval ruleset. As for spec 0001, it deletes this spec and the `template-*.json` rulesets, the tag ruleset included. Each project needs the Phase 2 host steps once, and `setup-github` creates its rulesets.
+* **Derived projects:** `just init-project` keeps the deny list, its renderers and the approval ruleset. As for spec 0001, it deletes this spec and the `template-*.json` rulesets, the tag ruleset included. A project that declares `approval` needs the Phase 2 host steps once, and `setup-github` creates its rulesets.
 
 ## 7. Acceptance Criteria
 
@@ -304,8 +308,8 @@ Phase 1, shared deny list:
 * [ ] `codex execpolicy check` reports `forbidden` for each rendered Codex rule.
 
 Phase 2, agent identity:
-* [ ] `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass in `pull_request` mode) and, in the template, the tag `creation` rule (admin bypass in `always` mode). Its read-back checks the exact bypass list of every ruleset.
-* [ ] `publish` refuses to push unless at least one `pull_request` rule on `main` requires an approval with both push settings.
+* [ ] With `merge_gate: "approval"`, `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass in `pull_request` mode) and, in the template, the tag `creation` rule (admin bypass in `always` mode). Its read-back checks the exact bypass list of every ruleset.
+* [ ] With `approval`, `publish` refuses to push unless at least one `pull_request` rule on `main` requires an approval with both push settings. With `human`, it checks today's rules only.
 * [ ] `setup-github`'s token instructions name the classic scopes and the 90-day expiry.
 * [ ] A PR opened by the machine user can't be merged until the human approves it, and an agent push after the approval dismisses it.
 * [ ] The human's own PRs still merge, with every required check.

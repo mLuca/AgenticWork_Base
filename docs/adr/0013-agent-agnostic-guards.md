@@ -4,6 +4,7 @@
 * **Date:** 2026-12-27
 * **Related Spec:** `docs/specs/0002-agent-agnostic-guards.md` (exists only in the template repository; `just init-project` removes it in derived projects)
 * **Amends:** ADR-0005 and ADR-0012 Decision 2 (whose token Tier 2 uses), ADR-0012 Decision 8 and spec 0001 Decision D1 (the merge gate becomes hard)
+* **Amended by:** ADR-0014 (Decision 2 applies to projects that declare the `approval` merge gate)
 
 ---
 
@@ -32,7 +33,7 @@
    * Copilot CLI's mechanism is recorded now, and its renderer is added with the CLI.
    * **Command families:** inside the container the list denies whole command families (`gh`, `git push`, bare and with arguments) rather than spellings.
    * **Drift test:** it fails when a CLI misses a rule its format can express. The source names the rules a format can't express.
-2. **Phase 2: the agents get their own GitHub identity, and `main` requires the human's approval.**
+2. **Phase 2: the agents get their own GitHub identity, and `main` requires the human's approval,** in every project that declares `merge_gate: "approval"` in `.agenticwork.json` (ADR-0014). `human` stays the default.
    * **Identity and token:** a machine user, invited only to agent-run projects, with a classic token without `workflow`, `admin:*` or `delete_repo`. It replaces the human-account token as Tier 2.
    * **Approval ruleset:** `setup-github` adds one requiring 1 approval, with stale approvals dismissed on push and the last push approved. Its only bypass is the admin role for pull requests, so the human's own PRs still merge.
    * **Tags (template only):** the `Base image tags` ruleset gains a `creation` rule with an admin bypass in `always` mode, because tag rulesets have no pull-request mode.
@@ -55,12 +56,12 @@
 ## Consequences
 
 * **Positive:**
-  * After Phase 2, merging into `main` needs the human's approval, whatever CLI runs the agent and even if the token leaks.
+  * After Phase 2, in projects with the `approval` gate, merging into `main` needs the human's approval, whatever CLI runs the agent and even if the token leaks.
   * Agents can't create tags, which closes spec 0001's tag-squatting risk.
   * Codex gets deny rules, and Claude Code's and Codex's rules move out of the agents' reach.
   * A new CLI inherits every hard guard and gets its soft rules from a renderer.
   * The broker's design is ready for the day a trigger occurs.
 * **Negative / Tradeoffs:**
-  * **New one-time steps.** A second GitHub account, a classic token that reaches every repository the machine user is invited to, and per-project setup steps.
+  * **New one-time steps** for projects that choose `approval`. A second GitHub account, a classic token that reaches every repository the machine user is invited to, and per-project setup steps.
   * **The human's routine changes.** The human approves before merging, and the human's own PRs merge through an admin bypass on the approval ruleset.
   * **Until Phase 3, the token stays readable** inside the container. A leaked token can still push agent branches and open or comment on PRs, but can't merge, approve or create tags.
