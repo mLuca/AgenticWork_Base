@@ -1,7 +1,7 @@
 ---
 id: "tpl-025"
 title: "Human gate: live end-to-end run of a pair from pick to ready PR, merge, and cleanup"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-023", "tpl-024"]
 touches: []
@@ -9,6 +9,7 @@ tags: ["template-maintenance", "agent-prs", "human"]
 verify:
   - type: assert
     check: "One pair took a template task from `just pick` to a ready-for-review PR with no human step; after the merge, `just cleanup-merged` left only main locally, on origin and in the Reviewer clone; deleting a base-image tag through the recipe credential helper was rejected; `gh pr merge` was denied by the agent CLI settings"
+completed_at: 2026-12-27
 ---
 
 # Human Gate: Live End-to-End Run
