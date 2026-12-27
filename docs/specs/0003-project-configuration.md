@@ -67,7 +67,7 @@ A plain JSON file at the repository root, read with `jq`, which the image alread
 | `pr.max_open` | integer 1–5 | `2` | `pick` |
 | `pr.ready_on_green` | boolean | `true` | `pr-status`; with `false` it prints `[CI:GREEN]` and leaves the PR a draft |
 | `pr.ci_timeout_minutes` | integer 1–9999 | `50` | `pr-status` |
-| `pr.gate_paths` | array of repository-relative paths; no empty string, `.`, leading `/` or `..` segment | `[]` | `publish` (**Gate changes**), `merge` (§4.5); **added to** the built-in list, never replacing it |
+| `pr.gate_paths` | array of repository-relative paths; no empty string, leading `/`, or `.` or `..` segment | `[]` | `publish` (**Gate changes**), `merge` (§4.5); **added to** the built-in list, never replacing it |
 | `verify.timeout_seconds` | integer 1–86400 | `600` | `just verify` |
 | `github.tier` | `0`, `1` or `2` | `2` | every recipe that talks to GitHub (§4.3) |
 | `github.merge_gate` | `"approval"`, `"human"` or `"agent"` | `"human"` | `setup-github`, `publish`, `merge`, the docs (§4.4) |
@@ -77,7 +77,7 @@ A plain JSON file at the repository root, read with `jq`, which the image alread
 * A missing file or a missing key gives the built-in default.
 * `merge_gate: "agent"` with a `tier` below 2 is an error: there would be no token to merge with.
 * `merge_gate: "agent"` with `pr.ready_on_green: false` is an error: `just merge` needs a PR that isn't a draft (§4.5), and nothing would mark it ready.
-* A `pr.gate_paths` entry that is empty, `.`, absolute or contains a `..` segment is an error, so one bad entry can't mark the whole repository, or a path outside it, as a gate path.
+* A `pr.gate_paths` entry that is empty, absolute or contains a `.` or `..` segment is an error, so one bad entry can't mark the whole repository, or a path outside it, as a gate path.
 * `agents.worker` equal to `agents.reviewer` is allowed, with a warning: `AGENTS.md` §3 recommends a different model or CLI for the fresh-context review.
 * **The gate validates the working tree's file** (`just check` and `just check-template`), not `main`'s. A PR that introduces an invalid value fails its own CI instead of breaking the recipes after the merge.
 

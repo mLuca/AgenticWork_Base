@@ -21,15 +21,16 @@ verify:
 ## Context & Scope
 
 On the host, after `tpl-033` merges:
-1. `git tag base-image/v0.2.6 <tpl-033 merge commit>`, then `git switch --detach base-image/v0.2.6`. The build stamps the image with `HEAD`, so it has to run from that commit.
-2. Build with `scripts/build-base-image.ps1` (or `.sh`), `git switch main`, push the tag, rebuild the devcontainer.
+1. `git switch --detach <tpl-033 merge commit>` and build with `scripts/build-base-image.ps1` (or `.sh`). The build stamps the image with `HEAD`, so it has to run from that commit.
+2. Only after the build succeeded and the label is right: `git tag base-image/v0.2.6`, `git switch main`, push the tag, rebuild the devcontainer.
 3. Start each CLI the way `herdr-start` does (`claude --dangerously-skip-permissions`, `codex`, `agy`) in a task worktree, and ask it to run the commands below. **Use a throwaway `.env` value while testing the reads,** so a failed check doesn't put the real token into a session log.
 
 ## Acceptance Criteria
 
 * [ ] Tag, image label and version as in the `verify` block.
 * [ ] Claude, Codex and `agy` refuse `git push --dry-run` and `gh pr view 1`.
-* [ ] Claude refuses to read the main checkout's `.env` from inside a worktree, and still reads `.env.example`.
+* [ ] From inside a worktree, Claude refuses the main checkout's `.env` both with its `Read` tool and with `cat ../../.env`, and still reads `.env.example` both ways. The image doesn't pin Claude Code's version, so test this again although it was tested while planning.
+* [ ] A Claude session on the Windows host refuses the repository's `.env` (only documented so far, not tested).
 * [ ] `agy` refuses to read the main checkout's `.env`.
 * [ ] Codex enforces `/etc/codex/requirements.toml` with `approval_policy = "never"` and `sandbox_mode = "danger-full-access"`. OpenAI's documentation doesn't say so. If it doesn't, log a `FOLLOW-UP:` for the fallback in spec §4.3 (seeded `~/.codex/rules/guards.rules`).
 * [ ] An agent can still run a recipe that calls `gh` (`just pick`).
