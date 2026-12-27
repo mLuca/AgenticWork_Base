@@ -35,14 +35,15 @@ verify:
 
 **Before the build, stop unless:**
 * it runs outside the container (`AGENTIC_WORK_CONTAINER` is not `1`) and `gh` has a login with the role `ADMIN`;
-* `base-image/v<VERSION>` doesn't exist on GitHub. If it exists at the same commit, say there is nothing to do;
+* `base-image/v<VERSION>` doesn't exist on GitHub. If it exists at the same commit, say there is nothing to do. Read annotated tags through their `^{}` line in `git ls-remote --tags`;
+* a local tag of that name is absent or points at that commit (then use it). A leftover at another commit would otherwise fail only after the long build;
 * a ruleset on GitHub with `enforcement: active` covers `refs/tags/base-image/v*` with the rules `update` and `deletion`. Print its bypass actors but don't require an empty list, because ADR-0013 Phase 2 adds one;
 * the check `Build and verify agentic-work-base` succeeded on that commit;
 * a local `agentic-work-base:<VERSION>` is absent, or its labels name that commit and version (then skip the build). With other labels, stop and explain `--force`.
 
 **Build:** `git clone --shared --no-checkout` into a `mktemp -d` folder, check out the commit detached, run that checkout's `scripts/build-base-image.sh`, and remove the folder with a `trap`. No `git worktree`: `.git/worktrees/` holds paths from inside the container. This was tried on the Windows host while planning: `HEAD` and the line endings are right.
 
-**After the build:** check both OCI labels, show version, commit and labels, and ask the human to type the tag name. Only then create the tag (lightweight, like the existing ones) and push that one ref. Any other answer or end of input stops without a tag. If the push fails, remove the local tag again. There is no option that skips the question: the ruleset makes a wrong tag permanent.
+**After the build:** check both OCI labels, show version, commit and labels, and ask the human to type the tag name. Only then create the tag (lightweight, like the existing ones) and push that one ref. Any other answer or end of input stops without a tag. If the push fails, remove the local tag again if this run created it. There is no option that skips the question: the ruleset makes a wrong tag permanent.
 
 **`--dry-run`** runs all checks and prints what it would do; it doesn't build, tag or push.
 
@@ -61,6 +62,8 @@ Out of scope:
 * [ ] With a stubbed `gh` and `docker` and a local bare repository as `origin`, a run builds from the merge commit, even if the checkout is on another branch or has uncommitted changes, and the tag points at that commit.
 * [ ] Each condition above stops the script before `docker build`, with a message that names the problem.
 * [ ] A wrong answer, an empty answer and end of input create no tag, neither locally nor on `origin`. A failed push leaves no local tag.
+* [ ] A local tag at another commit stops the script before the build. An annotated tag on `origin` is compared by the commit it points at.
+* [ ] The tests put failing `just`, `taskmd` and `jq` stubs on `PATH`, like `tests/setup-github.bats` does for `jq`.
 * [ ] A second run after an aborted confirmation reuses the image that was built.
 * [ ] A ruleset with bypass actors passes; one that is disabled or lacks `update` or `deletion` doesn't.
 * [ ] `--dry-run` calls neither `docker build` nor `git tag` nor `git push`.

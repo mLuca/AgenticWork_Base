@@ -43,10 +43,10 @@ It also prints a list for the human that never fails: tasks that are still open 
 **`scripts/template/release-template.sh [--dry-run] <version>`**, run by the human on the host:
 1. The host checks from `host-release.sh`: outside the container, `gh` role `ADMIN`, an active ruleset with `update` and `deletion` on `refs/tags/v*`.
 2. `git fetch origin`. The commit is the tip of `origin/main`; the state of the checkout doesn't matter.
-3. `release-check.sh` on that commit, in a temporary `git clone --shared`. The `origin` of such a clone is the local checkout, so give it the real remote URL first. Otherwise the tag checks compare against local tags.
+3. `release-check.sh` on that commit, in a temporary `git clone --shared`. The `origin` of such a clone is the local checkout, so give it the real remote URL first; otherwise the tag checks compare against local tags. Its `refs/remotes/origin/main` is the checkout's local `main`, which may be behind, so set it to the release commit with `git update-ref`.
 4. All checks that the rulesets require on `main` succeeded on that commit, and no other check run on it is pending or failed. `Base Image Smoke Build` only runs when `base-image/` changes, so its absence is fine.
-5. Show version, commit and the list for the human, and ask them to type the tag name. Then create and push that one tag, as in `tpl-041`.
-6. `gh release create v<version> --verify-tag --draft --generate-notes --notes-start-tag <previous v* tag>`. Print the draft's URL; the human edits and publishes it. The start tag is needed because `v1.0.0` has no GitHub Release to count from. If this step fails, the tag stays, and the script prints the command to repeat.
+5. Note the highest existing `v*` tag on GitHub as the previous release. Show version, commit and the list for the human, and ask them to type the tag name. Then create and push that one tag, as in `tpl-041`.
+6. `gh release create v<version> --verify-tag --draft --generate-notes --notes-start-tag <previous release>`, without the last option if there is none. Print the draft's URL; the human edits and publishes it. The start tag is needed because `v1.0.0` has no GitHub Release to count from. If this step fails, the tag stays, and the script prints the command to repeat.
 
 **`README.md`:** the release steps, in order: release PR with the raised version, `just release-check`, merge, tag script, publish the draft.
 
@@ -60,6 +60,8 @@ Out of scope:
 * [ ] The list for the human doesn't change the exit code.
 * [ ] A required check that is missing, pending or failed on `origin/main` stops the tag script; a missing `Base Image Smoke Build` doesn't.
 * [ ] A tag that exists only on the real remote is seen from inside the temporary clone.
+* [ ] The tag script works while the checkout's local `main` is behind `origin/main`, with the image tag on a commit that local `main` doesn't have yet.
+* [ ] The tests put failing `just`, `taskmd` and `jq` stubs on `PATH`.
 * [ ] A wrong answer, an empty answer and end of input create no tag. `--dry-run` creates neither tag nor release.
 * [ ] The GitHub Release is created as a draft, only after the push, and never creates the tag itself.
 * [ ] `just check-template` passes.
