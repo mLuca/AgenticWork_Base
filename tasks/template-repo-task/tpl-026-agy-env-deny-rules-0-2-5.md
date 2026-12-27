@@ -1,7 +1,7 @@
 ---
 id: "tpl-026"
 title: "Deny .env reads in agy's baked-in settings and bump the base image to 0.2.5"
-status: in-progress
+status: in-review
 priority: low
 dependencies: ["tpl-014"]
 touches:
