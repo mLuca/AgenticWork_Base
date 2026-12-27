@@ -1,7 +1,7 @@
 ---
 id: "tpl-024"
 title: "Update AGENTS.md, the four workflow skills, README, explainer and .env.example for agent-published PRs"
-status: in-progress
+status: in-review
 priority: high
 dependencies: ["tpl-018", "tpl-020", "tpl-021", "tpl-022"]
 touches:
