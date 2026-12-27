@@ -1,7 +1,7 @@
 ---
 id: "tpl-027"
 title: "Human gate: build, tag, and adopt base image 0.2.5 after tpl-026 merges"
-status: pending
+status: completed
 priority: low
 dependencies: ["tpl-026"]
 touches: []
@@ -9,6 +9,7 @@ tags: ["template-maintenance", "base-image", "human"]
 verify:
   - type: assert
     check: "git tag base-image/v0.2.5 points at the tpl-026 merge commit on origin; agentic-work-base:0.2.5 exists locally with org.opencontainers.image.revision equal to that commit; after a devcontainer rebuild, agy's settings.json deny list contains the .env rules and the Herdr panes start"
+completed_at: 2026-12-27
 ---
 
 # Human Gate: Build, Tag, and Adopt Base Image `0.2.5`

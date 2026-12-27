@@ -1,6 +1,6 @@
 # ADR-0010: Block VS Code Git Credential Forwarding into Agent Panes
 
-* **Status:** Proposed (accepted when task `tpl-008` merges)
+* **Status:** Accepted (2026-12-02, with task `tpl-008`)
 * **Date:** 2026-12-02
 * **Amends:** ADR-0005 (Tier 0 "no write credentials") and ADR-0008 (threat model)
 

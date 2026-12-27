@@ -1,6 +1,6 @@
 # ADR-0011: Persistent Per-Project Git Identity on a Named Volume at `~/.config/git`
 
-* **Status:** Proposed (accepted when task `tpl-010` merges)
+* **Status:** Accepted (2026-12-04, with task `tpl-010`)
 * **Date:** 2026-12-04
 * **Related:** ADR-0002 (per-project isolation), ADR-0006 Decision 6 (handoff/verdict helpers), ADR-0009 (system gitconfig), ADR-0010 Decision 2 (`copyGitConfig: false`, attach with `docker exec`)
 

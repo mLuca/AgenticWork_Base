@@ -1,6 +1,6 @@
 # Spec 0001: Agent-Driven Task Pick-Up, Draft PRs, and Post-Merge Cleanup
 
-* **Status:** Approved (2026-12-08); amended 2026-12-24 (follow-ups from `tpl-017`: local `main` ref update, offline option for a private remote without a token, credential helper cleared on tokenless fetches)
+* **Status:** Implemented (2026-12-27, live run `tpl-025`); approved 2026-12-08; amended 2026-12-24 (follow-ups from `tpl-017`: local `main` ref update, offline option for a private remote without a token, credential helper cleared on tokenless fetches)
 * **Date:** 2026-12-08
 * **Related ADRs:** `docs/adr/0012-agent-published-draft-prs.md` (Accepted; amends ADR-0005 and ADR-0006), ADR-0002, ADR-0007, ADR-0008, ADR-0010, ADR-0011
 

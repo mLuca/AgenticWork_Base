@@ -1,8 +1,8 @@
 # Spec 0003: Project Configuration (`.agenticwork.json`)
 
-* **Status:** Draft
+* **Status:** Approved (2026-12-27); not implemented yet
 * **Date:** 2026-12-27
-* **Related ADRs:** `docs/adr/0014-project-configuration.md` (Proposed; amends ADR-0005, ADR-0012 Decision 8 and ADR-0013 Decision 2), ADR-0006, ADR-0012, ADR-0013, spec 0002
+* **Related ADRs:** `docs/adr/0014-project-configuration.md` (Accepted; amends ADR-0005, ADR-0012 Decision 8 and ADR-0013 Decision 2), ADR-0006, ADR-0012, ADR-0013, spec 0002
 
 ---
 
