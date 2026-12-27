@@ -16,14 +16,14 @@
 ## Decision
 
 1. **One tracked file, `.agenticwork.json`** (plain JSON, read with `jq`), with built-in defaults for every key. Without the file, everything behaves as before. A single reader validates it and rejects unknown keys, wrong types and out-of-range values.
-2. **Recipes read it from `main` as last synced,** never from the working tree, so a branch can't change its own rules by accident. The file is always a gate path, so every change to it is listed in the PR body.
+2. **Recipes read it from `main` as last synced,** never from the working tree, so a branch can't change its own rules by accident. The file is always a gate path, so every change to it is listed in the PR body. Two deliberate exceptions: the gate validates the working tree's file, so an invalid value fails the PR's own CI, and `setup-github`, run by the human on the host, reads its own checkout without `jq`.
 3. **Two kinds of keys:**
    * **Ergonomic defaults** (Worker and Reviewer CLI, PR limit, ready on green, CI wait, `verify` timeout, extra gate paths). Arguments and environment variables still override them. Gate paths can only be added.
    * **Policy keys** can only make the recipes stricter than GitHub and the token allow:
      * `github.tier` is a ceiling: 0 never loads a token, 1 allows reads only, 2 behaves as ADR-0012.
      * `github.merge_gate` declares who merges: `approval` (ADR-0013 Phase 2, GitHub requires the human's approval), `human` (the default and today's behavior), or `agent` (sandboxes only).
 4. **GitHub stays the boundary.** Only `setup-github`, run by the human with their own login, changes rulesets; removing the approval ruleset needs the human's confirmation. `publish` verifies what the declared gate needs on GitHub and exits 3 when it's missing.
-5. **The `agent` gate merges only through `just merge`,** only `task/*` PRs whose task is `completed` and `approved`, with every required check green on the pushed head and no gate changes in the diff. Everything else stays the human's. Agents still never run `gh` themselves, and a host assistant never merges.
+5. **The `agent` gate merges only through `just merge`,** only `task/*` PRs whose task is `completed` and `approved`, that are ready and conflict-free, with every required check green on the pushed head and no gate changes in that head's diff. It needs tier 2 and `ready_on_green`, and it doesn't combine with ADR-0013's broker, which refuses merges. Everything else stays the human's. Agents still never run `gh` themselves, and a host assistant never merges.
 
 ## Alternatives Considered
 

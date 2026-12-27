@@ -67,7 +67,7 @@ A plain JSON file at the repository root, read with `jq`, which the image alread
 | `pr.max_open` | integer 1–5 | `2` | `pick` |
 | `pr.ready_on_green` | boolean | `true` | `pr-status`; with `false` it prints `[CI:GREEN]` and leaves the PR a draft |
 | `pr.ci_timeout_minutes` | integer 1–9999 | `50` | `pr-status` |
-| `pr.gate_paths` | array of repository paths | `[]` | `publish` (**Gate changes**), `merge` (§4.5); **added to** the built-in list, never replacing it |
+| `pr.gate_paths` | array of repository-relative paths; no empty string, `.`, leading `/` or `..` segment | `[]` | `publish` (**Gate changes**), `merge` (§4.5); **added to** the built-in list, never replacing it |
 | `verify.timeout_seconds` | integer 1–86400 | `600` | `just verify` |
 | `github.tier` | `0`, `1` or `2` | `2` | every recipe that talks to GitHub (§4.3) |
 | `github.merge_gate` | `"approval"`, `"human"` or `"agent"` | `"human"` | `setup-github`, `publish`, `merge`, the docs (§4.4) |
@@ -76,16 +76,22 @@ A plain JSON file at the repository root, read with `jq`, which the image alread
 * An unknown key, a wrong type or a value out of range is an error (exit 1) that names the key, so a typo can't silently fall back to a default.
 * A missing file or a missing key gives the built-in default.
 * `merge_gate: "agent"` with a `tier` below 2 is an error: there would be no token to merge with.
+* `merge_gate: "agent"` with `pr.ready_on_green: false` is an error: `just merge` needs a PR that isn't a draft (§4.5), and nothing would mark it ready.
+* A `pr.gate_paths` entry that is empty, `.`, absolute or contains a `..` segment is an error, so one bad entry can't mark the whole repository, or a path outside it, as a gate path.
 * `agents.worker` equal to `agents.reviewer` is allowed, with a warning: `AGENTS.md` §3 recommends a different model or CLI for the fresh-context review.
-* The gate validates the committed file (`just check` and `just check-template`).
+* **The gate validates the working tree's file** (`just check` and `just check-template`), not `main`'s. A PR that introduces an invalid value fails its own CI instead of breaking the recipes after the merge.
 
-**Precedence for ergonomic keys:** a recipe argument, then an environment variable (`WORKER_AGENT`, `REVIEWER_AGENT`, as today), then the config, then the built-in default.
+**Precedence for ergonomic keys:** a recipe argument, then an environment variable (`WORKER_AGENT`, `REVIEWER_AGENT`, as today), then the config, then the built-in default. So the config isn't shadowed, the `justfile` defaults of these arguments become empty: `herdr-start worker="" reviewer=""` (today `claude` and `codex`) and `verify id timeout=""` (today `600`). The scripts resolve an empty argument through the config.
 
 ### 4.2 Which copy counts
 
 Agents edit tracked files on their branches, so a recipe never reads the policy from the working tree. **Every recipe reads the config from `main` as last synced:** `git show refs/remotes/origin/main:.agenticwork.json`, or local `main` where there's no remote-tracking ref (Tier 0 offline). The main checkout and every worktree therefore see the same values, and a change takes effect once its PR is merged.
 
-This stops a branch from changing its own rules by accident. It doesn't stop a hostile agent: every local ref is writable by `dev`. That's why the policy keys can only add restrictions on top of GitHub's (§4.3, §4.4), and why the file is a built-in gate path: any change to it is listed under **Gate changes** in the PR body.
+**Two exceptions,** both run on purpose against a specific copy:
+* **The gate** validates the working tree's file (§4.1).
+* **`setup-github`** reads the working tree of the checkout the human runs it in. The human is the authority there, and during task 001 the file may not be on `main` yet. It prints the tier and merge gate it applies before changing anything. It runs on the host with only bash, git and gh (no `jq`, so stock Git Bash on Windows works), so it doesn't use the reader. It extracts the two values with `grep -oE` on `"tier"` and `"merge_gate"`: the schema makes both key names unique, and it exits 1 if either value isn't one the schema allows. The gate has already checked that the file is valid JSON.
+
+Reading from `main` stops a branch from changing its own rules by accident. It doesn't stop a hostile agent: every local ref is writable by `dev`. That's why the policy keys can only add restrictions on top of GitHub's (§4.3, §4.4), and why the file is a built-in gate path: any change to it is listed under **Gate changes** in the PR body.
 
 ### 4.3 `github.tier`: a ceiling, never an override
 
@@ -97,7 +103,9 @@ The effective tier is the lower of the declared tier and what the token and GitH
 | `1` | The token is used for reads only: counting PRs in `pick`, watching CI in `pr-status`, the merged-PR checks of `cleanup-merged`. Pushes, remote branch deletions, creating or editing PRs, marking them ready and comments exit 3 with the host commands. `setup-github` prints the read-only token instructions of ADR-0005 |
 | `2` | As today: the token publishes, and `publish` still verifies `main`'s protection first. If GitHub lacks it, `publish` exits 3 exactly as now |
 
-A token that can do less than the declared tier still fails as it does today (401 or 403 → exit 3). `just setup-github` prints the token instructions for the declared tier and merge gate (§4.4).
+A token that can do less than the declared tier still fails as it does today (401 or 403 → exit 3).
+
+**Token instructions.** `just setup-github` prints them for the declared tier first: tier 0 says to put no token in `.env`, tier 1 describes ADR-0005's read-only fine-grained token, whatever the merge gate says. Only tier 2 uses the merge gate's row in §4.4 (the machine user's classic token for `approval`, the human's fine-grained token otherwise). It never tells a tier 0 or 1 project to create a write token.
 
 ### 4.4 `github.merge_gate`: who merges, and what enforces it
 
@@ -124,13 +132,15 @@ A new recipe, run from the task's worktree after `[CI:GREEN]`. It merges only wh
 1. The declared merge gate on `main` is `agent`. Otherwise it exits 1.
 2. The branch is `task/<id>-*`. `plan/*` PRs stay the human's gate on the task list, and `fix/*` PRs have no task file to carry an approval.
 3. The task on the branch's head is `completed` with the `approved` tag, as `check-task-approvals` requires anyway.
-4. The PR is open, not a draft, its head is the pushed `HEAD`, and every required check is green on it.
-5. **No gate changes:** the PR's diff against its merge base touches none of the built-in gate paths, `.agenticwork.json` or `pr.gate_paths`. CI runs the PR branch's own `justfile`, scripts and tests (spec 0001 §4.7), so a PR that changes them always needs the human.
-6. The merge method is one the ruleset allows (`allowed_merge_methods`), first in the order merge, squash, rebase.
+4. The PR is open, not a draft, GitHub reports it `MERGEABLE` (no conflict), its head commit (`headRefOid`) is the pushed `HEAD`, and every required check is green on that commit.
+5. **No gate changes:** the diff from the merge base to that head commit touches none of the built-in gate paths, `.agenticwork.json` or `pr.gate_paths`. It is computed from commits only, never from the working tree, so uncommitted files don't count either way. CI runs the PR branch's own `justfile`, scripts and tests (spec 0001 §4.7), so a PR that changes them always needs the human.
+6. The merge method is allowed **both** by the ruleset (`allowed_merge_methods`) and by the repository's own settings (`allow_merge_commit`, `allow_squash_merge`, `allow_rebase_merge`), which can be narrower. From that intersection it takes the first in the order merge, squash, rebase; an empty intersection is exit 1.
 
 It then merges through the library (`agh_gh pr merge` with `--match-head-commit`, so a push in between makes it fail), prints `[PR:MERGED] <url>`, and the Worker runs `just cleanup-merged` from the main checkout as after any merge.
 
 **What `agent` gives up.** The Reviewer's approval becomes the last review before `main`. The human's remaining gates are the spec, the plan PR, any PR with gate changes, and blocked tasks. A project with an incomplete `pr.gate_paths` (for example a linter config that isn't listed) lets agents merge a weakened check. `setup-github` and `README.md` say so when the gate is `agent`.
+
+**Not with the broker.** Spec 0002 Phase 3's broker refuses merges by design. A project that declares `agent` doesn't run the broker; if Phase 3 is ever built, its setup refuses to start for a project whose `main` declares `agent`, instead of growing a merge operation.
 
 **`AGENTS.md` §6** keeps "never merge" as the rule and adds the one exception: in a project whose `main` declares `merge_gate: "agent"`, agents merge `task/*` PRs only through `just merge`. A host assistant never merges in any mode.
 
@@ -144,11 +154,11 @@ It then merges through the library (`agh_gh pr merge` with `--match-head-commit`
 | `scripts/agent-flow.sh` | `pick`'s limit from `pr.max_open`; tier 0 skips the token |
 | `scripts/agent-pr.sh` | `pr-status`'s default wait and ready step; `publish`'s gate paths (built-ins plus `.agenticwork.json` plus `pr.gate_paths`) and its per-gate protection check; `merge` (§4.5) |
 | `scripts/agent-github.sh` | Tier ceiling in `agh_load_token` (0: no token) and a read-only guard for writes (1) |
-| `scripts/setup-github.sh` | Token instructions and rulesets per tier and gate; confirmed removal of the approval ruleset |
-| `justfile` | `verify`'s default from the config; new `merge` recipe |
+| `scripts/setup-github.sh` | Reads tier and gate from the working tree without `jq` (§4.2); token instructions per tier, then per gate; rulesets per gate; confirmed removal of the approval ruleset |
+| `justfile` | Empty defaults for `herdr-start`'s CLIs and `verify`'s timeout, resolved through the config; new `merge` recipe |
 | `template.just` (`init-project`) | Keeps `.agenticwork.json`; deletes this spec like specs 0001 and 0002 |
 | `tasks/001-configure-project-toolchain.md` | A step to review `.agenticwork.json`: CI wait, gate paths for the project's manifests and linter configs, merge gate |
-| Tests | bats for the reader (defaults, unknown keys, ranges, the `agent`-needs-tier-2 rule, reading from `main`), each recipe's use of its keys, `merge`'s six conditions, and a check that each required check in `.github/rulesets/main.json` is a job name in `.github/workflows/` |
+| Tests | bats for the reader (defaults, unknown keys, ranges, invalid gate paths, the two `agent` combinations, reading from `main`), for `setup-github`'s extractor and its per-tier instructions, each recipe's use of its keys, `merge`'s six conditions, and a check that each required check in `.github/rulesets/main.json` is a job name in `.github/workflows/` |
 | Docs | `AGENTS.md` §1, §3 and §6, `README.md`, `explainer/index.html`, `.env.example`, the `work-task` skill (`just merge` in `agent` mode) |
 
 ### 4.7 Rollout
@@ -186,6 +196,13 @@ It then merges through the library (`agh_gh pr merge` with `--match-head-commit`
 | `just merge` with `merge_gate` other than `agent` | Exit 1: merging is the human's |
 | `pr.ready_on_green: false` | `[CI:GREEN]` is printed, the PR stays a draft, and the Worker reports that the human marks it ready |
 | `agents.worker` names a CLI the image doesn't have | `herdr-start` fails with the supported list, as for an unknown argument today |
+| A PR adds an invalid value to `.agenticwork.json` | The gate validates the working tree's file, so the PR's own CI fails |
+| `merge_gate: "agent"` with `ready_on_green: false` | Validation error: the PR would stay a draft and `just merge` would never run |
+| `pr.gate_paths` contains `""`, `"."`, `"/"` or `"../x"` | Validation error naming the entry |
+| Tier 0 or 1 declared with any merge gate | `setup-github` prints the instructions for that tier only, never for a write token |
+| `just merge` on a PR with a conflict | GitHub doesn't report it `MERGEABLE`; exit 2 |
+| The ruleset allows squash and merge, the repository only rebase | Empty intersection; `just merge` exits 1 and names both settings |
+| Phase 3's broker in a project that declares `agent` | The broker's setup refuses; the two don't combine |
 | `max_open: 1` | `pick` returns exit 2 while one agent PR is open: strictly serial |
 | `init-project` in a new project | The file is kept with the template's values; task 001 reviews them |
 
@@ -203,7 +220,9 @@ It then merges through the library (`agh_gh pr merge` with `--match-head-commit`
 
 Step 1, config file and ergonomic keys:
 * [ ] `.agenticwork.json` exists with the template's values, and the gate validates it.
-* [ ] The reader returns built-in defaults for a missing file or key, rejects unknown keys, wrong types and out-of-range values with a message naming the key, and reads from `main` as last synced.
+* [ ] The reader returns built-in defaults for a missing file or key, rejects unknown keys, wrong types, out-of-range values and invalid gate paths with a message naming the key, and reads from `main` as last synced.
+* [ ] The gate validates the working tree's `.agenticwork.json`.
+* [ ] The `justfile` defaults of `herdr-start`'s CLIs and `verify`'s timeout are empty and resolve through the config.
 * [ ] `herdr-start`, `pick`, `pr-status`, `verify` and `publish` take their defaults from the config; arguments and the existing environment variables still override them.
 * [ ] `pr.gate_paths` adds to the built-in gate paths, which include `.agenticwork.json`.
 * [ ] A test fails when a required check in `.github/rulesets/main.json` isn't a job name in `.github/workflows/`.
@@ -211,10 +230,11 @@ Step 1, config file and ergonomic keys:
 Step 2, policy keys:
 * [ ] Declared tier 0 never loads a token; tier 1 makes every write exit 3 with host commands and keeps reads working.
 * [ ] `publish` requires the approval rule only when the declared gate is `approval`.
-* [ ] `setup-github` prints token instructions for the declared tier and gate, creates the approval ruleset only for `approval`, and removes it only after naming it and getting `--yes`.
+* [ ] `setup-github` reads tier and gate without `jq` from its own working tree, prints the instructions for tier 0 or 1 regardless of the gate and for tier 2 per gate, creates the approval ruleset only for `approval`, and removes it only after naming it and getting `--yes`.
 
 Step 3, `agent` gate:
-* [ ] `just merge` refuses (exit 2) for each failed condition of §4.5 and merges only when all hold, with `--match-head-commit`.
+* [ ] The validator rejects `agent` with a tier below 2 or with `ready_on_green: false`.
+* [ ] `just merge` refuses for each failed condition of §4.5 (a conflict, gate changes in the head commit's diff, an empty merge-method intersection included) and merges only when all hold, with `--match-head-commit`.
 * [ ] It exits 1 unless `main` declares `agent`.
 * [ ] `AGENTS.md` §6 and the `work-task` skill describe the exception and its limits.
 * [ ] `just check-template` passes after each step.
