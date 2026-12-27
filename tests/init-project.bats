@@ -26,7 +26,10 @@ TEMPLATE_ONLY=(
     .github/workflows/base-image.yml
     .github/rulesets/template-main.json
     .github/rulesets/template-base-image-tags.json
+    .github/rulesets/template-release-tags.json
     docs/specs/0001-agent-published-prs.md
+    docs/specs/0002-agent-agnostic-guards.md
+    docs/specs/0003-project-configuration.md
     scripts/build-base-image.sh
     scripts/build-base-image.ps1
     explainer

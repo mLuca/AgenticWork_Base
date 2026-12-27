@@ -116,7 +116,7 @@ map_lines() { grep -E '^\.github/rulesets/[^|]+\|[^|]+\|(branch|tag)$' "${REPO_R
 # --- tracked files ---------------------------------------------------------------
 
 @test "rulesets: the script's map and the tracked files match" {
-    [ "$(map_lines | wc -l)" -eq 3 ]
+    [ "$(map_lines | wc -l)" -eq 4 ]
     while IFS='|' read -r file name target; do
         "${REAL_JQ}" -e --arg n "${name}" --arg t "${target}" \
             '.name == $n and .target == $t and .enforcement == "active" and .bypass_actors == []' "${REPO_ROOT}/${file}" >/dev/null || fail "${file}"
@@ -152,6 +152,9 @@ map_lines() { grep -E '^\.github/rulesets/[^|]+\|[^|]+\|(branch|tag)$' "${REPO_R
         grep -Fxqr "    name: ${name}" "${REPO_ROOT}/.github/workflows/" || fail "no job: ${name}"
     done < <("${REAL_JQ}" -r "${contexts} | .context" "${REPO_ROOT}/.github/rulesets/template-main.json")
     [ "$("${REAL_JQ}" -r '[.rules[].type] | sort | join(",")' "${REPO_ROOT}/.github/rulesets/template-base-image-tags.json")" = "deletion,update" ]
+    release="${REPO_ROOT}/.github/rulesets/template-release-tags.json"
+    [ "$("${REAL_JQ}" -r '[.rules[].type] | sort | join(",")' "${release}")" = "deletion,update" ]
+    [ "$("${REAL_JQ}" -c .conditions.ref_name "${release}")" = '{"include":["refs/tags/v*"],"exclude":[]}' ]
 }
 
 # --- applying --------------------------------------------------------------------
@@ -159,10 +162,10 @@ map_lines() { grep -E '^\.github/rulesets/[^|]+\|[^|]+\|(branch|tag)$' "${REPO_R
 @test "setup: creates every ruleset, enables branch deletion and prints the token steps" {
     run run_setup
     [ "${status}" -eq 0 ] || fail "${output}"
-    [ "$(grep -c 'created' <<<"${output}")" -eq 3 ] || fail "${output}"
-    [ "$(writes | grep -c '^POST ')" -eq 3 ]
+    [ "$(grep -c 'created' <<<"${output}")" -eq 4 ] || fail "${output}"
+    [ "$(writes | grep -c '^POST ')" -eq 4 ]
     [ "$(hub repo.json .deleteBranchOnMerge)" = true ]
-    for f in main template-main template-base-image-tags; do
+    for f in main template-main template-base-image-tags template-release-tags; do
         want="$("${REAL_JQ}" -S . ".github/rulesets/${f}.json")"
         name="$("${REAL_JQ}" -r .name ".github/rulesets/${f}.json")"
         got="$("${REAL_JQ}" -S --arg n "${name}" 'select(.name == $n) | del(.id, .source_type)' "${HUB}"/rulesets/*.json)"
@@ -184,13 +187,13 @@ map_lines() { grep -E '^\.github/rulesets/[^|]+\|[^|]+\|(branch|tag)$' "${REPO_R
     assert_output_contains "applied 'PRs for main'"
     grep -qx 'PUT repos/acme/widgets/rulesets/42' "${CALLS}"
     [ "$(hub rulesets/42.json '.bypass_actors | length')" = 0 ]
-    [ "$(find "${HUB}/rulesets" -name '*.json' | wc -l)" -eq 3 ]
+    [ "$(find "${HUB}/rulesets" -name '*.json' | wc -l)" -eq 4 ]
     : > "${CALLS}"
     run run_setup
     [ "${status}" -eq 0 ] || fail "${output}"
     assert_output_lacks "created"
     [ "$(writes | grep -vc '^PUT ')" -eq 0 ] || fail "$(writes)"
-    [ "$(find "${HUB}/rulesets" -name '*.json' | wc -l)" -eq 3 ]
+    [ "$(find "${HUB}/rulesets" -name '*.json' | wc -l)" -eq 4 ]
 }
 
 @test "setup: rulesets with another name, another target or from the organization are untouched" {
@@ -202,7 +205,7 @@ map_lines() { grep -E '^\.github/rulesets/[^|]+\|[^|]+\|(branch|tag)$' "${REPO_R
     [ "${status}" -eq 0 ] || fail "${output}"
     [ "$(cat "${HUB}"/rulesets/[789].json | cksum)" = "${sum}" ]
     [ ! -e "${HUB}/rulesets/1.json" ] || fail "the organization's rulesets were listed"
-    [ "$(writes | grep -c '^POST ')" -eq 3 ]
+    [ "$(writes | grep -c '^POST ')" -eq 4 ]
 }
 
 @test "setup: without .agentic-template only main.json is applied" {
@@ -266,7 +269,7 @@ map_lines() { grep -E '^\.github/rulesets/[^|]+\|[^|]+\|(branch|tag)$' "${REPO_R
     [ "${status}" -eq 0 ] || fail "${output}"
     assert_no_writes
     assert_output_contains "would apply 'PRs for main'"
-    [ "$(grep -c "would create '" <<<"${output}")" -eq 2 ]
+    [ "$(grep -c "would create '" <<<"${output}")" -eq 3 ]
     assert_output_contains "delete_branch_on_merge"
     # The server's version and the file's.
     assert_output_contains '"context":"Typo check"'

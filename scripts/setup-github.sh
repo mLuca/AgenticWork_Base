@@ -15,6 +15,7 @@ RULESETS='
 .github/rulesets/main.json|PRs for main|branch
 .github/rulesets/template-main.json|Template checks for main|branch
 .github/rulesets/template-base-image-tags.json|Base image tags|tag
+.github/rulesets/template-release-tags.json|Release tags|tag
 '
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }

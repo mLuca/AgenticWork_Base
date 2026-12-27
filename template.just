@@ -156,11 +156,14 @@ init-project:
         .github/workflows/base-image.yml \
         .github/rulesets/template-main.json \
         .github/rulesets/template-base-image-tags.json \
+        .github/rulesets/template-release-tags.json \
         scripts/build-base-image.sh \
         scripts/build-base-image.ps1 \
         explainer \
         docs/reviews \
         docs/specs/0001-agent-published-prs.md \
+        docs/specs/0002-agent-agnostic-guards.md \
+        docs/specs/0003-project-configuration.md \
         tasks/template-repo-task \
         tasks/.worklogs \
         tests; do
