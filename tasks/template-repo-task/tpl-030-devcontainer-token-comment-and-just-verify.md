@@ -1,7 +1,7 @@
 ---
 id: "tpl-030"
 title: "Align the devcontainer.json token comment with ADR-0012 and add just verify with a gate-sized timeout"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-024"]
 touches:
