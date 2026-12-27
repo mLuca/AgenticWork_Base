@@ -2,7 +2,7 @@
 
 * **Status:** Accepted (2026-12-08)
 * **Date:** 2026-12-08
-* **Related Spec:** `docs/specs/0001-agent-published-prs.md`
+* **Related Spec:** `docs/specs/0001-agent-published-prs.md` (exists only in the template repository; `just init-project` removes it in derived projects)
 * **Amends:** ADR-0005 (Tier 2 conditions, permissions and token delivery) and ADR-0006 (Worker lifecycle after approval, task pick-up, cleanup)
 
 ---
