@@ -29,7 +29,7 @@ verify:
 In scope:
 * **`.agentic-template`** gets a line `version=1.0.0`, the last template release. `init-project` already requires this file and deletes it at the end.
 * **`init-project`** writes the version and the date into the `README.md` stub, for example "Created from AgenticWork_Base `v1.0.0` or later, initialized on 2026-12-28". "Or later" is needed because `--template` copies `main`, not the tag.
-* **`README.md`** of the template: raising this line is part of preparing a release.
+* **`README.md`** of the template: raising this line is part of the release PR. `just release-check` (`tpl-043`) will enforce it.
 
 Out of scope:
 * Bringing later template changes into existing projects.

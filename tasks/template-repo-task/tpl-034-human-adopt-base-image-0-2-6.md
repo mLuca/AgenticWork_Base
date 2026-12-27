@@ -3,7 +3,7 @@ id: "tpl-034"
 title: "Human gate: build, tag, and adopt base image 0.2.6, then check the deny rules live"
 status: pending
 priority: high
-dependencies: ["tpl-033"]
+dependencies: ["tpl-033", "tpl-041"]
 touches: []
 tags: ["template-maintenance", "guards", "base-image", "human"]
 verify:
@@ -16,18 +16,19 @@ verify:
 ## Reference
 
 * `docs/specs/0002-agent-agnostic-guards.md` §8 (Phase 1 live check)
-* `tasks/template-repo-task/tpl-027-human-rebuild-base-image-0-2-5.md` (the same procedure for `0.2.5`)
+* `tasks/template-repo-task/tpl-027-human-rebuild-base-image-0-2-5.md` (the same for `0.2.5`, by hand)
 
 ## Context & Scope
 
 On the host, after `tpl-033` merges:
-1. `git switch --detach <tpl-033 merge commit>` and build with `scripts/build-base-image.ps1` (or `.sh`). The build stamps the image with `HEAD`, so it has to run from that commit.
-2. Only after the build succeeded and the label is right: `git tag base-image/v0.2.6`, `git switch main`, push the tag, rebuild the devcontainer.
+1. Wait until `Base Image Smoke Build` is green on `main`, then run `scripts/template/release-base-image.sh --dry-run` in Git Bash. This is the script's first real run, so read what it plans: the commit must be the `tpl-033` merge commit.
+2. Run it without `--dry-run`. It builds from that commit, checks the labels, and pushes `base-image/v0.2.6` after you confirm. Then rebuild the devcontainer.
 3. Start each CLI the way `herdr-start` does (`claude --dangerously-skip-permissions`, `codex`, `agy`) in a task worktree, and ask it to run the commands below. **Use a throwaway `.env` value while testing the reads,** so a failed check doesn't put the real token into a session log.
 
 ## Acceptance Criteria
 
 * [ ] Tag, image label and version as in the `verify` block.
+* [ ] `release-base-image.sh` worked in Git Bash on Windows, including its paths for `docker`. Log anything else as a `FOLLOW-UP:`.
 * [ ] Claude, Codex and `agy` refuse `git push --dry-run` and `gh pr view 1`.
 * [ ] From inside a worktree, Claude refuses the main checkout's `.env` both with its `Read` tool and with `cat ../../.env`, and still reads `.env.example` both ways. The image doesn't pin Claude Code's version, so test this again although it was tested while planning.
 * [ ] A Claude session on the Windows host refuses the repository's `.env` (only documented so far, not tested).
