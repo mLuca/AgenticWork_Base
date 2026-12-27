@@ -1,6 +1,6 @@
 # Spec 0003: Project Configuration (`.agenticwork.json`)
 
-* **Status:** Approved (2026-12-27); not implemented yet
+* **Status:** Approved (2026-12-27); amended 2026-12-28 while planning step 1 (§4.2: `setup-github`'s defaults, §4.7: when the `github` keys become valid); not implemented yet
 * **Date:** 2026-12-27
 * **Related ADRs:** `docs/adr/0014-project-configuration.md` (Accepted; amends ADR-0005, ADR-0012 Decision 8 and ADR-0013 Decision 2), ADR-0006, ADR-0012, ADR-0013, spec 0002
 
@@ -89,7 +89,7 @@ Agents edit tracked files on their branches, so a recipe never reads the policy 
 
 **Two exceptions,** both run on purpose against a specific copy:
 * **The gate** validates the working tree's file (§4.1).
-* **`setup-github`** reads the working tree of the checkout the human runs it in. The human is the authority there, and during task 001 the file may not be on `main` yet. It prints the tier and merge gate it applies before changing anything. It runs on the host with only bash, git and gh (no `jq`, so stock Git Bash on Windows works), so it doesn't use the reader. It extracts the two values with `grep -oE` on `"tier"` and `"merge_gate"`: the schema makes both key names unique, and it exits 1 if either value isn't one the schema allows. The gate has already checked that the file is valid JSON.
+* **`setup-github`** reads the working tree of the checkout the human runs it in. The human is the authority there, and during task 001 the file may not be on `main` yet. It prints the tier and merge gate it applies before changing anything. It runs on the host with only bash, git and gh (no `jq`, so stock Git Bash on Windows works), so it doesn't use the reader. It extracts the two values with `grep -oE` on `"tier"` and `"merge_gate"`: the schema makes both key names unique, and it exits 1 if either value isn't one the schema allows or a key matches more than once. If the file or a key is missing, it uses the built-in defaults (`2`, `human`). The gate has already checked that the file is valid JSON.
 
 Reading from `main` stops a branch from changing its own rules by accident. It doesn't stop a hostile agent: every local ref is writable by `dev`. That's why the policy keys can only add restrictions on top of GitHub's (§4.3, §4.4), and why the file is a built-in gate path: any change to it is listed under **Gate changes** in the PR body.
 
@@ -163,8 +163,8 @@ It then merges through the library (`agh_gh pr merge` with `--match-head-commit`
 
 ### 4.7 Rollout
 
-1. **Config file and ergonomic keys** (§4.1, §4.2, the ergonomic rows of §4.6). Independent of spec 0002; can run alongside its Phase 1.
-2. **Policy keys:** `github.tier` (§4.3) and the `human` gate's checks, then the `approval` gate as spec 0002 Phase 2.
+1. **Config file and ergonomic keys** (§4.1, §4.2, the ergonomic rows of §4.6). Independent of spec 0002; can run alongside its Phase 1. The `github` section isn't part of the schema yet, so declaring it is an error: a project can't declare a protection that no recipe applies.
+2. **Policy keys,** which add the `github` section to the schema and the template's file: `github.tier` (§4.3) and the `human` gate's checks, then the `approval` gate as spec 0002 Phase 2.
 3. **`agent` gate:** `just merge` and its docs (§4.5), after step 2.
 
 ### 4.8 Decisions for the Human Gate
