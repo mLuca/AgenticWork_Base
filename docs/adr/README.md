@@ -28,4 +28,4 @@ Create an ADR (using `0000-template.md`) whenever you:
 * [0010-vscode-credential-forwarding.md](./0010-vscode-credential-forwarding.md) — Proposed (amends ADR-0005 Tier 0 and the ADR-0008 threat model)
 * [0011-persistent-git-identity-volume.md](./0011-persistent-git-identity-volume.md) — Proposed (per-project git identity volume; recipes check the identity before changing task state)
 * [0012-agent-published-draft-prs.md](./0012-agent-published-draft-prs.md) — Accepted (agents publish draft PRs under verified Tier 2 and clean up after merge; amends ADR-0005 and ADR-0006)
-* [0013-token-broker-and-shared-deny-list.md](./0013-token-broker-and-shared-deny-list.md) — Proposed (token only in a broker sidecar; one deny list rendered for Claude Code, Codex, Antigravity and Copilot CLI; amends ADR-0012 and ADR-0008)
+* [0013-agent-agnostic-guards.md](./0013-agent-agnostic-guards.md) — Proposed (one deny list rendered per CLI; agents get their own GitHub identity and `main` requires the human's approval; token broker designed, built when triggered; amends ADR-0005, ADR-0012 and spec 0001 D1)
