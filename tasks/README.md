@@ -14,7 +14,7 @@ taskmd graph --format ascii               # Visualize dependency graph
 taskmd set <id> --status <status>         # Transition status: pending | in-progress | in-review | completed | blocked
 taskmd worklog <id> --add "<note>"        # Append a timestamped worklog entry (stored in tasks/.worklogs/<id>.md)
 taskmd -d <worker-tree>/tasks set ...     # Reviewer: write task state into the Worker's tree from another checkout
-taskmd verify <id>                        # Run executable verify checks for a task
+just verify <id> [<seconds>]              # Run a task's verify checks (600 s per command; plain taskmd verify fails after 60 s)
 taskmd validate                           # Validate frontmatter schema across all tasks
 taskmd web start                          # Launch local Kanban/graph UI on http://localhost:8080
 ```

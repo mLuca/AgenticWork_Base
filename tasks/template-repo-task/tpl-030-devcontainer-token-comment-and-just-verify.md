@@ -1,7 +1,7 @@
 ---
 id: "tpl-030"
 title: "Align the devcontainer.json token comment with ADR-0012 and add just verify with a gate-sized timeout"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-024"]
 touches:
@@ -12,10 +12,11 @@ touches:
   - ".agents/skills/work-task/SKILL.md"
   - ".agents/skills/review-task/SKILL.md"
   - ".agents/skills/plan-tasks/SKILL.md"
-tags: ["template-maintenance", "agent-prs", "docs"]
+tags: ["template-maintenance", "agent-prs", "docs", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-27
 ---
 
 # `devcontainer.json` Token Comment and `just verify`
