@@ -54,6 +54,8 @@ This builds `agentic-work-base:<version>` (the version in [base-image/VERSION](.
 
 Each base-image release is tagged in this repository as `base-image/vX.Y.Z` (the `base-image/VERSION` it built, [ADR-0007](./docs/adr/0007-template-project-split-and-init.md)). On a new machine, check out the tag a project pins (`git checkout base-image/v<BASE_IMAGE_TAG>`) and run the build script once before opening that project's DevContainer.
 
+Releases of the template itself are tagged `vX.Y.Z`, a separate namespace from `base-image/vX.Y.Z`: a release names the whole template (recipes, skills, docs, rulesets), and its `BASE_IMAGE_TAG` names the image it expects. Start a new project from a release tag. Both tag namespaces are protected against updates and deletion by template-only rulesets (`just setup-github`).
+
 `.devcontainer/Dockerfile` pins `ARG BASE_IMAGE=agentic-work-base` and `ARG BASE_IMAGE_TAG=<version>`; fresh clones build on any day because the tag comes from `base-image/VERSION`, not from the build date.
 
 **Keeping pins current:** Dependabot (`.github/dependabot.yml`) opens weekly PRs for the SHA-pinned GitHub Actions and for the digest-pinned `ubuntu:26.04` base image. The `ARG` pins in `base-image/Dockerfile` (`just`, `taskmd`, `hadolint`, `bats`, `codex`, `superpowers`) are bumped by hand. Any PR that changes `base-image/` must also bump `base-image/VERSION` and `BASE_IMAGE_TAG` in `.devcontainer/Dockerfile`; CI (`just check-image-version-bump`, `just check-image-pin`) fails otherwise.

@@ -1,6 +1,6 @@
 # ADR-0013: Agent-Agnostic Guards: One Deny List, a Separate Agent Identity, and a Token Broker When Triggered
 
-* **Status:** Proposed (accepted when the human approves `docs/specs/0002-agent-agnostic-guards.md`)
+* **Status:** Accepted (2026-12-27, with `docs/specs/0002-agent-agnostic-guards.md`); not implemented yet
 * **Date:** 2026-12-27
 * **Related Spec:** `docs/specs/0002-agent-agnostic-guards.md` (exists only in the template repository; `just init-project` removes it in derived projects)
 * **Amends:** ADR-0005 and ADR-0012 Decision 2 (whose token Tier 2 uses), ADR-0012 Decision 8 and spec 0001 Decision D1 (the merge gate becomes hard)
@@ -36,7 +36,7 @@
 2. **Phase 2: the agents get their own GitHub identity, and `main` requires the human's approval,** in every project that declares `merge_gate: "approval"` in `.agenticwork.json` (ADR-0014). `human` stays the default.
    * **Identity and token:** a machine user, invited only to agent-run projects, with a classic token without `workflow`, `admin:*` or `delete_repo`. It replaces the human-account token as Tier 2.
    * **Approval ruleset:** `setup-github` adds one requiring 1 approval, with stale approvals dismissed on push and the last push approved. Its only bypass is the admin role for pull requests, so the human's own PRs still merge.
-   * **Tags (template only):** the `Base image tags` ruleset gains a `creation` rule with an admin bypass in `always` mode, because tag rulesets have no pull-request mode.
+   * **Tags (template only):** the `Base image tags` and `Release tags` rulesets gain a `creation` rule with an admin bypass in `always` mode, because tag rulesets have no pull-request mode.
    * **Checks:** `publish` verifies that at least one `pull_request` rule on `main` requires an approval with both push settings. `setup-github` verifies every ruleset's exact bypass list, the tag rule included.
    * **Token expiry:** 90 days at most, stated explicitly because classic tokens allow no expiry.
 3. **Phase 3: a token broker sidecar, designed now and built when triggered.**

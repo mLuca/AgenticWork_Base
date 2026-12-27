@@ -1,6 +1,6 @@
 # ADR-0009: Scope Git Hooks with `includeIf` in the Image's System Gitconfig
 
-* **Status:** Proposed (accepted when task `tpl-001` merges)
+* **Status:** Accepted (2026-12-02, with task `tpl-001`)
 * **Date:** 2026-12-02
 * **Supersedes (in part):** ADR-0004 §2 (hooks activated by `GIT_CONFIG_*` in `containerEnv`)
 
