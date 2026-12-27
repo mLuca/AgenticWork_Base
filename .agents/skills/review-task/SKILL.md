@@ -43,7 +43,7 @@ git diff origin/main...HEAD
 git log --oneline origin/main..HEAD
 ```
 * Read the linked spec in `docs/specs/` (or referenced ADR for standalone chores), `docs/architecture.md`, and relevant ADRs in `docs/adr/` from the clone at the reviewed commit.
-* Independently run the gate (`just check`, or `just check-template` in `AgenticWork_Base`) and `taskmd verify <id>` if defined inside `$REVIEW_CLONE` to confirm fresh passing output. If the toolchain needs installed dependencies, install them in the clone first.
+* Independently run the gate (`just check`, or `just check-template` in `AgenticWork_Base`) and `just verify <id>` if defined inside `$REVIEW_CLONE` to confirm fresh passing output. If the toolchain needs installed dependencies, install them in the clone first.
 
 **Rounds that start after publication:** red CI, a merge conflict, or changes the human requested on the PR come back to you as a normal `[HANDOFF:REVIEW]` for the next round, because the Worker took the task back with `just reopen`. The worklog entry `reopened after Round N/3: <reason>` says why. Check that the reason is really resolved, and review everything that changed since the round you approved, including a merge of `main`. These rounds count toward the limit of 3.
 

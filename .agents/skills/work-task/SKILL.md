@@ -60,7 +60,7 @@ git add tasks/ && git commit -m "chore(tasks): claim task <id>"
 * Update `docs/architecture.md` (or add/update an ADR) if the task changed system structure or invariants.
 
 ### 4. Verify and Commit
-* Run the task's targeted Verification commands (`taskmd verify <id>` when defined) and the full gate (`just check`, or `just check-template` in `AgenticWork_Base`).
+* Run the task's targeted Verification commands (`just verify <id>` when it has a `verify:` block) and the full gate (`just check`, or `just check-template` in `AgenticWork_Base`).
 * Follow Superpowers **`verification-before-completion`**: do not trust memory or earlier runs—verify fresh output after your final edit.
 * Commit all code changes cleanly on the task branch (no stray debug files). `just handoff` refuses while anything outside `tasks/` is uncommitted.
 

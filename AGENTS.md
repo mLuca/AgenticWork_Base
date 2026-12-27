@@ -107,7 +107,7 @@ Common commands:
 * `taskmd set <id> --status <status>` — update lifecycle state (`pending` → `in-progress` → `in-review` → `completed` | `blocked`)
 * `taskmd worklog <id> --add "<note>"` — append a timestamped entry to a task's worklog (stored in `tasks/.worklogs/<id>.md`; commit it together with the task file)
 * `taskmd -d <worker-tree>/tasks <command>` — operate on another checkout's task files (the Reviewer uses this for every status/tag/worklog change)
-* `taskmd verify <id>` — run task-level `verify:` checks (in addition to `just check`)
+* `just verify <id> [<seconds>]` — run task-level `verify:` checks (in addition to `just check`). Use it instead of plain `taskmd verify`, which counts every command that takes longer than 60 seconds as failed, even if it passes; the recipe allows 600
 * `taskmd validate` — validate all task frontmatter
 
 Every feature task must link to its parent spec (`docs/specs/...`); small standalone chores or bug fixes may reference an ADR or issue context directly. Every task file must list accurate `touches:` paths, define testable Acceptance Criteria, and specify concrete Verification commands (ideally in a `verify:` frontmatter block).

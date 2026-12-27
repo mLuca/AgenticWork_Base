@@ -85,6 +85,10 @@ graph:
 board:
     taskmd web start
 
+# Run a task's verify: checks; <timeout> is in seconds per command (taskmd's own default, 60, is too short for a full gate)
+verify id timeout="600":
+    taskmd verify {{quote(id)}} --timeout {{quote(timeout)}}
+
 # ==============================================================================
 # Task Lifecycle Helpers (ADR-0006; logic in scripts/task-workflow.sh)
 # ==============================================================================

@@ -55,7 +55,7 @@ Small fixes that fit the **Fast Lane** (requested directly by the human, no spec
      * **Spec Reference:** link to `docs/specs/NNNN-<slug>.md` (and relevant ADRs). For a standalone chore or fix approved without a spec, use a `## Reference` section pointing to the ADR or issue instead.
      * **Context & Scope:** what is in scope and explicitly out of scope
      * **Acceptance Criteria:** concrete, testable checkboxes
-     * **Verification:** exact commands to run (`just check`, or `just check-template` in `AgenticWork_Base`, + any targeted test command), ideally mirrored in a `verify:` frontmatter block so `taskmd verify <id>` can run them
+     * **Verification:** exact commands to run (`just check`, or `just check-template` in `AgenticWork_Base`, + any targeted test command), ideally mirrored in a `verify:` frontmatter block so `just verify <id>` can run them
    * Do **not** add a `## Worklog` section: with `worklogs: true` in `.taskmd.yaml`, `taskmd worklog` stores Worker and Reviewer entries in `tasks/.worklogs/<id>.md`. Commit that directory together with the task file.
    * If a task **replaces an existing PR** (for example a Dependabot PR), name that PR in the task body as `#<number>`: `just close-superseded <id> <pr>` closes only PRs the task file names.
    * If a task must **start from another branch than `main`** (for example a Dependabot branch), name it and give the exact command: `just start-task <id> origin/<branch>`.
