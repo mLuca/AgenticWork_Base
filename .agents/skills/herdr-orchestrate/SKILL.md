@@ -2,8 +2,8 @@
 name: herdr-orchestrate
 description: >-
   Use when coordinating multiple coding agents across Herdr panes—including
-  Worker-to-Reviewer handoffs, parallel taskmd tracks in git worktrees, and
-  inspecting sibling agent states. Replaces Superpowers subagent-driven-development
+  Worker-to-Reviewer handoffs, the Captain's pick and cleanup loop, parallel
+  taskmd tracks in git worktrees, and inspecting sibling agent states. Replaces Superpowers subagent-driven-development
   and dispatching-parallel-agents for this repository.
 ---
 
@@ -23,7 +23,7 @@ Panes started via `just herdr-start` also inherit peer pane IDs, standard labels
 * `$WORKER_PANE_ID` (pane labeled `worker`)
 * `$REVIEWER_PANE_ID` (pane labeled `reviewer`)
 * `$MONITOR_PANE_ID` (pane labeled `monitor`)
-* `$WORKER_REPO_ROOT` (the Worker's working tree and canonical home of task state)
+* `$WORKER_REPO_ROOT` (the main checkout; Workers work in `.worktrees/task-<id>` below it)
 * `$REVIEW_CLONE` (the Reviewer's container-local clone; sees committed state only)
 
 If a peer env var is not set (e.g., after a manual pane split), discover the target pane ID by label:
@@ -65,10 +65,10 @@ herdr pane wait-output <pane_id> --match "[REVIEW:" --timeout 300000
 
 ## Task State Ownership
 
-* **Task state** (status, tags, worklog under `tasks/.worklogs/`) lives in the **Worker's working tree** on its task branch; `main` only holds `pending` and `completed` (ADR-0006). The Reviewer writes its verdict there with `just verdict` (built on `taskmd -d "<worker-tree>/tasks" ...`), which never commits; the Worker commits it with `just record-verdict` as soon as the verdict arrives.
+* **Task state** (status, tags, worklog under `tasks/.worklogs/`) lives in the **Worker's worktree** (`.worktrees/task-<id>`) on its task branch; `main` only holds `pending` and `completed` (ADR-0006). The Reviewer writes its verdict there with `just verdict` (built on `taskmd -d "<worker-tree>/tasks" ...`), which never commits; the Worker commits it with `just record-verdict` as soon as the verdict arrives.
 * `just active` shows every local `task/*` branch with the status committed on it: use it, not `taskmd status` on `main`, to see in-flight work.
 * **Code under review** is read from the Reviewer's clone (`$REVIEW_CLONE`) at the committed SHA in the handoff.
-* Always include the Worker's absolute tree path (`worktree=`) in handoffs so the Reviewer targets the right tree, including parallel Workers under `.worktrees/task-<id>`.
+* Always include the Worker's absolute tree path (`worktree=`) in handoffs so the Reviewer targets the right tree.
 
 ## Standard Handoff Message Envelopes
 
@@ -92,6 +92,7 @@ The formats below are what the recipes print.
 ```text
 [REVIEW:APPROVED] task=<id> branch=task/<id>-<slug> round=<N>/3 — Verdict recorded in your tree (worklog + tag approved). Run `just record-verdict <id> complete` to commit status completed as the branch's final commit; then it is ready for human merge.
 ```
+"Ready for human merge" means the Worker publishes it next: `just publish <id>`, then `just pr-status <id>` (`work-task` step 7).
 
 ### Reviewer → Worker (Changes Requested)
 ```text
@@ -104,11 +105,30 @@ Send the same message to the Worker pane (so it commits the `blocked` status wit
 [ESCALATE:BLOCKED] task=<id> branch=task/<id>-<slug> round=3/3 — Task marked blocked; the deadlock summary is in the worklog for task <id> in your tree. Worker: run `just record-verdict <id>` and stop. Human decision required.
 ```
 
-## Parallel Execution Pattern (Captain / Multi-Worker)
+### After Publication (Worker → Captain / Human)
+`just publish`, `just pr-status` and `just reopen` print one envelope line each. With a Captain pane, the Worker forwards the ones marked with a star; without one, it reports them to the human.
+```text
+  [PR:OPENED] task=<id> branch=<branch> pr=<url>                     draft PR opened or refreshed
+* [CI:GREEN] task=<id> branch=<branch> pr=<url>                      all checks passed, PR marked ready for the human
+  [CI:RED] failed=<names> task=<id> branch=<branch> pr=<url>         Worker runs just reopen
+  [PR:CONFLICT] task=<id> branch=<branch> pr=<url>                   Worker runs just reopen
+* [CI:TIMEOUT] task=<id> branch=<branch> pr=<url> — <reason>         the human looks at CI
+  [TASK:REOPENED] task=<id> next_round=<N>                           back to in-progress, then a new handoff
+* [ESCALATE:BLOCKED] task=<id> branch=<branch> round=3/3 — ...       no round left, the human decides
+```
 
-When running more than one Worker concurrently, one **Captain** (the human or a dedicated captain pane) is the single dispatcher (ADR-0006):
-1. On an up-to-date `main` (the human runs `git pull --ff-only` on the host after every merge), run `taskmd tracks` (`just tracks-template` in `AgenticWork_Base`) to find tasks with zero dependency or `touches:` overlap, and `just active` to skip tasks already claimed on a branch.
-2. Assign **one explicit task ID per track** in the Worker's prompt; parallel Workers never self-claim with `taskmd next`. Give each assignment to its own git worktree under `.worktrees/task-<id>` (never run two Workers in the same working tree!). Create and prune these worktrees from inside the container only: they record container-absolute paths, which host Git cannot resolve.
-3. Spawn one Herdr pane per Worker (`cd .worktrees/task-<id>` before launching `agy`, `claude`, or `codex`).
-4. Keep **one dedicated Reviewer pane** (ideally using a different CLI/model than the Workers) processing `in-review` tasks sequentially in fresh context; it reads each Worker's tree path from the handoff.
-5. Check `herdr pane list` to monitor `working` / `idle` / `blocked` states before sending new messages to a pane—do not interrupt a pane while its state is `working`.
+## Captain Loop
+
+One **Captain** (the human or a dedicated captain pane) is the single dispatcher when more than one Worker runs (ADR-0006). A single Worker/Reviewer pair needs no Captain: the Worker runs the same recipes itself (`work-task` step 1). From the **main checkout**, inside the container:
+1. `just cleanup-merged` removes the worktrees, branches and Reviewer-clone leftovers of merged PRs. It keeps and lists everything dirty, unmerged or in use. Never run it (or `git worktree prune`) on the host: worktrees are registered with container paths, which do not exist there.
+2. `just pick` syncs `main` and prints the next eligible task ID. It skips tasks tagged `human`, tasks in flight, and tasks whose `touches:` overlap an in-flight task, so two open PRs never edit the same paths. Exit 2 means nothing is eligible, or **2 agent PRs are already open** (the limit): report the reason and wait for the human.
+3. Assign that **one explicit task ID** in a Worker's prompt and wait until `just active` shows its claim before you pick again: `pick` can only skip what already has a branch. Parallel Workers never pick for themselves. The Worker creates its worktree with `just start-task <id>`; never run two Workers in the same working tree.
+4. Repeat for the next free Worker. `taskmd tracks` (`just tracks-template` in `AgenticWork_Base`) previews which tasks can run side by side, and `just active` shows what is in flight.
+
+**Private repository without a token (Tier 0):** `pick`, `start-task` and `sync-main` exit 3, because the container cannot fetch. After each merge, ask the human to run `git pull --ff-only` on the host, then use `just pick --offline` and `just start-task --offline <id>`. `just cleanup-merged` still removes branches that `origin/main` contains as last fetched, and lists the rest. In a public repository without a token, run `just sync-main` before it.
+
+## Panes for Several Workers
+
+1. Spawn one Herdr pane per Worker and start its CLI (`agy`, `claude`, or `codex`) in the main checkout; the Worker changes to its worktree after `just start-task`.
+2. Keep **one dedicated Reviewer pane** (ideally using a different CLI/model than the Workers) processing `in-review` tasks sequentially in fresh context; it reads each Worker's tree path from the handoff.
+3. Check `herdr pane list` to monitor `working` / `idle` / `blocked` states before sending new messages to a pane—do not interrupt a pane while its state is `working`.
