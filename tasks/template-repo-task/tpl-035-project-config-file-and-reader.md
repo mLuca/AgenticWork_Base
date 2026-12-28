@@ -1,7 +1,7 @@
 ---
 id: "tpl-035"
 title: "Add .agenticwork.json with a validating reader, checked by the gate"
-status: in-review
+status: completed
 priority: high
 dependencies: []
 touches:
@@ -10,12 +10,13 @@ touches:
   - "justfile"
   - "tests/agent-config.bats"
   - "tests/init-project.bats"
-tags: ["template-maintenance", "project-config"]
+tags: ["template-maintenance", "project-config", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-config.bats tests/init-project.bats"
+completed_at: 2026-12-28
 ---
 
 # Project Configuration: File, Reader, Validation
