@@ -1,7 +1,7 @@
 ---
 id: "tpl-049"
 title: "just check-docs-drift compares README's settings table with the reader"
-status: pending
+status: in-progress
 priority: low
 dependencies: ["tpl-038", "tpl-042"]
 touches:
