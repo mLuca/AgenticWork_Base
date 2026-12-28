@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "agents": { "worker": "claude", "reviewer": "codex" },
+  "agents": { "worker": "claude", "reviewer": "agy" },
   "pr": {
     "max_open": 2,
     "ready_on_green": true,
