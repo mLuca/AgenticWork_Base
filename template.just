@@ -214,6 +214,11 @@ init-project:
     fi
     tag="$(sed -n 's/^ARG BASE_IMAGE_TAG=//p' .devcontainer/Dockerfile | head -n 1)"
     [ -n "${tag}" ] || { echo "ERROR: could not read ARG BASE_IMAGE_TAG from .devcontainer/Dockerfile." >&2; exit 1; }
+    version="$(sed -n 's/^version=//p' .agentic-template)"
+    if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "ERROR: .agentic-template needs exactly one line version=X.Y.Z (the template release), but has '${version}'." >&2
+        exit 1
+    fi
     project="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"
 
     echo "==> Removing template-only paths..."
@@ -278,6 +283,10 @@ init-project:
 
     See [AGENTS.md](./AGENTS.md), [docs/architecture.md](./docs/architecture.md), and the ADRs in
     [docs/adr/](./docs/adr/). Start with [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md).
+
+    ---
+
+    Created from [AgenticWork_Base](https://github.com/mLuca/AgenticWork_Base) \`v${version}\` or later, initialized on $(date +%F).
     EOF
 
     # Last: once these are gone the template recipes (and this guard) disappear for good.

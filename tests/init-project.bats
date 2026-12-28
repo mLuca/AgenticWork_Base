@@ -90,6 +90,33 @@ leftovers() {
     [ "$(grep -c 'package-ecosystem' .github/dependabot.yml)" -eq 1 ]
 }
 
+@test "the tracked template version is one X.Y.Z line" {
+    run grep -E '^[[:space:]]*version' .agentic-template
+    [ "$(wc -l <<<"${output}")" -eq 1 ] || fail "${output}"
+    [[ "${output}" =~ ^version=[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "${output}"
+}
+
+@test "the project README names the template release and the date" {
+    local before after
+    printf '# A comment\nversion=12.3.45\n' > .agentic-template
+    before="$(date +%F)"
+    init_project
+    after="$(date +%F)" # another day if the test runs over midnight
+    grep -F '`v12.3.45` or later' README.md | grep -E "initialized on (${before}|${after})" || fail "$(cat README.md)"
+}
+
+@test "a missing or malformed template version stops it before anything is removed" {
+    local content
+    for content in '# only a comment' 'version=' 'version=1.0' 'version=v1.0.0' 'version=1.0.0-rc1' 'version=1.0.0 ' \
+        '# version=1.0.0' 'version=1.0.0\nversion=1.1.0'; do
+        printf '%b\n' "${content}" > .agentic-template
+        run init_project
+        [ "${status}" -ne 0 ] || fail "accepted '${content}'"
+        assert_output_contains "version=X.Y.Z"
+        [ "$(git status --porcelain)" = " M .agentic-template" ] || fail "'${content}' changed files:" "$(git status --porcelain)"
+    done
+}
+
 @test "leaves a justfile without template recipes that still parses" {
     init_project
     run just --list
