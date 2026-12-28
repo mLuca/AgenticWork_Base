@@ -32,6 +32,7 @@ TEMPLATE_ONLY=(
     docs/specs/0003-project-configuration.md
     scripts/build-base-image.sh
     scripts/build-base-image.ps1
+    scripts/template
     explainer
     docs/reviews
     tasks/template-repo-task

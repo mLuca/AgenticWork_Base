@@ -159,6 +159,7 @@ init-project:
         .github/rulesets/template-release-tags.json \
         scripts/build-base-image.sh \
         scripts/build-base-image.ps1 \
+        scripts/template \
         explainer \
         docs/reviews \
         docs/specs/0001-agent-published-prs.md \
