@@ -20,12 +20,14 @@ IMAGE=agentic-work-base
 SMOKE_BUILD="Build and verify agentic-work-base"
 
 DRY_RUN=0 FORCE=0
-for arg in "$@"; do
-    case "${arg}" in
+# Not `for arg in "$@"`: with `set -u`, bash 4.0 stops there when there are no arguments.
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --dry-run) DRY_RUN=1 ;;
         --force) FORCE=1 ;;
         *) die "usage: release-base-image.sh [--dry-run] [--force]" ;;
     esac
+    shift
 done
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -96,7 +98,8 @@ if [ "${BUILD}" -eq 1 ]; then
     git -C "${src}" checkout -q --detach "${COMMIT}" || die "could not check out ${COMMIT}."
     build_args=""
     [ "${FORCE}" -eq 0 ] || build_args=--force
-    IMAGE_NAME="${IMAGE}" bash "${src}/scripts/build-base-image.sh" ${build_args:+"${build_args}"} \
+    # Always with an argument, because the build script loops over "$@" (see above).
+    IMAGE_NAME="${IMAGE}" bash "${src}/scripts/build-base-image.sh" "${VERSION}" ${build_args:+"${build_args}"} \
         || die "the build failed. No tag was created."
 fi
 
