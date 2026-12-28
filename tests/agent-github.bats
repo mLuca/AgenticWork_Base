@@ -726,9 +726,8 @@ fatal: Authentication failed for 'https://github.com/acme/widgets.git/'"
 # --- helpers for PR recipes -------------------------------------------------------
 
 @test "sh_quote: a quoted value survives a shell unchanged, with quotes, spaces, newlines or empty" {
-    local value
+    local -x value
     for value in "it's" "'" "''a'" 'two  words' '' '$HOME `id` "x" \n *' $'line 1\nline 2'; do
-        export value
         run agh 'eval "printf %s $(agh_sh_quote "${value}")"; printf .'
         [ "${status}" -eq 0 ] || fail "${value}: exit ${status}" "${output}"
         [ "${output}" = "${value}." ] || fail "expected <${value}.>, got <${output}>"

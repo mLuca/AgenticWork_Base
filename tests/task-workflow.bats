@@ -347,6 +347,7 @@ tw_no_ident() {
     run tw_no_ident -- handoff t-1 1
     [ "${status}" -eq 1 ]
     assert_output_contains "no git identity"
+    # shellcheck disable=SC2088 # the literal text of the message, not a path
     assert_output_contains "~/.config/git/config"
     [ ! -e "${BATS_TEST_TMPDIR}/gate.log" ] || fail "the gate ran"
     [ "$(fm "${T1}" status)" = "in-progress" ]
