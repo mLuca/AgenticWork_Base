@@ -1,7 +1,7 @@
 ---
 id: "tpl-032"
 title: "One deny list in .agents/guards.json, rendered per CLI, with a drift test"
-status: pending
+status: completed
 priority: high
 dependencies: []
 touches:
@@ -9,12 +9,13 @@ touches:
   - ".claude/settings.json"
   - "scripts/render-guards.sh"
   - "tests/render-guards.bats"
-tags: ["template-maintenance", "guards"]
+tags: ["template-maintenance", "guards", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/render-guards.bats"
+completed_at: 2026-12-28
 ---
 
 # Shared Deny List: Source, Renderers, Drift Test
