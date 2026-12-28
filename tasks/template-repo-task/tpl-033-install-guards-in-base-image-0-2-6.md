@@ -1,7 +1,7 @@
 ---
 id: "tpl-033"
 title: "Install the rendered deny rules in base image 0.2.6 as root-owned files"
-status: pending
+status: in-progress
 priority: high
 dependencies: ["tpl-032"]
 touches:
