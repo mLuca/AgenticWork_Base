@@ -3,7 +3,7 @@ id: "tpl-044"
 title: "just herdr-add-worker starts another Worker pane for the running workspace"
 status: pending
 priority: medium
-dependencies: ["tpl-036"]
+dependencies: ["tpl-036", "tpl-046"]
 touches:
   - "justfile"
   - "scripts/herdr-start.sh"
@@ -39,7 +39,7 @@ In scope:
 * **At the end it prints** the pane ID and a prompt to paste, which says that the Captain assigns the task ID and that this Worker doesn't run `just pick`.
 * **`review-task` and `herdr-orchestrate`:** the Reviewer replies to the pane ID named in the handoff. `$WORKER_PANE_ID` is only for a handoff without one, because it always means the first Worker. The reply example in `herdr-orchestrate` hardcodes `$WORKER_PANE_ID` and doesn't run `herdr agent wait` first; fix both. `herdr-orchestrate` also uses the recipe instead of the manual steps.
 * **`README.md` and `explainer/index.html`:** the recipe, next to `just herdr-start`.
-* **One test against the real `herdr`,** skipped where it isn't installed. It starts the workspace with `shell` panes and checks the JSON paths this mode reads: labels, `workspace_id`, `cwd` and the split. `base-image.yml` already runs `check-template` inside the image, so this covers a changed `herdr` without a workflow change. Isolate it from the live server, or its teardown stops the Worker's and the Reviewer's own panes: unset every `HERDR_*` variable (in a Herdr pane, `HERDR_SOCKET_PATH` overrides everything else), and use temporary folders for `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`. Before it starts its server, `herdr workspace list` must fail; if it doesn't, the test fails and neither starts nor stops a server.
+* **One test against the real `herdr`,** skipped where it isn't installed. It starts the workspace with `shell` panes and checks the JSON paths this mode reads: labels, `workspace_id`, `cwd` and the split. `base-image.yml` already runs `check-template` inside the image, so this covers a changed `herdr` without a workflow change. Isolate it from the live server, or its teardown stops the Worker's and the Reviewer's own panes: unset every `HERDR_*` variable (in a Herdr pane, `HERDR_SOCKET_PATH` overrides everything else), and use temporary folders for `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`. Before it starts its server, `herdr workspace list` must fail; if it doesn't, the test fails and neither starts nor stops a server. Acquire `tpl-046`'s lock helper (and close the lock FD in the test server process) so it cannot collide with a concurrent `bats` run.
 
 This sequence was tested while planning, with shells instead of agents, from a pane that `herdr-start` had created:
 

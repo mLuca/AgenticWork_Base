@@ -34,5 +34,6 @@ On the host, after `tpl-033` merges:
 * [ ] A Claude session on the Windows host refuses the repository's `.env` (only documented so far, not tested).
 * [ ] `agy` refuses to read the main checkout's `.env`.
 * [ ] Codex enforces `/etc/codex/requirements.toml` with `approval_policy = "never"` and `sandbox_mode = "danger-full-access"`. OpenAI's documentation doesn't say so. If it doesn't, log a `FOLLOW-UP:` for the fallback in spec §4.3 (seeded `~/.codex/rules/guards.rules`).
+* [ ] In a workspace started with `just herdr-start` from the VS Code terminal, the monitor pane no longer prints `__vsc_prompt_cmd_original: command not found` after a command.
 * [ ] An agent can still run a recipe that calls `gh` (`just pick`).
 * [ ] The result per CLI is in this task's worklog.
