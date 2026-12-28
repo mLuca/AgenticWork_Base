@@ -20,26 +20,28 @@ init_project() {
     just init-project
 }
 
+# Single paths without a naming rule. Everything that has one is covered by `leftovers`.
 TEMPLATE_ONLY=(
     base-image
-    .github/workflows/template-ci.yml
     .github/workflows/base-image.yml
-    .github/rulesets/template-main.json
-    .github/rulesets/template-base-image-tags.json
-    .github/rulesets/template-release-tags.json
-    docs/specs/0001-agent-published-prs.md
-    docs/specs/0002-agent-agnostic-guards.md
-    docs/specs/0003-project-configuration.md
     scripts/build-base-image.sh
     scripts/build-base-image.ps1
-    scripts/template
     explainer
     docs/reviews
-    tasks/template-repo-task
     tests
     template.just
     .agentic-template
 )
+
+# Print template-only files by their naming rule, so that a new one is found without being listed here
+# or in `init-project`: numbered specs, template-* rulesets and workflows, tpl-* tasks, scripts/template/.
+leftovers() {
+    find docs/specs .github/rulesets .github/workflows tasks scripts \( \
+        -path 'docs/specs/[0-9][0-9][0-9][0-9]-*' ! -name 0000-template.md \
+        -o -path '.github/*/template-*' \
+        -o -path 'tasks/*' -name 'tpl-*' \
+        -o -path scripts/template \) -print | sort
+}
 
 @test "removes every template-only path and keeps the project scaffold" {
     run init_project
@@ -54,6 +56,27 @@ TEMPLATE_ONLY=(
         tasks/001-configure-project-toolchain.md tasks/README.md docs/adr; do
         [ -e "${path}" ] || fail "missing after init-project: ${path}"
     done
+}
+
+@test "leaves no numbered specs, template-* rulesets or workflows, tpl-* tasks or scripts/template" {
+    local left
+    [ -n "$(leftovers)" ] || fail "the template has no template-only files: is the check broken?"
+    init_project > /dev/null
+    left="$(leftovers)"
+    [ -z "${left}" ] || fail "init-project left template-only files; add them to its list in template.just:" "${left}"
+}
+
+@test "the leftovers check finds new template-only files of every kind" {
+    local path
+    init_project
+    mkdir -p scripts/template
+    for path in docs/specs/0099-x.md .github/rulesets/template-x.json .github/workflows/template-x.yml \
+        tasks/tpl-099-x.md tasks/.worklogs/tpl-099.md scripts/template; do
+        mkdir -p "$(dirname "${path}")"
+        [ -e "${path}" ] || touch "${path}"
+        leftovers | grep -qxF "${path}" || fail "not found: ${path}"
+    done
+    [ "$(leftovers | wc -l)" -eq 6 ] || fail "unexpected extra matches:" "$(leftovers)"
 }
 
 @test "writes a project README pinned to the base image tag and a github-actions-only dependabot" {

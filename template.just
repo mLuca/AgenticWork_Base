@@ -5,7 +5,7 @@
 # derived project, which turns the import into a silent no-op.
 
 # Run checks on the template infrastructure itself (the verification gate of AgenticWork_Base)
-check-template: validate-tasks lint-shell validate-json hadolint check-image-pin check-ci-pins check-explainer-drift test-template
+check-template: validate-tasks lint-shell validate-json hadolint check-image-pin check-ci-pins check-explainer-drift check-docs-drift test-template
     @echo "==> [just check-template] All template checks passed."
 
 # The explainer must name the Ubuntu release of base-image/Dockerfile and the image version of
@@ -47,6 +47,73 @@ check-explainer-drift:
         status=1
     fi
     [ "${status}" -eq 0 ] && echo "==> ${page} matches Ubuntu ${release} and image version ${version}."
+    exit "${status}"
+
+# The ADR index, the ADR statuses and the ADR range in README.md must match docs/adr/, and an ADR must
+# not stay Proposed once a task or spec named in its status line has moved on (tpl-042).
+check-docs-drift:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    index=docs/adr/README.md
+    for f in "${index}" README.md; do
+        [ -f "${f}" ] || { echo "ERROR: ${f} not found." >&2; exit 1; }
+    done
+    status=0
+    error() { echo "ERROR: $*" >&2; status=1; }
+    # First word of a document's "* **Status:** ..." line.
+    keyword() { sed -n '/^\* \*\*Status:\*\*/{s/^\* \*\*Status:\*\* *\([A-Za-z]*\).*/\1/p;q;}' "$1"; }
+    # One "<file> <status keyword>" line per index entry.
+    listed="$(sed -nE 's/^[*-] \[[^]]*\]\((\.\/)?([0-9]{4}-[^)]*\.md)\)[^A-Za-z]*([A-Za-z]*).*/\2 \3/p' "${index}")"
+    newest=""
+    for adr in docs/adr/[0-9][0-9][0-9][0-9]-*.md; do
+        name="${adr##*/}"
+        [ -f "${adr}" ] && [ "${name}" != 0000-template.md ] || continue
+        newest="${name%%-*}"
+        state="$(keyword "${adr}")"
+        case "${state}" in
+            Proposed|Accepted|Deprecated|Superseded) ;;
+            *) error "${adr} has the status '${state}': start its '* **Status:**' line with Proposed, Accepted, Deprecated or Superseded." ;;
+        esac
+        # Index: exactly one entry, with the same status keyword.
+        entries="$(awk -v name="${name}" '$1 == name { print $2 }' <<< "${listed}")"
+        count="$(awk -v name="${name}" '$1 == name { n++ } END { print n + 0 }' <<< "${listed}")"
+        if [ "${count}" -eq 0 ]; then
+            error "${index} does not list ${name}: add an entry with the status '${state}'."
+        elif [ "${count}" -gt 1 ]; then
+            error "${index} lists ${name} ${count} times: keep one entry."
+        elif [ "${entries}" != "${state}" ]; then
+            error "${index} says '${entries}' for ${name}, but ${adr} says '${state}': use the same status in both."
+        fi
+        [ "${state}" = Proposed ] || continue
+        # Any status after `pending` counts, so the Worker sees this at `just handoff`, not at `just publish`.
+        line="$(grep -m 1 '^\* \*\*Status:\*\*' "${adr}")"
+        for id in $(grep -oE 'tpl-[0-9]+' <<< "${line}" | sort -u); do
+            file="$(grep -rlE --include='*.md' "^id: *\"?${id}\"? *\$" tasks | head -n 1 || true)"
+            [ -n "${file}" ] || { error "${adr} names ${id} in its status line, but tasks/ has no such task: correct the ID."; continue; }
+            task="$(sed -n '/^status:/{s/^status: *"\{0,1\}\([a-z-]*\).*/\1/p;q;}' "${file}")"
+            [ "${task}" = pending ] || error "${adr} is still Proposed, but ${id} is '${task}': update the status in ${adr} and ${index}."
+        done
+        for number in $(grep -oiE '(docs/specs/|spec )[0-9]{4}' <<< "${line}" | grep -oE '[0-9]{4}$' | sort -u); do
+            file="$(find docs/specs -name "${number}-*.md" 2>/dev/null | head -n 1 || true)"
+            [ -n "${file}" ] || { error "${adr} names spec ${number} in its status line, but docs/specs/ has no such spec: correct the number."; continue; }
+            spec="$(keyword "${file}")"
+            case "${spec}" in
+                Approved|Implemented) error "${adr} is still Proposed, but ${file} is '${spec}': update the status in ${adr} and ${index}." ;;
+            esac
+        done
+    done
+    [ -n "${newest}" ] || { echo "ERROR: docs/adr/ has no ADRs." >&2; exit 1; }
+    while read -r name _; do
+        [ -z "${name}" ] || [ -f "docs/adr/${name}" ] || error "${index} lists ${name}, but docs/adr/${name} does not exist: remove or correct the entry."
+    done <<< "${listed}"
+    # README.md names the range as `ADR-0001` … `ADR-NNNN`.
+    ranges="$(grep -noE 'ADR-0001`? *(…|\.\.\.?|–|-|to) *`?ADR-[0-9]{4}' README.md || true)"
+    [ -n "${ranges}" ] || error "README.md has no ADR range: name it as \`ADR-0001\` … \`ADR-${newest}\`."
+    while read -r range; do
+        [ -z "${range}" ] || [ "${range##*-}" = "${newest}" ] \
+            || error "README.md:${range%%:*}: the ADR range ends at ADR-${range##*-}, but the newest ADR is ADR-${newest}: update the range."
+    done <<< "${ranges}"
+    [ "${status}" -eq 0 ] && echo "==> ADR index, statuses and the README range match docs/adr/ (newest: ADR-${newest})."
     exit "${status}"
 
 # Run the bats suite for the template's scripts and guardrails (tests/ is removed by init-project)
