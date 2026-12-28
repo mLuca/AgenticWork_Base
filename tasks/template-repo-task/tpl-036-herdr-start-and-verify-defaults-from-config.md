@@ -1,7 +1,7 @@
 ---
 id: "tpl-036"
 title: "herdr-start and verify take their defaults from .agenticwork.json"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-035"]
 touches:
