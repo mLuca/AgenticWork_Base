@@ -1,7 +1,7 @@
 ---
 id: "tpl-035"
 title: "Add .agenticwork.json with a validating reader, checked by the gate"
-status: in-progress
+status: in-review
 priority: high
 dependencies: []
 touches:
