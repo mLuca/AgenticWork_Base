@@ -1,7 +1,7 @@
 ---
 id: "tpl-046"
 title: "Serialize fake_running_server tests in tests/herdr-start.bats so parallel gates don't collide"
-status: in-progress
+status: in-review
 priority: high
 dependencies: []
 touches:
