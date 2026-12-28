@@ -1,0 +1,7 @@
+# Generated from .agents/guards.json by scripts/render-guards.sh; do not edit.
+[rules]
+prefix_rules = [
+  { pattern = [{ token = "gh" }], decision = "forbidden", justification = "In the container only the just recipes talk to GitHub (AGENTS.md section 6). Use just publish, just pr-status or just reopen." },
+  { pattern = [{ token = "git" }, { token = "push" }], decision = "forbidden", justification = "In the container only the just recipes push (AGENTS.md section 6). Use just publish." },
+  { pattern = [{ token = "rm" }, { token = "-rf" }, { token = "/" }], decision = "forbidden", justification = "Deletes every file the user can write, including the mounted workspace." },
+]

@@ -8,16 +8,24 @@ setup() {
     load test_helper
     SOURCE="${REPO_ROOT}/.agents/guards.json"
     TARGETS=(claude-managed claude-repo codex-requirements codex-rules agy)
+    # The committed rule files, and the target each one is rendered from.
+    declare -gA COMMITTED=(
+        [.claude/settings.json]=claude-repo
+        [base-image/guards/claude-managed-settings.json]=claude-managed
+        [base-image/guards/codex-requirements.toml]=codex-requirements
+        [base-image/guards/agy-permissions.json]=agy
+    )
 }
 
 render() {
     bash "${REPO_ROOT}/scripts/render-guards.sh" "$@"
 }
 
-# use_fixture: a copy of the script, the source and the Claude settings that a test may change.
+# use_fixture: a copy of the script, the source and the committed rule files that a test may change.
 use_fixture() {
     FIX="${BATS_TEST_TMPDIR}/repo"
-    mkdir -p "${FIX}/scripts" "${FIX}/.agents" "${FIX}/.claude"
+    mkdir -p "${FIX}/scripts" "${FIX}/.agents" "${FIX}/.claude" "${FIX}/base-image"
+    cp -r "${REPO_ROOT}/base-image/guards" "${FIX}/base-image/"
     cp "${REPO_ROOT}/scripts/render-guards.sh" "${FIX}/scripts/"
     cp "${SOURCE}" "${FIX}/.agents/"
     cp "${REPO_ROOT}/.claude/settings.json" "${FIX}/.claude/"
@@ -74,26 +82,91 @@ assert_complete() {
     [ -z "${missing}" ] || fail "${missing}"
 }
 
-# assert_no_drift <root>: the committed Claude settings equal their rendering.
+# assert_no_drift <root>: every committed rule file equals its rendering, and base-image/guards/ holds
+# nothing else.
 assert_no_drift() {
-    diff -u "$1/.claude/settings.json" <(bash "$1/scripts/render-guards.sh" claude-repo)
+    local file status=0
+    for file in "${!COMMITTED[@]}"; do
+        diff -u "$1/${file}" <(bash "$1/scripts/render-guards.sh" "${COMMITTED[${file}]}") || status=1
+    done
+    while IFS= read -r file; do
+        [ -n "${COMMITTED[${file}]:-}" ] || { echo "no rendering for ${file}"; status=1; }
+    done < <(cd "$1" && find base-image/guards -mindepth 1)
+    return "${status}"
 }
 
 # --- drift -----------------------------------------------------------------------
 
-@test "drift: .claude/settings.json equals its rendering" {
-    assert_no_drift "${REPO_ROOT}" || fail "Change .agents/guards.json, then write the output of 'scripts/render-guards.sh claude-repo' to .claude/settings.json."
+@test "drift: the committed rule files equal their renderings" {
+    assert_no_drift "${REPO_ROOT}" || fail "Change .agents/guards.json, then run 'bash scripts/render-guards.sh --write'."
 }
 
-@test "drift: a rule added to or removed from .claude/settings.json is detected" {
+@test "drift: a rule added to or removed from any committed file is detected" {
     use_fixture
     assert_no_drift "${FIX}"
-    jq '.permissions.deny += ["Bash(foo)"]' "${REPO_ROOT}/.claude/settings.json" > "${FIX}/.claude/settings.json"
+    for file in "${!COMMITTED[@]}"; do
+        case "${file}" in
+            *.json) added="$(jq '.permissions.deny += ["Bash(foo)"]' "${FIX}/${file}")"
+                    removed="$(jq 'del(.permissions.deny[0])' "${FIX}/${file}")" ;;
+            *) added="$(cat "${FIX}/${file}")"$'\n# foo'
+               removed="$(grep -v '"push"' "${FIX}/${file}")" ;;
+        esac
+        for changed in "${added}" "${removed}"; do
+            printf '%s\n' "${changed}" > "${FIX}/${file}"
+            run assert_no_drift "${FIX}"
+            [ "${status}" -ne 0 ] || fail "a change of ${file} went unnoticed"
+        done
+        cp "${REPO_ROOT}/${file}" "${FIX}/${file}"
+    done
+}
+
+@test "drift: a missing or an unknown file under base-image/guards/ is detected" {
+    use_fixture
+    rm "${FIX}/base-image/guards/agy-permissions.json"
     run assert_no_drift "${FIX}"
-    [ "${status}" -ne 0 ] || fail "an added rule went unnoticed"
-    jq 'del(.permissions.deny[0])' "${REPO_ROOT}/.claude/settings.json" > "${FIX}/.claude/settings.json"
+    [ "${status}" -ne 0 ] || fail "a missing file went unnoticed"
+    cp "${REPO_ROOT}/base-image/guards/agy-permissions.json" "${FIX}/base-image/guards/"
+    touch "${FIX}/base-image/guards/.extra"
     run assert_no_drift "${FIX}"
-    [ "${status}" -ne 0 ] || fail "a removed rule went unnoticed"
+    [ "${status}" -ne 0 ] || fail "an unknown file went unnoticed"
+}
+
+@test "--write renders every committed file and keeps other keys of .claude/settings.json" {
+    use_fixture
+    edit_source '.rules += [{id: "new", scope: ["container", "host"], why: "x", commands: [["foo", "bar"]]}]'
+    jq '.model = "x"' "${REPO_ROOT}/.claude/settings.json" > "${FIX}/.claude/settings.json"
+    rm -r "${FIX}/base-image/guards"
+    run fixture_render --write
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_no_drift "${FIX}"
+    [ "$(jq -r .model "${FIX}/.claude/settings.json")" = x ]
+    for file in "${!COMMITTED[@]}"; do
+        grep -q foo "${FIX}/${file}" || fail "${file} lacks the new rule"
+        assert_output_contains "${file}"
+    done
+}
+
+@test "--write in a derived project, without base-image/, writes only .claude/settings.json" {
+    use_fixture
+    rm -r "${FIX}/base-image" "${FIX}/.claude"
+    run fixture_render --write
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(jq -c .permissions "${FIX}/.claude/settings.json")" = "$(jq -c .permissions "${REPO_ROOT}/.claude/settings.json")" ]
+    [ ! -e "${FIX}/base-image" ] || fail "created base-image/"
+}
+
+@test "--write changes no file when one rendering fails" {
+    use_fixture
+    # Every CLI but agy can express or explain the first rule; the second one changes every file.
+    edit_source '.rules += [
+        {id: "new-files", scope: ["container"], why: "x", files: ["secret.*"], not_expressible: {codex: "no file rules"}},
+        {id: "new", scope: ["host", "container"], why: "x", commands: [["foo"]]}]'
+    run fixture_render --write
+    [ "${status}" -eq 1 ] || fail "exit ${status}"
+    assert_output_contains "new-files"
+    for file in "${!COMMITTED[@]}"; do
+        cmp "${REPO_ROOT}/${file}" "${FIX}/${file}"
+    done
 }
 
 @test "drift: every CLI has every rule that isn't listed as not expressible" {
@@ -266,7 +339,7 @@ for r in doc["rules"]["prefix_rules"]:
         read -ra words <<<"${args}"
         run render "${words[@]}"
         [ "${status}" -eq 1 ] || fail "'${args}': exit ${status}"
-        for target in "${TARGETS[@]}"; do assert_output_contains "${target}"; done
+        for target in "${TARGETS[@]}" --write; do assert_output_contains "${target}"; done
     done
 }
 

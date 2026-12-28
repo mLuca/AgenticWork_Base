@@ -223,8 +223,39 @@ RUN git_version="$(git --version | awk '{print $3}')" \
 COPY agent-container-init.sh /usr/local/bin/agent-container-init
 RUN chmod 0755 /usr/local/bin/agent-container-init
 
+# 11b. Install the agents' deny rules as root-owned files, so agents can't edit them (ADR-0013). They are
+#      rendered from .agents/guards.json by scripts/render-guards.sh --write, because this build context
+#      has no access to the source. agy has no system-wide rules file: agent-container-init merges its
+#      rules into the user settings.
+COPY guards/claude-managed-settings.json /etc/claude-code/managed-settings.json
+COPY guards/codex-requirements.toml /etc/codex/requirements.toml
+COPY guards/agy-permissions.json /etc/agentic-work/agy-permissions.json
+RUN chmod 0755 /etc/claude-code /etc/codex /etc/agentic-work \
+    && chmod 0644 /etc/claude-code/managed-settings.json /etc/codex/requirements.toml \
+         /etc/agentic-work/agy-permissions.json
+
 USER "${USERNAME}"
 WORKDIR "/home/${USERNAME}"
+
+# Checked as `dev`: every rule file is a regular root-owned file that `dev` can read but not change, and
+# neither can `dev` replace it in its directory. Codex refuses to start with an invalid requirements.toml,
+# so `codex features list` (no login needed) fails the build then. Its throwaway CODEX_HOME keeps files
+# out of ~/.codex, whose content would seed new volumes.
+RUN for file in /etc/claude-code/managed-settings.json /etc/codex/requirements.toml \
+         /etc/agentic-work/agy-permissions.json; do \
+         dir="$(dirname "${file}")"; \
+         if [ -L "${file}" ] || [ ! -f "${file}" ] || [ ! -r "${file}" ]; then \
+           echo "ERROR: ${file} is not a readable regular file" >&2; exit 1; \
+         fi; \
+         for path in "${file}" "${dir}"; do \
+           if [ "$(stat -c %U:%G "${path}")" != root:root ] || [ -w "${path}" ]; then \
+             echo "ERROR: ${path} is not owned by root:root, or ${USERNAME} can write to it" >&2; exit 1; \
+           fi; \
+         done; \
+       done \
+    && codex_home="$(mktemp -d)" \
+    && CODEX_HOME="${codex_home}" codex features list > /dev/null \
+    && rm -rf "${codex_home}"
 
 ENV PATH="/home/${USERNAME}/.local/bin:${PATH}"
 # Keep all Claude Code config/auth inside the single per-project ~/.claude volume

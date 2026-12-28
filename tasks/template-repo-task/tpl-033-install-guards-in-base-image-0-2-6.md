@@ -1,7 +1,7 @@
 ---
 id: "tpl-033"
 title: "Install the rendered deny rules in base image 0.2.6 as root-owned files"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-032"]
 touches:
@@ -12,12 +12,13 @@ touches:
   - "tests/container-init.bats"
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "guards", "base-image"]
+tags: ["template-maintenance", "guards", "base-image", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/render-guards.bats tests/container-init.bats"
+completed_at: 2026-12-28
 ---
 
 # Rendered Deny Rules in the Base Image (`0.2.6`)

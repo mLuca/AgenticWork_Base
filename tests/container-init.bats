@@ -19,6 +19,8 @@ setup() {
     # /opt/agent-skills) and never depend on the image's contents.
     export AGENT_SKILLS_DIR="${BATS_TEST_TMPDIR}/agent-skills"
     mkdir -p "${AGENT_SKILLS_DIR}/demo-skill"
+    # The agy rules that the image installs, read from the repository instead of the image path.
+    export AGY_RULES_FILE="${REPO_ROOT}/base-image/guards/agy-permissions.json"
     AGY="${HOME}/.gemini/antigravity-cli/settings.json"
     CODEX="${HOME}/.codex/config.toml"
 }
@@ -27,7 +29,13 @@ init() {
     bash "${INIT}" "${WS}"
 }
 
-MANAGED_DENY='["command(git push --force)","command(git push -f)","command(git push origin main)","command(git push origin master)","command(gh repo delete)","command(gh pr merge)","command(rm -rf /)","command(cat .env)","command(cat ./.env)","read_file(.env)"]'
+# managed_deny: the managed agy rules with the workspace path filled in, as a JSON array.
+managed_deny() {
+    jq -c --arg ws "${WS}" '[.permissions.deny[] | split("@WORKSPACE_DIR@") | join($ws)]' "${AGY_RULES_FILE}"
+}
+
+# The managed rules of image 0.2.5. They stay in the settings of existing volumes.
+OLD_DENY='["command(git push --force)","command(git push -f)","command(git push origin main)","command(git push origin master)","command(gh repo delete)","command(gh pr merge)","command(rm -rf /)","command(cat .env)","command(cat ./.env)","read_file(.env)"]'
 
 @test "adds the workspace to safe.directory exactly once across runs" {
     git_init "${WS}"
@@ -123,14 +131,50 @@ use_system_safe_dirs() {
     init
     [ "$(jq -r .agentMode "${AGY}")" = "auto" ]
     [ "$(jq -r .enableTerminalSandbox "${AGY}")" = "false" ]
-    [ "$(jq -c '.permissions.deny' "${AGY}")" = "${MANAGED_DENY}" ]
+    [ "$(jq -c '.permissions.deny' "${AGY}")" = "$(managed_deny)" ] || fail "$(cat "${AGY}")"
+    for rule in "command(gh)" "command(git push)" "read_file(${WS}/.env)" "command(cat ${WS}/.env)"; do
+        jq -e --arg r "${rule}" '.permissions.deny | index($r)' "${AGY}" >/dev/null || fail "missing rule: ${rule}"
+    done
+    run cat "${AGY}"
+    assert_output_lacks "@WORKSPACE_DIR@"
+}
+
+@test "agy rules hold the absolute workspace path, also for a relative argument or an unusual name" {
+    WS="${BATS_TEST_TMPDIR}/a & b \\1"
+    mkdir -p "${WS}"
+    init
+    [ "$(jq -c '.permissions.deny' "${AGY}")" = "$(managed_deny)" ] || fail "$(cat "${AGY}")"
+    rm "${AGY}"
+    cd "${WS}"
+    bash "${INIT}" ./
+    [ "$(jq -c '.permissions.deny' "${AGY}")" = "$(managed_deny)" ] || fail "$(cat "${AGY}")"
+}
+
+@test "a missing, invalid or empty agy rules file stops the init script and leaves the agy settings alone" {
+    export AGY_RULES_FILE="${BATS_TEST_TMPDIR}/rules.json"
+    run init
+    [ "${status}" -ne 0 ] || fail "accepted a missing rules file"
+    assert_output_contains "ERROR"
+    assert_output_contains "${AGY_RULES_FILE}"
+    [ ! -e "${AGY}" ] || fail "settings were seeded without rules"
+    mkdir -p "$(dirname "${AGY}")"
+    echo '{"theme": "dark"}' > "${AGY}"
+    for content in '' '{ not json' '{}' '{"permissions": {"deny": []}}' \
+        '{"permissions": {"deny": "x"}}' '{"permissions": {"deny": [1]}}'; do
+        printf '%s' "${content}" > "${AGY_RULES_FILE}"
+        run init
+        [ "${status}" -ne 0 ] || fail "accepted rules: '${content}'"
+        assert_output_contains "ERROR"
+        assert_output_contains "${AGY_RULES_FILE}"
+        [ "$(cat "${AGY}")" = '{"theme": "dark"}' ] || fail "settings changed for rules: '${content}'"
+    done
 }
 
 @test "converges new managed deny rules into existing agy settings without overwriting user keys" {
     mkdir -p "$(dirname "${AGY}")"
     cat > "${AGY}" <<'EOF'
 {"agentMode": "manual", "theme": "dark",
- "permissions": {"allow": ["command(ls)"], "deny": ["command(curl)", "command(gh pr merge)"]}}
+ "permissions": {"allow": ["command(ls)"], "deny": ["command(curl)", "command(gh)"]}}
 EOF
     init
     init   # idempotent: a second run must not duplicate rules
@@ -140,20 +184,18 @@ EOF
     [ "$(jq -c .permissions.allow "${AGY}")" = '["command(ls)"]' ]
     [ "$(jq -r '.permissions.deny[0]' "${AGY}")" = "command(curl)" ]  # user rules first, kept
     # every managed rule present exactly once, and nothing else added
-    [ "$(jq --argjson m "${MANAGED_DENY}" '[$m[] as $r | [.permissions.deny[] | select(. == $r)] | length == 1] | all' "${AGY}")" = "true" ]
-    [ "$(jq '.permissions.deny | length' "${AGY}")" -eq 11 ]
+    [ "$(jq --argjson m "$(managed_deny)" '[$m[] as $r | [.permissions.deny[] | select(. == $r)] | length == 1] | all' "${AGY}")" = "true" ]
+    [ "$(jq '.permissions.deny | length' "${AGY}")" -eq "$(($(managed_deny | jq length) + 1))" ]
 }
 
-@test "adds the .env deny rules once to the settings an older image wrote, after the user's own rules" {
+@test "adds the managed rules once to the settings an older image wrote, after the existing rules" {
     mkdir -p "$(dirname "${AGY}")"
-    # 0.2.4's managed rules, one of the new rules already added by the user, and a rule of their own.
-    jq -n --argjson m "${MANAGED_DENY}" \
-        '{permissions: {deny: (["read_file(.env)", "command(curl)"] + ($m | map(select(contains(".env") | not))))}}' > "${AGY}"
+    jq -n --argjson old "${OLD_DENY}" '{permissions: {deny: (["command(curl)"] + $old)}}' > "${AGY}"
     init
     init
-    run jq -c '[.permissions.deny[] | select(contains(".env"))]' "${AGY}"
-    [ "${output}" = '["read_file(.env)","command(cat .env)","command(cat ./.env)"]' ] || fail "${output}"
-    [ "$(jq -c '.permissions.deny[:2]' "${AGY}")" = '["read_file(.env)","command(curl)"]' ]
+    # The old rules stay, and those that are still managed aren't added a second time.
+    jq -e --argjson old "${OLD_DENY}" --argjson m "$(managed_deny)" '
+        (["command(curl)"] + $old) as $had | .permissions.deny == $had + ($m - $had)' "${AGY}" >/dev/null || fail "$(cat "${AGY}")"
     # .env.example documents the token tiers and must stay readable.
     run jq -e '[.permissions.deny[] | select(contains(".env.example") or contains(".env*"))] | length == 0' "${AGY}"
     [ "${status}" -eq 0 ] || fail "a rule covers .env.example"
@@ -316,26 +358,59 @@ assert_home_skill_links() {
     [ ! -e "${WS}/.claude/skills" ]
 }
 
-@test "migrates the legacy PROMPT_COMMAND line and adds history persistence once" {
-    mkdir -p "${HOME}/.local/share/bash-history"
-    printf "export PROMPT_COMMAND='history -a'\n" > "${HOME}/.bashrc"
-    init
-    init
-    run grep -Fxc "export PROMPT_COMMAND='history -a'" "${HOME}/.bashrc"
-    [ "${output}" = "0" ]   # legacy overwriting line is gone
-    [ "$(grep -c 'HISTFILE=.*/bash-history' "${HOME}/.bashrc")" -eq 1 ]
-    [ "$(grep -c 'export PROMPT_COMMAND="history -a' "${HOME}/.bashrc")" -eq 2 ]   # migrated + new block
+# The PROMPT_COMMAND line in .bashrc.
+prompt_line() {
+    grep 'PROMPT_COMMAND' "${HOME}/.bashrc"
 }
 
-@test "the written PROMPT_COMMAND line chains an existing hook and is idempotent" {
+# The lines written by base images 0.2.1 to 0.2.5, and by 0.2.0 and earlier.
+OLD_PROMPT_LINES=(
+    'case ";${PROMPT_COMMAND:-};" in *";history -a;"*|*"; history -a;"*) ;; *) export PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;; esac'
+    "export PROMPT_COMMAND='history -a'"
+)
+
+@test "replaces the PROMPT_COMMAND line of older images in place, once" {
     mkdir -p "${HOME}/.local/share/bash-history"
     init
-    run bash -c '
-        PROMPT_COMMAND="vscode_hook"
-        line="$(grep "export PROMPT_COMMAND=" "$HOME/.bashrc" | tail -n 1)"
-        eval "$line"; eval "$line"
-        printf "%s" "$PROMPT_COMMAND"'
-    [ "${output}" = "history -a; vscode_hook" ]
+    new="$(prompt_line)"
+    [ "$(wc -l <<<"${new}")" -eq 1 ] || fail "${new}"
+    hist='export HISTFILE="${HOME}/.local/share/bash-history/.bash_history"'
+    for old in "${OLD_PROMPT_LINES[@]}"; do
+        [ "${old}" != "${new}" ] || fail "still writes the old line: ${old}"
+        printf '%s\n' "# before" "${hist}" "${old}" "# after" > "${HOME}/.bashrc"
+        init
+        init
+        [ "$(cat "${HOME}/.bashrc")" = "$(printf '%s\n' "# before" "${hist}" "${new}" "# after")" ] || fail "$(cat "${HOME}/.bashrc")"
+    done
+}
+
+@test "adds history persistence once, also next to a replaced PROMPT_COMMAND line" {
+    mkdir -p "${HOME}/.local/share/bash-history"
+    for before in "# mine" "${OLD_PROMPT_LINES[@]}"; do
+        printf '%s\n' "${before}" > "${HOME}/.bashrc"
+        init
+        init
+        [ "$(grep -c 'HISTFILE=.*/bash-history' "${HOME}/.bashrc")" -eq 1 ] || fail "$(cat "${HOME}/.bashrc")"
+        [ "$(prompt_line | wc -l)" -eq 1 ] || fail "$(cat "${HOME}/.bashrc")"
+    done
+}
+
+@test "the PROMPT_COMMAND line chains an inherited hook once and stops exporting the variable" {
+    mkdir -p "${HOME}/.local/share/bash-history"
+    init
+    LINE="$(prompt_line)"
+    export LINE
+    # Prints the value in the shell that ran the line, and in a child process.
+    script='for _ in $(seq "$1"); do eval "${LINE}"; done
+        printf "%s|%s" "${PROMPT_COMMAND}" "$(printenv PROMPT_COMMAND || echo unset)"'
+    for times in 1 2; do
+        run env PROMPT_COMMAND=vscode_hook bash -c "${script}" _ "${times}"
+        [ "${output}" = "history -a; vscode_hook|unset" ] || fail "run ${times}x, inherited hook: ${output}"
+        run env PROMPT_COMMAND="history -a; vscode_hook" bash -c "${script}" _ "${times}"
+        [ "${output}" = "history -a; vscode_hook|unset" ] || fail "run ${times}x, already chained: ${output}"
+        run env -u PROMPT_COMMAND bash -c "${script}" _ "${times}"
+        [ "${output}" = "history -a|unset" ] || fail "run ${times}x, nothing inherited: ${output}"
+    done
 }
 
 @test "installs the three Herdr integrations" {
