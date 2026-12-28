@@ -1,7 +1,7 @@
 ---
 id: "tpl-050"
 title: "herdr-stop closes the workspace, and agents that Herdr resumed are not taken for a prepared workspace"
-status: completed
+status: in-progress
 priority: medium
 dependencies: ["tpl-044"]
 touches:
@@ -12,11 +12,10 @@ touches:
   - "tests/init-project.bats"
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "herdr", "guards", "approved"]
+tags: ["template-maintenance", "herdr", "guards"]
 verify:
   - type: bash
     run: "just check-template"
-completed_at: 2026-12-28
 ---
 
 # No Resumed Agents After a Herdr Restart
