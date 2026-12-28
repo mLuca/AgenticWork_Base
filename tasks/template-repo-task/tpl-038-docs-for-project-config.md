@@ -11,6 +11,8 @@ touches:
   - "tasks/001-configure-project-toolchain.md"
   - "tasks/README.md"
   - ".agents/skills/work-task/SKILL.md"
+  - ".agents/skills/herdr-orchestrate/SKILL.md"
+  - "justfile"
 tags: ["template-maintenance", "project-config", "docs"]
 verify:
   - type: bash
@@ -33,6 +35,8 @@ In scope, for the keys that exist after `tpl-037`:
 * **`explainer/index.html`:** the file, and every fixed 50 minutes, 2 PRs or 600 seconds.
 * **`tasks/001`:** a step to review the file. Set the CI wait to the project's own CI (50 minutes suits the template's image build), and replace the template's `base-image` gate path with the project's manifests and linter configs.
 * **`tasks/README.md`** and the **`work-task` skill:** fixed timeouts, and what the Worker reports when `ready_on_green` is `false`.
+* **`herdr-orchestrate` skill:** the step on `just pick` gives 2 open agent PRs as the fixed limit.
+* **`justfile`, comments only:** `pr-status` says "default 50 minutes" and that it always marks the PR ready on green (follow-up from `tpl-037`).
 
 Out of scope:
 * `github.tier` and `github.merge_gate`. They're documented when they exist.
