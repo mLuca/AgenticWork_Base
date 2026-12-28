@@ -1,7 +1,7 @@
 ---
 id: "tpl-040"
 title: "init-project records which template release a project started from"
-status: pending
+status: in-progress
 priority: low
 dependencies: []
 touches:
