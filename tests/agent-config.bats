@@ -1,0 +1,357 @@
+#!/usr/bin/env bats
+# scripts/agent-config.sh: reader and validator of .agenticwork.json (spec 0003 §4.1, §4.2; ADR-0014).
+# `get` reads the file from main as last synced, `validate` the working tree's file.
+
+setup() {
+    load test_helper
+    CONFIG="${REPO_ROOT}/scripts/agent-config.sh"
+    REPO="${BATS_TEST_TMPDIR}/repo"
+    git_init "${REPO}"
+    cd "${REPO}" || return 1
+    git commit -q --allow-empty -m "root"
+}
+
+get() { bash "${CONFIG}" get "$@"; }
+validate() { bash "${CONFIG}" validate "$@"; }
+
+# Commit <json> as .agenticwork.json on the current branch.
+commit_config() {
+    printf '%s\n' "$1" > .agenticwork.json
+    commit_all "config"
+}
+
+# assert_get <key> <expected output>
+assert_get() {
+    run get "$1"
+    [ "${status}" -eq 0 ] || fail "get $1 exited ${status}: ${output}"
+    [ "${output}" = "$2" ] || fail "get $1: expected '$2', got '${output}'"
+}
+
+assert_defaults() {
+    assert_get version 1
+    assert_get agents.worker claude
+    assert_get agents.reviewer codex
+    assert_get pr.max_open 2
+    assert_get pr.ready_on_green true
+    assert_get pr.ci_timeout_minutes 50
+    assert_get pr.gate_paths ""
+    assert_get verify.timeout_seconds 600
+}
+
+# assert_rejected <json> <text>: both commands exit 1 for the config, and the message contains the text.
+assert_rejected() {
+    commit_config "$1"
+    local cmd
+    for cmd in "validate" "get pr.max_open"; do
+        # shellcheck disable=SC2086 # a command and its argument
+        run ${cmd}
+        [ "${status}" -eq 1 ] || fail "'${cmd}' exited ${status} for: $1" "${output}"
+        assert_output_contains "$2"
+    done
+}
+
+assert_accepted() {
+    printf '%s\n' "$1" > .agenticwork.json
+    run validate
+    [ "${status}" -eq 0 ] || fail "rejected: $1" "${output}"
+}
+
+# --- defaults and values ---------------------------------------------------------
+
+@test "a missing file gives the built-in defaults" {
+    assert_defaults
+}
+
+@test "missing keys and empty sections give the built-in defaults" {
+    commit_config '{}'
+    assert_defaults
+    commit_config '{"version": 1, "agents": {}, "pr": {}, "verify": {}}'
+    assert_defaults
+}
+
+@test "a repository without any main branch gives the built-in defaults" {
+    git branch -m trunk
+    assert_defaults
+}
+
+@test "returns the configured values, false included" {
+    commit_config '{"version": 1,
+        "agents": {"worker": "agy", "reviewer": "shell"},
+        "pr": {"max_open": 5, "ready_on_green": false, "ci_timeout_minutes": 9999, "gate_paths": ["pyproject.toml", "my dir/x"]},
+        "verify": {"timeout_seconds": 86400}}'
+    assert_get agents.worker agy
+    assert_get agents.reviewer shell
+    assert_get pr.max_open 5
+    assert_get pr.ready_on_green false
+    assert_get pr.ci_timeout_minutes 9999
+    assert_get pr.gate_paths $'pyproject.toml\nmy dir/x'
+    assert_get verify.timeout_seconds 86400
+}
+
+@test "prints integers plainly however they are written" {
+    commit_config '{"pr": {"max_open": 3.0, "ci_timeout_minutes": 5e1}}'
+    assert_get pr.max_open 3
+    assert_get pr.ci_timeout_minutes 50
+}
+
+@test "a trailing slash in gate_paths is accepted and dropped" {
+    commit_config '{"pr": {"gate_paths": ["base-image/", "a/b/"]}}'
+    assert_get pr.gate_paths $'base-image\na/b'
+}
+
+@test "get refuses a key that does not exist, a section and a missing argument" {
+    local key
+    for key in pr.max_opn pr github.tier ""; do
+        run get "${key}"
+        [ "${status}" -eq 1 ] || fail "get '${key}' exited ${status}"
+        assert_output_contains "unknown configuration key '${key}'"
+    done
+    run get
+    [ "${status}" -eq 1 ]
+    assert_output_contains "usage"
+}
+
+# --- schema ----------------------------------------------------------------------
+
+@test "rejects unknown keys and names them" {
+    assert_rejected '{"max_open": 2}' '"max_open"'
+    assert_rejected '{"pr": {"max_opn": 2}}' '"pr.max_opn"'
+    assert_rejected '{"agents": {"monitor": "shell"}}' '"agents.monitor"'
+    # A dotted name at the top level is not the nested key.
+    assert_rejected '{"pr.max_open": 2}' '"pr.max_open": unknown key'
+}
+
+@test "rejects the github section until recipes act on it (spec 0003 §4.7)" {
+    assert_rejected '{"github": {"tier": 2, "merge_gate": "human"}}' '"github": unknown key'
+}
+
+@test "rejects wrong types and names the key" {
+    assert_rejected '[]' "top level"
+    assert_rejected '{"version": "1"}' '"version"'
+    assert_rejected '{"agents": "claude"}' '"agents"'
+    assert_rejected '{"agents": {"worker": ["claude"]}}' '"agents.worker"'
+    assert_rejected '{"pr": null}' '"pr"'
+    assert_rejected '{"pr": {"max_open": "2"}}' '"pr.max_open"'
+    assert_rejected '{"pr": {"max_open": null}}' '"pr.max_open"'
+    assert_rejected '{"pr": {"ready_on_green": "false"}}' '"pr.ready_on_green"'
+    assert_rejected '{"pr": {"gate_paths": "scripts"}}' '"pr.gate_paths"'
+    assert_rejected '{"pr": {"gate_paths": [1]}}' '"pr.gate_paths"'
+    assert_rejected '{"verify": {"timeout_seconds": true}}' '"verify.timeout_seconds"'
+}
+
+@test "rejects values out of range and accepts the limits" {
+    assert_rejected '{"version": 2}' '"version"'
+    assert_rejected '{"agents": {"worker": "gemini"}}' '"agents.worker"'
+    assert_rejected '{"agents": {"reviewer": ""}}' '"agents.reviewer"'
+    assert_rejected '{"pr": {"max_open": 0}}' '"pr.max_open"'
+    assert_rejected '{"pr": {"max_open": 6}}' '"pr.max_open"'
+    assert_rejected '{"pr": {"max_open": 1.5}}' '"pr.max_open"'
+    assert_rejected '{"pr": {"ci_timeout_minutes": 0}}' '"pr.ci_timeout_minutes"'
+    assert_rejected '{"pr": {"ci_timeout_minutes": 10000}}' '"pr.ci_timeout_minutes"'
+    assert_rejected '{"verify": {"timeout_seconds": 0}}' '"verify.timeout_seconds"'
+    assert_rejected '{"verify": {"timeout_seconds": 86401}}' '"verify.timeout_seconds"'
+    assert_accepted '{"pr": {"max_open": 1, "ci_timeout_minutes": 1}, "verify": {"timeout_seconds": 1}}'
+    assert_accepted '{"pr": {"max_open": 5, "ci_timeout_minutes": 9999}, "verify": {"timeout_seconds": 86400}}'
+}
+
+@test "rejects gate_paths that are empty, absolute, or have an empty, . or .. segment" {
+    local path
+    for path in "" "." ".." "/" "/x" "./x" "./" "a/./b" "a/." "a/../b" "../x" "a/.." "a//b" "a//"; do
+        assert_rejected "{\"pr\": {\"gate_paths\": [\"ok\", \"${path}\"]}}" "\"pr.gate_paths\": invalid path \"${path}\""
+    done
+    assert_accepted '{"pr": {"gate_paths": [".github", "..x", "a.b/c..d", "...", ".eslintrc.json"]}}'
+}
+
+@test "rejects control characters in gate_paths, because get prints one path per line" {
+    assert_rejected '{"pr": {"gate_paths": ["a\n.."]}}' '"pr.gate_paths": invalid path "a\n.."'
+}
+
+@test "reports every problem, not only the first" {
+    printf '{"pr": {"max_open": 9, "max_opn": 1}, "github": {}}\n' > .agenticwork.json
+    run validate
+    [ "${status}" -eq 1 ]
+    assert_output_contains '"pr.max_open"'
+    assert_output_contains '"pr.max_opn"'
+    assert_output_contains '"github"'
+}
+
+@test "rejects invalid JSON, comments, an empty file and more than one value" {
+    assert_rejected '{oops}' "not valid JSON"
+    assert_rejected '{"version": 1} // comment' "not valid JSON"
+    assert_rejected '{"pr": {"max_open": 2,}}' "not valid JSON"
+    assert_rejected '' "exactly one JSON object"
+    assert_rejected '{} {}' "exactly one JSON object"
+}
+
+@test "the same CLI as Worker and Reviewer is a warning, not an error" {
+    printf '{"agents": {"worker": "codex", "reviewer": "codex"}}\n' > .agenticwork.json
+    run validate
+    [ "${status}" -eq 0 ]
+    assert_output_contains "WARNING"
+    # The default of the missing key counts too.
+    printf '{"agents": {"reviewer": "claude"}}\n' > .agenticwork.json
+    run validate
+    [ "${status}" -eq 0 ]
+    assert_output_contains "WARNING"
+    printf '{"agents": {"worker": "codex", "reviewer": "claude"}}\n' > .agenticwork.json
+    run validate
+    [ "${status}" -eq 0 ]
+    assert_output_lacks "WARNING"
+}
+
+# --- which copy counts -----------------------------------------------------------
+
+@test "validate passes without a file and fails for a named file that is missing" {
+    run validate
+    [ "${status}" -eq 0 ]
+    run validate missing.json
+    [ "${status}" -eq 1 ]
+    assert_output_contains "missing.json"
+}
+
+@test "validate checks a named file instead of the repository's" {
+    printf '{"nope": 1}\n' > .agenticwork.json
+    printf '{"pr": {"max_open": 3}}\n' > other.json
+    run validate other.json
+    [ "${status}" -eq 0 ]
+    printf '{"pr": {"max_open": 7}}\n' > other.json
+    run validate other.json
+    [ "${status}" -eq 1 ]
+    assert_output_contains "other.json"
+}
+
+@test "validate finds the repository's file from a subdirectory" {
+    printf '{"nope": 1}\n' > .agenticwork.json
+    mkdir -p sub/dir && cd sub/dir
+    run validate
+    [ "${status}" -eq 1 ]
+    assert_output_contains '"nope"'
+}
+
+@test "validate refuses a symlink, which get could not follow in a commit" {
+    printf '{}\n' > real.json
+    ln -s real.json .agenticwork.json
+    run validate
+    [ "${status}" -eq 1 ]
+    assert_output_contains "regular file"
+    ln -sfn gone.json .agenticwork.json
+    run validate
+    [ "${status}" -eq 1 ]
+}
+
+@test "get ignores the working tree and the current branch; validate sees the working tree" {
+    commit_config '{"pr": {"max_open": 3}}'
+    git switch -q -c task/x
+    commit_config '{"pr": {"max_open": 4}}'
+    assert_get pr.max_open 3
+    printf '{"pr": {"max_open": 99}}\n' > .agenticwork.json
+    assert_get pr.max_open 3
+    run validate
+    [ "${status}" -eq 1 ]
+    assert_output_contains '"pr.max_open"'
+}
+
+@test "get prefers origin/main over local main, also when only local main has the file" {
+    git update-ref refs/remotes/origin/main HEAD
+    commit_config '{"pr": {"max_open": 4}}'
+    assert_get pr.max_open 2
+    git update-ref refs/remotes/origin/main HEAD
+    commit_config '{"pr": {"max_open": 5}}'
+    assert_get pr.max_open 4
+}
+
+@test "get works from a subdirectory and from a linked worktree" {
+    commit_config '{"pr": {"max_open": 3}}'
+    git worktree add -q -b task/y "${BATS_TEST_TMPDIR}/wt"
+    mkdir -p sub/dir "${BATS_TEST_TMPDIR}/wt/sub"
+    cd sub/dir
+    assert_get pr.max_open 3
+    cd "${BATS_TEST_TMPDIR}/wt/sub"
+    assert_get pr.max_open 3
+}
+
+@test "get names the copy on main when it is invalid" {
+    commit_config '{"pr": {"max_open": 0}}'
+    git update-ref refs/remotes/origin/main HEAD
+    run get agents.worker
+    [ "${status}" -eq 1 ]
+    assert_output_contains "refs/remotes/origin/main:.agenticwork.json"
+    [ -z "$(bash "${CONFIG}" get agents.worker 2>/dev/null)" ]
+}
+
+@test "get and validate fail outside a git checkout" {
+    mkdir "${BATS_TEST_TMPDIR}/plain" && cd "${BATS_TEST_TMPDIR}/plain"
+    run env GIT_CEILING_DIRECTORIES="${BATS_TEST_TMPDIR}" bash "${CONFIG}" get pr.max_open
+    [ "${status}" -eq 1 ]
+    assert_output_contains "git checkout"
+    run env GIT_CEILING_DIRECTORIES="${BATS_TEST_TMPDIR}" bash "${CONFIG}" validate
+    [ "${status}" -eq 1 ]
+    assert_output_contains "git checkout"
+}
+
+# --- library, tools and the gate -------------------------------------------------
+
+@test "sourcing the library runs nothing and gives agc_get, also under set -euo pipefail" {
+    commit_config '{"pr": {"max_open": 3}}'
+    # shellcheck disable=SC2016 # expanded by the inner bash
+    run bash -c 'set -euo pipefail; . "$1"; n="$(agc_get pr.max_open)"; echo "n=${n}"; agc_get nope || echo "rc=$?"' _ "${CONFIG}"
+    [ "${status}" -eq 0 ]
+    [ "${lines[0]}" = "n=3" ]
+    assert_output_contains "rc=1"
+}
+
+@test "without jq both commands exit 1 and say so" {
+    local bin="${BATS_TEST_TMPDIR}/bin" tool
+    mkdir "${bin}"
+    for tool in bash git; do ln -s "$(command -v "${tool}")" "${bin}/${tool}"; done
+    for tool in "get pr.max_open" "validate"; do
+        # shellcheck disable=SC2086 # a command and its argument
+        run env PATH="${bin}" bash "${CONFIG}" ${tool}
+        [ "${status}" -eq 1 ] || fail "'${tool}' exited ${status}" "${output}"
+        assert_output_contains "jq"
+        assert_output_contains "PATH"
+    done
+}
+
+@test "an unknown command and extra arguments are usage errors" {
+    local args
+    for args in "" "nope" "get a b" "validate a b"; do
+        # shellcheck disable=SC2086 # split on purpose
+        run bash "${CONFIG}" ${args}
+        [ "${status}" -eq 1 ] || fail "'${args}' exited ${status}"
+        assert_output_contains "usage"
+    done
+}
+
+@test "just validate-json and just check fail on an invalid .agenticwork.json" {
+    mkdir scripts tasks
+    cp "${REPO_ROOT}/justfile" .
+    cp "${REPO_ROOT}/scripts/validate-jsonc.js" "${CONFIG}" scripts/
+    commit_config '{"version": 1}'
+    run just validate-json
+    [ "${status}" -eq 0 ] || fail "${output}"
+    run just check
+    assert_output_contains "fmt-check is not configured yet"
+
+    commit_config '{"pr": {"max_open": 0}}'
+    run just validate-json
+    [ "${status}" -ne 0 ]
+    assert_output_contains '"pr.max_open"'
+    run just check
+    [ "${status}" -ne 0 ]
+    assert_output_contains '"pr.max_open"'
+    assert_output_lacks "fmt-check"
+}
+
+@test "the repository's own file is valid and holds today's values" {
+    run validate "${REPO_ROOT}/.agenticwork.json"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    commit_config "$(cat "${REPO_ROOT}/.agenticwork.json")"
+    assert_get agents.worker claude
+    assert_get agents.reviewer codex
+    assert_get pr.max_open 2
+    assert_get pr.ready_on_green true
+    assert_get pr.ci_timeout_minutes 50
+    assert_get pr.gate_paths base-image
+    assert_get verify.timeout_seconds 600
+}

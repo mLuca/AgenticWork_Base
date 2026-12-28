@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "agents": { "worker": "claude", "reviewer": "codex" },
+  "pr": {
+    "max_open": 2,
+    "ready_on_green": true,
+    "ci_timeout_minutes": 50,
+    "gate_paths": ["base-image"]
+  },
+  "verify": { "timeout_seconds": 600 }
+}
