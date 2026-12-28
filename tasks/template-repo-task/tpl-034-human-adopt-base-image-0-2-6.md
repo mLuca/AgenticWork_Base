@@ -1,7 +1,7 @@
 ---
 id: "tpl-034"
 title: "Human gate: build, tag, and adopt base image 0.2.6, then check the deny rules live"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-033", "tpl-041"]
 touches: []
@@ -9,6 +9,7 @@ tags: ["template-maintenance", "guards", "base-image", "human"]
 verify:
   - type: assert
     check: "git tag base-image/v0.2.6 points at the tpl-033 merge commit on origin; agentic-work-base:0.2.6 has org.opencontainers.image.revision equal to that commit; in the rebuilt devcontainer, claude, codex and agy each refuse `git push`, `gh pr view 1` and, where expressible, reading .env, while just recipes still work"
+completed_at: 2026-12-28
 ---
 
 # Human Gate: Adopt Base Image `0.2.6` and Check the Deny Rules
