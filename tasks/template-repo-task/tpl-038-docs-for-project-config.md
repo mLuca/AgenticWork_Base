@@ -1,7 +1,7 @@
 ---
 id: "tpl-038"
 title: "Document .agenticwork.json and let task 001 review it"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-036", "tpl-037"]
 touches:
