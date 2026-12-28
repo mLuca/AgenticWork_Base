@@ -1,7 +1,7 @@
 ---
 id: "tpl-042"
 title: "Gate checks for stale ADR statuses, the ADR index and leftovers of init-project"
-status: in-review
+status: completed
 priority: medium
 dependencies: []
 touches:
@@ -9,12 +9,13 @@ touches:
   - "tests/docs-drift.bats"
   - "tests/init-project.bats"
   - "README.md"
-tags: ["template-maintenance", "release", "docs"]
+tags: ["template-maintenance", "release", "docs", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/docs-drift.bats tests/init-project.bats"
+completed_at: 2026-12-28
 ---
 
 # Docs Drift and `init-project` Completeness
