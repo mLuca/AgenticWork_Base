@@ -699,6 +699,40 @@ assert_idle() {
     assert_idle "2 agent PRs open; waiting for a merge"
 }
 
+# Land <json> as .agenticwork.json on origin's main.
+upstream_config() {
+    printf '%s\n' "$1" > "${SEED}/.agenticwork.json"
+    git -C "${SEED}" add -A
+    git -C "${SEED}" commit -q -m config
+    git -C "${SEED}" push -q origin main
+}
+
+@test "pick: the limit is pr.max_open of the freshly synced main" {
+    seed_tasks 't-1 high' 't-2 low'
+    upstream_config '{"pr": {"max_open": 1}}' # not fetched yet
+    with_token
+    stub_gh_respond --once "${PR_CALL}" "$(prs task/a-1-x)"
+    stub_gh_respond --once "${PR_CALL}" "$(prs)"
+    stub_gh_respond "${PR_CALL}" "$(prs task/a-1-x task/a-2-y)"
+    run --separate-stderr flow pick
+    assert_idle "waiting for a merge"
+    run --separate-stderr flow pick
+    assert_pick t-1
+    upstream_config '{"pr": {"max_open": 3}}'
+    run --separate-stderr flow pick
+    assert_pick t-1
+}
+
+@test "pick: an invalid config on main stops it" {
+    upstream_config '{"pr": {"max_opne": 1}}'
+    with_token
+    stub_gh_respond "${PR_CALL}" "$(prs)"
+    run --separate-stderr flow pick
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${stderr}"
+    [ -z "${output}" ]
+    [[ "${stderr}" == *"max_opne"* ]] || fail "${stderr}"
+}
+
 @test "pick: plan, fix, Dependabot, human and fork PRs do not count, and forks claim nothing" {
     seed_tasks 't-1 high' 't-2 low'
     with_token

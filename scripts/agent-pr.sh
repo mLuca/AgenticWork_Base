@@ -5,9 +5,11 @@
 #
 #   agent-pr.sh publish [<id>]              verify, run the gate, push the branch, open or refresh its draft PR
 #   agent-pr.sh pr-status [<id>] [<minutes>]
-#                                           watch the CI of the pushed HEAD; mark the PR ready on green
+#                                           watch the CI of the pushed HEAD; mark the PR ready on green,
+#                                           unless pr.ready_on_green is false
 #   agent-pr.sh close-superseded <id> <pr>  close a PR that the task file names, pointing at the task's PR
 #
+# Defaults and extra gate paths come from .agenticwork.json on main (spec 0003 §4.1), never from the branch.
 # None of them writes or commits task state. The envelope ([PR:...] or [CI:...]) is the only output on
 # stdout.
 # Exit codes are the shared ones of agent-github.sh: 0 success, 1 error, 3 needs host.
@@ -15,6 +17,8 @@ set -euo pipefail
 
 # shellcheck source=scripts/agent-github.sh
 . "$(dirname "${BASH_SOURCE[0]}")/agent-github.sh"
+# shellcheck source=scripts/agent-config.sh
+. "$(dirname "${BASH_SOURCE[0]}")/agent-config.sh"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit "${AGH_ERROR}"; }
 info() { printf '==> %s\n' "$*" >&2; }
@@ -51,7 +55,19 @@ task_path() { printf 'tasks/%s\n' "$(task_get .file_path)"; }
 # --- PR title and body -----------------------------------------------------------
 
 # Files whose change can weaken the checks that run on the PR, or that steer the agents (spec 0001 §4.7).
-GATE_PATHS=(justfile template.just scripts tests .github .githooks .agents .claude/settings.json)
+# Always listed; a project adds its own with pr.gate_paths.
+GATE_PATHS=(justfile template.just scripts tests .github .githooks .agents .claude/settings.json .agenticwork.json)
+
+# Print the files under a gate path that this branch changed since it left main (three dots), from commits
+# only. Without rename detection, a moved gate file is listed under its old path as well.
+gate_changes() {
+    local configured paths=("${GATE_PATHS[@]}")
+    configured="$(agc_get pr.gate_paths)" || return
+    [ -z "${configured}" ] || mapfile -t -O "${#paths[@]}" paths <<<"${configured}"
+    # Literal: an entry like `:(exclude)scripts` or `*` is a file name, not a pattern.
+    git --literal-pathspecs -c core.quotePath=false diff --name-only --no-renames origin/main...HEAD -- "${paths[@]}" \
+        || die "could not compare ${BRANCH} with origin/main."
+}
 
 # link <repo or empty> <commit> <text> <path>: a Markdown link that outlives the branch.
 link() {
@@ -98,10 +114,7 @@ pr_body() {
     else
         printf '## Commits\n\n%s\n' "$(git log --reverse --first-parent --format='- %s' origin/main..HEAD)"
     fi
-    # Three dots: what this branch changed since it left main. Without rename detection, a moved gate
-    # file is listed under its old path as well.
-    gates="$(git -c core.quotePath=false diff --name-only --no-renames origin/main...HEAD -- "${GATE_PATHS[@]}")" \
-        || die "could not compare ${BRANCH} with origin/main."
+    gates="$(gate_changes)" || exit "$?"
     printf '\n## Gate changes\n\n'
     if [ -n "${gates}" ]; then
         printf 'These files decide what the checks on this PR verify, or steer the agents. Review them closely:\n\n'
@@ -227,8 +240,9 @@ judge_pr() {
 
 cmd_pr_status() {
     [ "$#" -le 2 ] || die "usage: agent-pr.sh pr-status [<id>] [<minutes>]"
-    local id="${1:-}" minutes="${2:-50}" repo required url about json judged="" verdict reason="" last="" waited=0 rc
-    [[ "${minutes}" =~ ^[1-9][0-9]{0,3}$ ]] || die "'${minutes}' is not a number of minutes."
+    local id="${1:-}" minutes="${2:-}" ready_on_green watch
+    local repo required url about json judged="" verdict reason="" last="" waited=0 rc
+    [[ "${minutes:-1}" =~ ^[1-9][0-9]{0,3}$ ]] || die "'${minutes}' is not a number of minutes."
     load_branch
     if [ -n "${id}" ]; then
         load_task "${id}"
@@ -236,7 +250,12 @@ cmd_pr_status() {
         die "a task branch needs its task id, usage: just pr-status <id>"
     fi
 
-    agh_set_host_fallback pr-status "gh pr checks ${BRANCH} --watch && gh pr ready ${BRANCH}"
+    [ -n "${minutes}" ] || minutes="$(agc_get pr.ci_timeout_minutes)" || exit "$?"
+    ready_on_green="$(agc_get pr.ready_on_green)" || exit "$?"
+
+    watch="gh pr checks ${BRANCH} --watch"
+    [ "${ready_on_green}" = false ] || watch+=" && gh pr ready ${BRANCH}"
+    agh_set_host_fallback pr-status "${watch}"
     required="$(agh_required_checks)" || exit "$?" # token first, then an HTTPS origin
     repo="$(agh_origin_repo)" || exit "$?"
     url="$(agh_open_pr "${repo}" "${BRANCH}")" || exit "$?"
@@ -275,7 +294,11 @@ cmd_pr_status() {
         closed) die "${url} is $(jq -r .state <<<"${judged}"), so there is nothing to watch." ;;
         green)
             if [ "$(jq -r .draft <<<"${judged}")" = true ]; then
-                agh_gh pr ready "${url}" -R "${repo}" >&2 || exit "$?"
+                if [ "${ready_on_green}" = true ]; then
+                    agh_gh pr ready "${url}" -R "${repo}" >&2 || exit "$?"
+                else
+                    info "pr.ready_on_green is false: ${url} stays a draft until the human marks it ready."
+                fi
             fi
             show_comments "${repo}" "${url}"
             printf '[CI:GREEN] %s\n' "${about}"
