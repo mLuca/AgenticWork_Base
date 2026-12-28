@@ -53,6 +53,8 @@ It also prints a list for the human that never fails: tasks that are still open 
 
 **`explainer/index.html`:** update the scripts list, the base-image and template release steps, and the list of paths that `init-project` removes so they name `scripts/template/` (`release-base-image.sh`, `release-check.sh`, `release-template.sh`) instead of manual tagging (covers the `FOLLOW-UP:` from `tpl-041`).
 
+Also add the docs drift check (`just check-docs-drift`) wherever the page lists what `just check-template` runs: the introduction of the gate section, the command table and the diagram node `ct`. All three name only the explainer drift check today (covers the `FOLLOW-UP:` from `tpl-042`).
+
 Out of scope:
 * Choosing the version, a changelog file, tagging from GitHub Actions.
 * A GitHub Release for `v1.0.0`.
@@ -68,6 +70,7 @@ Out of scope:
 * [ ] A wrong answer, an empty answer and end of input create no tag. `--dry-run` creates neither tag nor release.
 * [ ] The GitHub Release is created as a draft, only after the push, and never creates the tag itself.
 * [ ] `explainer/index.html` names `scripts/template/` in `init-project`'s removed paths and documents the release scripts instead of manual tagging.
+* [ ] `explainer/index.html` names the docs drift check in the gate section's introduction, the command table and the node `ct`.
 * [ ] `just check-template` passes.
 
 ## Verification
