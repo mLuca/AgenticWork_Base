@@ -1,7 +1,7 @@
 ---
 id: "tpl-039"
 title: "Human gate: change a setting in .agenticwork.json for good and see it take effect"
-status: pending
+status: completed
 priority: low
 dependencies: ["tpl-038"]
 touches: []
@@ -9,6 +9,7 @@ tags: ["template-maintenance", "project-config", "human"]
 verify:
   - type: assert
     check: "The PR that set agents.reviewer to agy was published with just publish and listed .agenticwork.json under Gate changes; after its merge, just herdr-start without arguments started claude as the Worker and agy as the Reviewer"
+completed_at: 2026-12-28
 ---
 
 # Human Gate: A Settings Change, Live
@@ -28,5 +29,5 @@ The recipes read `.agenticwork.json` only from `main`, so a setting can be tried
 
 ## Acceptance Criteria
 
-* [ ] The `verify` block holds.
-* [ ] Gaps are recorded as `FOLLOW-UP:` in this task's worklog.
+* [x] The `verify` block holds.
+* [x] Gaps are recorded as `FOLLOW-UP:` in this task's worklog.
