@@ -26,6 +26,7 @@ This file is the single source of truth for **all** coding agents (`agy`, `claud
 | `tasks/` | Git-tracked `driangle/taskmd` task files (one Markdown file per task) | Continuously during planning, work, and review |
 | `.agents/skills/` | Repo workflow skills (`taskmd`, Herdr orchestration, review loop) | When improving the workflow or adding domain runbooks |
 | `justfile` | Standard build, lint, typecheck, test, and workflow commands | When adding project checks or scripts |
+| `.agenticwork.json` | Project settings of the workflow recipes (ADR-0014): `agents.*`, `pr.*`, `verify.timeout_seconds`. The recipes read them from `main` as last synced, so a change on a branch takes effect only after its merge | When the project's CI, limits or gate files change |
 
 **Rule:** Never contradict an accepted ADR in `docs/adr/` without proposing a superseding ADR first.
 
@@ -48,7 +49,7 @@ All non-trivial work follows a four-stage lifecycle with explicit human gates. T
    * **Worker** (`worker` pane) runs **`just start-task <id>`**, which syncs `main` and creates the worktree `.worktrees/task-<id>` on `task/<id>-<slug>`. A Worker **always** works in its own worktree, because the main checkout is also the human's working copy on the host. There it sets `in-progress` and commits the claim, implements with strict TDD, commits the code, then runs **`just handoff <id> <round>`**. That recipe re-runs the gate, sets `in-review`, logs the handoff, commits `tasks/` (worklogs included) and prints the `[HANDOFF:REVIEW]` envelope for the **Reviewer** (`$REVIEWER_PANE_ID`). Out-of-scope discoveries become `FOLLOW-UP: <description>` worklog entries, never new task files.
    * **Reviewer** operates in a fresh context from its own container-local clone (`$REVIEW_CLONE`, committed state only; ideally a different model/CLI), verifies spec compliance, architecture/ADR alignment, test quality, and doc updates, then runs **`WORKER_TREE=<worktree> just verdict <id> <approve|changes|block> <round> "<summary>"`**. That recipe only writes task state into the Worker's tree (approve: tag `approved`, status stays `in-review`; changes: back to `in-progress`; block: `blocked`) and **never commits there**; the Reviewer sends the envelope it prints.
    * **Worker** commits each verdict with **`just record-verdict <id>`**. On `[REVIEW:APPROVED]` it runs **`just record-verdict <id> complete`**, which sets `status: completed` (keeping tag `approved`) as the branch's final commit.
-   * **Worker** publishes with **`just publish <id>`** (verifies the protection of `main`, re-runs the gate, pushes, opens a draft PR), then watches CI with **`just pr-status <id>`**. On `[CI:GREEN]` the PR is marked ready for review; the Worker reports its URL and may pick the next task (`pick` stops at 2 open agent PRs).
+   * **Worker** publishes with **`just publish <id>`** (verifies the protection of `main`, re-runs the gate, pushes, opens a draft PR), then watches CI with **`just pr-status <id>`**. On `[CI:GREEN]` the PR is marked ready for review (with `pr.ready_on_green: false` it stays a draft and the human marks it ready); the Worker reports its URL and may pick the next task (`pick` stops at `pr.max_open` open agent PRs, 2 by default).
    * On `[CI:RED]`, `[PR:CONFLICT]` or changes the human requests on the PR, the Worker runs **`just reopen <id> "<reason>"`**: the PR becomes a draft again and the task goes to the next review round.
    * **Circuit Breaker:** Maximum **3 review rounds** per task. Rounds started by `just reopen` count. If still unresolved after Round 3, the Reviewer runs `just verdict <id> block 3 "<deadlock summary>"` (after publication, `just reopen` blocks the task itself) and the human decides.
 4. **Merge (Human Gate)**
@@ -96,7 +97,7 @@ Git and GitHub recipes (ADR-0012). Exit codes: 0 success, 1 error, 2 nothing to 
 
 From the branch's worktree:
 * `just publish [<id>]` — gate, push, open or refresh the draft PR, print `[PR:OPENED]` (no id for `plan/*` and `fix/*`)
-* `just pr-status [<id>] [<minutes>]` — wait for CI on the pushed commit; prints `[CI:GREEN]` (and marks the PR ready), `[CI:RED]`, `[PR:CONFLICT]` or `[CI:TIMEOUT]`
+* `just pr-status [<id>] [<minutes>]` — wait for CI on the pushed commit, by default for `pr.ci_timeout_minutes`; prints `[CI:GREEN]` (and marks the PR ready, unless `pr.ready_on_green` is `false`), `[CI:RED]`, `[PR:CONFLICT]` or `[CI:TIMEOUT]`
 * `just close-superseded <id> <pr>` — close a PR that the task file names as replaced
 
 Common commands:
@@ -107,7 +108,7 @@ Common commands:
 * `taskmd set <id> --status <status>` — update lifecycle state (`pending` → `in-progress` → `in-review` → `completed` | `blocked`)
 * `taskmd worklog <id> --add "<note>"` — append a timestamped entry to a task's worklog (stored in `tasks/.worklogs/<id>.md`; commit it together with the task file)
 * `taskmd -d <worker-tree>/tasks <command>` — operate on another checkout's task files (the Reviewer uses this for every status/tag/worklog change)
-* `just verify <id> [<seconds>]` — run task-level `verify:` checks (in addition to `just check`). Use it instead of plain `taskmd verify`, which counts every command that takes longer than 60 seconds as failed, even if it passes; the recipe allows 600
+* `just verify <id> [<seconds>]` — run task-level `verify:` checks (in addition to `just check`). Use it instead of plain `taskmd verify`, which counts every command that takes longer than 60 seconds as failed, even if it passes; the recipe allows `verify.timeout_seconds`, 600 by default
 * `taskmd validate` — validate all task frontmatter
 
 Every feature task must link to its parent spec (`docs/specs/...`); small standalone chores or bug fixes may reference an ADR or issue context directly. Every task file must list accurate `touches:` paths, define testable Acceptance Criteria, and specify concrete Verification commands (ideally in a `verify:` frontmatter block).

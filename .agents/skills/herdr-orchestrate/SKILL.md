@@ -109,7 +109,7 @@ Send the same message to the Worker pane (so it commits the `blocked` status wit
 `just publish`, `just pr-status` and `just reopen` print one envelope line each. With a Captain pane, the Worker forwards the ones marked with a star; without one, it reports them to the human.
 ```text
   [PR:OPENED] task=<id> branch=<branch> pr=<url>                     draft PR opened or refreshed
-* [CI:GREEN] task=<id> branch=<branch> pr=<url>                      all checks passed, PR marked ready for the human
+* [CI:GREEN] task=<id> branch=<branch> pr=<url>                      all checks passed; PR marked ready for the human, or left a draft with pr.ready_on_green=false
   [CI:RED] failed=<names> task=<id> branch=<branch> pr=<url>         Worker runs just reopen
   [PR:CONFLICT] task=<id> branch=<branch> pr=<url>                   Worker runs just reopen
 * [CI:TIMEOUT] task=<id> branch=<branch> pr=<url> — <reason>         the human looks at CI
@@ -121,7 +121,7 @@ Send the same message to the Worker pane (so it commits the `blocked` status wit
 
 One **Captain** (the human or a dedicated captain pane) is the single dispatcher when more than one Worker runs (ADR-0006). A single Worker/Reviewer pair needs no Captain: the Worker runs the same recipes itself (`work-task` step 1). From the **main checkout**, inside the container:
 1. `just cleanup-merged` removes the worktrees, branches and Reviewer-clone leftovers of merged PRs. It keeps and lists everything dirty, unmerged or in use. Never run it (or `git worktree prune`) on the host: worktrees are registered with container paths, which do not exist there.
-2. `just pick` syncs `main` and prints the next eligible task ID. It skips tasks tagged `human`, tasks in flight, and tasks whose `touches:` overlap an in-flight task, so two open PRs never edit the same paths. Exit 2 means nothing is eligible, or **2 agent PRs are already open** (the limit): report the reason and wait for the human.
+2. `just pick` syncs `main` and prints the next eligible task ID. It skips tasks tagged `human`, tasks in flight, and tasks whose `touches:` overlap an in-flight task, so two open PRs never edit the same paths. Exit 2 means nothing is eligible, or **`pr.max_open` agent PRs are already open** (the limit in `.agenticwork.json`, 2 by default): report the reason and wait for the human.
 3. Assign that **one explicit task ID** in a Worker's prompt and wait until `just active` shows its claim before you pick again: `pick` can only skip what already has a branch. Parallel Workers never pick for themselves. The Worker creates its worktree with `just start-task <id>`; never run two Workers in the same working tree.
 4. Repeat for the next free Worker. `taskmd tracks` (`just tracks-template` in `AgenticWork_Base`) previews which tasks can run side by side, and `just active` shows what is in flight.
 
