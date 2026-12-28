@@ -1,7 +1,7 @@
 ---
 id: "tpl-044"
 title: "just herdr-add-worker starts another Worker pane for the running workspace"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-036", "tpl-046"]
 touches:
