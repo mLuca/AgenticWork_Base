@@ -1,2 +1,5 @@
 # Marker file: this checkout is the AgenticWork_Base template (or an uninitialized copy of it).
 # `just init-project` requires this file, strips the template-only paths, and then deletes it (ADR-0007).
+# The last template release (tag vX.Y.Z), raised in the PR that prepares the next one. `init-project`
+# writes it into the new project's README, because GitHub's --template copies neither tags nor history.
+version=1.0.0
