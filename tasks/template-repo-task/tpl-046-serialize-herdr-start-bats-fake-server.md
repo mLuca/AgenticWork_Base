@@ -1,17 +1,18 @@
 ---
 id: "tpl-046"
 title: "Serialize fake_running_server tests in tests/herdr-start.bats so parallel gates don't collide"
-status: in-review
+status: completed
 priority: high
 dependencies: []
 touches:
   - "tests/herdr-start.bats"
-tags: ["template-maintenance", "herdr", "tests"]
+tags: ["template-maintenance", "herdr", "tests", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/herdr-start.bats"
+completed_at: 2026-12-28
 ---
 
 # Serialize `herdr server` Tests in `tests/herdr-start.bats`
