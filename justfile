@@ -13,13 +13,17 @@ default:
 
 # Run the complete project deterministic verification gate
 # Fails loudly until Task 001 replaces the placeholder recipes below.
-check: validate-tasks fmt-check lint typecheck test
+check: validate-tasks validate-config fmt-check lint typecheck test
     @echo "==> [just check] All verification checks passed."
 
 # Validate driangle/taskmd task frontmatter (fails loudly if taskmd is missing)
 validate-tasks:
     @command -v taskmd >/dev/null 2>&1 || { echo "ERROR: taskmd not found in PATH (run inside devcontainer)." >&2; exit 1; }
     taskmd validate ./tasks
+
+# Validate the working tree's .agenticwork.json (optional file; ADR-0014), so an invalid value fails the PR that adds it
+validate-config:
+    @bash ./scripts/agent-config.sh validate
 
 # Lint all tracked shell scripts and Git hooks with shellcheck (discovered via git, so deleting a script never breaks this)
 lint-shell:
@@ -33,7 +37,7 @@ lint-shell:
     shellcheck "${files[@]}"
 
 # Validate tracked JSON/JSONC files (comments and trailing commas allowed) with a zero-dependency Node script
-validate-json:
+validate-json: validate-config
     #!/usr/bin/env bash
     set -euo pipefail
     command -v node >/dev/null 2>&1 || { echo "ERROR: node not found in PATH." >&2; exit 1; }

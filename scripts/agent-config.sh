@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# Reader and validator of the project configuration, .agenticwork.json (spec 0003 §4.1, §4.2; ADR-0014).
+#
+# As a command:
+#   agent-config.sh get <key>           print a value from main as last synced, e.g. `get pr.max_open`
+#   agent-config.sh validate [<file>]   check the working tree's .agenticwork.json (which is optional), or <file>
+#
+# As a library it defines functions and runs nothing:
+#   . "$(dirname "${BASH_SOURCE[0]}")/agent-config.sh"
+#   limit="$(agc_get pr.max_open)"
+#
+# `get` never reads the working tree or the current branch, so a branch can't change the rules it is
+# checked against. A missing file or key gives the built-in default; an array prints one entry per line.
+# Both commands refuse the whole file for any unknown key, wrong type or value out of range.
+#
+# Functions return 1 on every error and never exit. Values go to stdout, messages to stderr.
+
+AGC_FILE=".agenticwork.json"
+
+# The schema: every key with its type, range and built-in default, and the functions that apply it.
+# shellcheck disable=SC2016 # $name is jq's
+_AGC_JQ='
+def rules:
+  ["agy", "claude", "codex", "shell"] as $clis | [
+    {path: ["version"],                  type: "integer", min: 1, max: 1,     default: 1},
+    {path: ["agents", "worker"],         type: "choice",  choices: $clis,     default: "claude"},
+    {path: ["agents", "reviewer"],       type: "choice",  choices: $clis,     default: "codex"},
+    {path: ["pr", "max_open"],           type: "integer", min: 1, max: 5,     default: 2},
+    {path: ["pr", "ready_on_green"],     type: "boolean",                     default: true},
+    {path: ["pr", "ci_timeout_minutes"], type: "integer", min: 1, max: 9999,  default: 50},
+    {path: ["pr", "gate_paths"],         type: "paths",                       default: []},
+    {path: ["verify", "timeout_seconds"], type: "integer", min: 1, max: 86400, default: 600}
+  ];
+
+# Repository-relative, one optional trailing slash. Any other empty, "." or ".." segment would never
+# match a changed file. Control characters would break the one-path-per-line output.
+def valid_path:
+  type == "string"
+  and (explode | all(. >= 32 and . != 127))
+  and (rtrimstr("/") | split("/") | length > 0 and all(. != "" and . != "." and . != ".."));
+
+# What is wrong with the value, if anything.
+def value_problems($rule):
+  if $rule.type == "integer" then
+    if type == "number" and . == floor and . >= $rule.min and . <= $rule.max then empty
+    elif $rule.min == $rule.max then "must be \($rule.min), not \(tojson)"
+    else "must be an integer from \($rule.min) to \($rule.max), not \(tojson)" end
+  elif $rule.type == "boolean" then
+    if type == "boolean" then empty else "must be true or false, not \(tojson)" end
+  elif $rule.type == "choice" then
+    . as $value
+    | if any($rule.choices[]; . == $value) then empty
+      else "must be one of \($rule.choices | join(", ")), not \(tojson)" end
+  elif type != "array" then "must be an array of paths, not \(tojson)"
+  else
+    .[] | select(valid_path | not)
+    | "invalid path \(tojson) (use a path relative to the repository root, without empty, . or .. segments)"
+  end;
+
+def problems($path):
+  first((rules[] | select(.path == $path)), null) as $rule
+  | (if $path == [] then "the top level" else $path | join(".") | tojson end) as $name
+  | if $rule != null then "\($name): \(value_problems($rule))"
+    elif any(rules[]; .path[:$path | length] == $path) | not then "\($name): unknown key"
+    elif type != "object" then "\($name): must be an object"
+    else to_entries[] | .key as $key | .value | problems($path + [$key]) end;
+
+# The value or its default; only for a config without problems.
+def effective($rule):
+  getpath($rule.path)
+  | if . == null then $rule.default else . end
+  | if $rule.type == "integer" then floor
+    elif $rule.type == "paths" then map(rtrimstr("/"))
+    else . end;
+
+def effective_key($key):
+  first(rules[] | select(.path | join(".") == $key)) as $rule | effective($rule);
+'
+
+_agc_error() {
+    printf 'ERROR: %s\n' "$*" >&2
+    return 1
+}
+
+_agc_require_jq() {
+    command -v jq >/dev/null 2>&1 || _agc_error "jq not found in PATH; it is needed to read ${AGC_FILE} (run inside the devcontainer)."
+}
+
+# _agc_check <label> <json>: report every problem of the config, naming its key.
+_agc_check() {
+    local label="$1" found line
+    found="$(jq -rs "${_AGC_JQ}"'
+        if length == 1 then .[0] | problems([]) else "must hold exactly one JSON object" end' <<<"$2" 2>&1)" \
+        || { _agc_error "${label}: not valid JSON: ${found}"; return 1; }
+    [ -n "${found}" ] || return 0
+    while IFS= read -r line; do
+        printf 'ERROR: %s: %s\n' "${label}" "${line}" >&2
+    done <<<"${found}"
+    return 1
+}
+
+# Print the config on main as last synced; `{}` when main, or the file on it, doesn't exist.
+_agc_main_config() {
+    local ref entry
+    for ref in refs/remotes/origin/main refs/heads/main; do
+        git show-ref --verify --quiet "${ref}" || continue
+        # --full-tree: the path is relative to the root, whatever the current directory is.
+        entry="$(git ls-tree --full-tree "${ref}" -- "${AGC_FILE}")" || return 1
+        [ -n "${entry}" ] || break
+        git cat-file blob "${ref}:${AGC_FILE}" || return 1
+        return 0
+    done
+    printf '{}\n'
+}
+
+# Where _agc_main_config reads from, for messages.
+_agc_main_label() {
+    local ref=refs/remotes/origin/main
+    git show-ref --verify --quiet "${ref}" || ref=refs/heads/main
+    printf '%s:%s\n' "${ref}" "${AGC_FILE}"
+}
+
+# agc_get <key>: print the value of a dotted key.
+agc_get() {
+    local config label
+    [ "$#" -eq 1 ] || { _agc_error "usage: agent-config.sh get <key>"; return 1; }
+    _agc_require_jq || return 1
+    jq -ne --arg key "$1" "${_AGC_JQ}"' any(rules[]; .path | join(".") == $key)' >/dev/null \
+        || { _agc_error "unknown configuration key '$1'."; return 1; }
+    git rev-parse --git-dir >/dev/null 2>&1 || { _agc_error "not inside a git checkout."; return 1; }
+    label="$(_agc_main_label)"
+    config="$(_agc_main_config)" || { _agc_error "could not read ${label}."; return 1; }
+    _agc_check "${label}" "${config}" || return 1
+    jq -r --arg key "$1" "${_AGC_JQ}"' effective_key($key) | if type == "array" then .[] else . end' <<<"${config}"
+}
+
+# agc_validate [<file>]: check the working tree's config, or <file>.
+agc_validate() {
+    local file label root config agent
+    [ "$#" -le 1 ] || { _agc_error "usage: agent-config.sh validate [<file>]"; return 1; }
+    _agc_require_jq || return 1
+    if [ "$#" -eq 1 ]; then
+        file="$1" label="$1"
+        [ -e "${file}" ] || { _agc_error "${file}: no such file."; return 1; }
+    else
+        root="$(git rev-parse --show-toplevel 2>/dev/null)" || { _agc_error "not inside a git checkout."; return 1; }
+        file="${root}/${AGC_FILE}" label="${AGC_FILE}"
+        if [ ! -e "${file}" ] && [ ! -L "${file}" ]; then
+            printf '==> No %s: the built-in defaults apply.\n' "${AGC_FILE}"
+            return 0
+        fi
+        # A commit stores only a symlink's target path, so `get` would fail on it after the merge.
+        if [ -L "${file}" ] || [ ! -f "${file}" ]; then
+            _agc_error "${label}: must be a regular file."
+            return 1
+        fi
+    fi
+    config="$(<"${file}")" || { _agc_error "${label}: could not be read."; return 1; }
+    _agc_check "${label}" "${config}" || return 1
+
+    agent="$(jq -r "${_AGC_JQ}"'
+        effective_key("agents.worker") as $worker
+        | effective_key("agents.reviewer") | select(. == $worker)' <<<"${config}")" || return 1
+    [ -z "${agent}" ] || printf 'WARNING: %s: agents.worker and agents.reviewer are both "%s". A different CLI or model gives a more independent review (AGENTS.md §3).\n' \
+        "${label}" "${agent}" >&2
+    printf '==> %s is valid.\n' "${label}"
+}
+
+_agc_main() {
+    local command="${1:-}"
+    [ "$#" -eq 0 ] || shift
+    case "${command}" in
+        get) agc_get "$@" ;;
+        validate) agc_validate "$@" ;;
+        *) _agc_error "usage: agent-config.sh get <key> | validate [<file>]" ;;
+    esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    set -euo pipefail
+    _agc_main "$@"
+fi
