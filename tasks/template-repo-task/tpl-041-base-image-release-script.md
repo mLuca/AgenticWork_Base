@@ -1,7 +1,7 @@
 ---
 id: "tpl-041"
 title: "Host script that builds, verifies and tags a base image release"
-status: in-progress
+status: in-review
 priority: high
 dependencies: []
 touches:
