@@ -1,7 +1,7 @@
 ---
 id: "tpl-038"
 title: "Document .agenticwork.json and let task 001 review it"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-036", "tpl-037"]
 touches:
@@ -13,12 +13,13 @@ touches:
   - ".agents/skills/work-task/SKILL.md"
   - ".agents/skills/herdr-orchestrate/SKILL.md"
   - "justfile"
-tags: ["template-maintenance", "project-config", "docs"]
+tags: ["template-maintenance", "project-config", "docs", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "grep -q 'agenticwork.json' AGENTS.md && grep -q 'agenticwork.json' README.md && grep -q 'agenticwork.json' explainer/index.html && grep -q 'agenticwork.json' tasks/001-configure-project-toolchain.md"
+completed_at: 2026-12-28
 ---
 
 # Docs for the Project Configuration
