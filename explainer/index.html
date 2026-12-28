@@ -647,7 +647,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
           <tr><td><code>just pick</code> exits 2</td><td><code>pr.max_open</code> agent PRs (2 by default) wait for your merge, or only tasks for you are left → it prints which</td></tr>
           <tr><td>CI is red or the PR conflicts</td><td>The Worker runs <code>just reopen</code> and fixes it in the next review round</td></tr>
           <tr><td><code>herdr-start.sh</code> refuses to run</td><td>Not inside the container (<code>AGENTIC_WORK_CONTAINER</code> unset)</td></tr>
-          <tr><td><code>herdr-add-worker</code>: the Reviewer “was not started by <code>just herdr-start</code>”</td><td>Herdr restored the workspace after a restart and resumed its agents without their setup → <code>herdr workspace close &lt;id&gt;</code>, then <code>just herdr-start</code></td></tr>
+          <tr><td><code>herdr-add-worker</code>: the Reviewer “was not started by <code>just herdr-start</code>”</td><td>Herdr restored the workspace after a restart and resumed its agents without their setup → <code>just herdr-stop</code>, then <code>just herdr-start</code>, in a terminal outside Herdr. If other projects use the same server: <code>herdr workspace close &lt;id&gt;</code> instead of <code>herdr-stop</code></td></tr>
           <tr><td>Task <code>blocked</code> after round 3</td><td>Deadlock summary is in the worklog → you decide: change the spec, split the task, or overrule</td></tr>
         </tbody></table></div>
     </div>

@@ -315,6 +315,13 @@ close_new_pane() {
   fi
 }
 
+# How to get from a workspace <id> without prepared agents to a fresh one. herdr-stop comes first: it also
+# gets rid of a server that carries forwarding variables, which herdr-start would refuse.
+restart_advice() {
+  echo "       run 'just herdr-stop' and then 'just herdr-start' in a terminal outside Herdr. If other projects" >&2
+  echo "       use this server too, run 'herdr workspace close $1' instead of 'just herdr-stop'." >&2
+}
+
 add_worker() {
   local ws="$1" worker worker_cwd number label json
   case "${ws}" in
@@ -350,8 +357,8 @@ add_worker() {
   done
   if [ -z "$(jq -r '.[] | select(.label == "reviewer") | .agent // empty' <<<"${PANES}")" ]; then
     echo "ERROR: No agent runs in the 'reviewer' pane (${REVIEWER_PANE}), so nobody would review the new Worker's tasks." >&2
-    echo "       If 'just herdr-start' has only just run, wait a moment and try again. Otherwise close the" >&2
-    echo "       workspace with 'herdr workspace close ${ws}' and run 'just herdr-start'." >&2
+    echo "       If 'just herdr-start' has only just run, wait a moment and try again. Otherwise" >&2
+    restart_advice "${ws}"
     exit 1
   fi
 
@@ -360,8 +367,8 @@ add_worker() {
   if ! started_by_herdr_start "${REVIEWER_PANE}"; then
     echo "ERROR: The agent in the 'reviewer' pane (${REVIEWER_PANE}) was not started by 'just herdr-start', or that can't be" >&2
     echo "       determined. Herdr probably restored this workspace after a restart; its agents then lack" >&2
-    echo "       their variables, flags and the guard against forwarded credentials. Close the workspace with" >&2
-    echo "       'herdr workspace close ${ws}' and run 'just herdr-start'." >&2
+    echo "       their variables, flags and the guard against forwarded credentials. To replace them," >&2
+    restart_advice "${ws}"
     exit 1
   fi
 

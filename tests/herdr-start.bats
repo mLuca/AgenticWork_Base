@@ -371,6 +371,13 @@ assert_refused() {
     ! grep -E '^(pane (split|rename|run|close)|workspace (create|close)|server)' "${HERDR_STUB_DIR}/calls" || fail "changed something"
 }
 
+# assert_restart_advice: herdr-stop comes first, the manual close only for a server that others use too.
+assert_restart_advice() {
+    assert_output_contains "'just herdr-stop' and then 'just herdr-start'"
+    assert_output_contains "herdr workspace close w1"
+    [[ "${output%%herdr workspace close*}" == *"just herdr-stop"* ]] || fail "herdr-stop isn't recommended first:" "${output}"
+}
+
 forget() { rm -f "${HERDR_STUB_DIR}"/{calls,pane-runs}; }
 
 # pane_env: what the new pane's shell exports, by running its command up to the banner.
@@ -534,7 +541,7 @@ WORKER_REPO_ROOT=${MAIN}" ] || fail "${output}"
     run add_worker shell
     assert_refused "No agent runs in the 'reviewer' pane"
     assert_output_contains "wait a moment"
-    assert_output_contains "herdr workspace close w1"
+    assert_restart_advice
     local waited
     waited="$(awk '{ s += $1 } END { print s }' sleeps)"
     awk -v s="${waited}" 'BEGIN { exit !(s >= 3 && s <= 10) }' || fail "waited ${waited} s"
@@ -575,8 +582,7 @@ WORKER_REPO_ROOT=${MAIN}" ] || fail "${output}"
     agent_process p2 REVIEWER_PANE_ID_X=p2 SOME_TOKEN=hunter2 NOTE=WORKER_PANE_ID=p1
     run add_worker shell
     assert_refused "was not started by 'just herdr-start'"
-    assert_output_contains "herdr workspace close w1"
-    assert_output_contains "run 'just herdr-start'"
+    assert_restart_advice
     assert_output_lacks hunter2
     # One process with the variable is enough: an agent's own child may run with a clean environment.
     agent_process p9 WORKER_PANE_ID=p1
