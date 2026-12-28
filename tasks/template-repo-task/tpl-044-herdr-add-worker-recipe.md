@@ -1,7 +1,7 @@
 ---
 id: "tpl-044"
 title: "just herdr-add-worker starts another Worker pane for the running workspace"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-036", "tpl-046"]
 touches:
@@ -12,12 +12,13 @@ touches:
   - ".agents/skills/review-task/SKILL.md"
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "herdr"]
+tags: ["template-maintenance", "herdr", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/herdr-start.bats"
+completed_at: 2026-12-28
 ---
 
 # `just herdr-add-worker`
