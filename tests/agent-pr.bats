@@ -54,6 +54,13 @@ task_md() {
     printf -- '---\nid: "t-1"\ntitle: "Add the \\"first\\" widget, it'"'"'s new"\nstatus: %s\npriority: high\ndependencies: []\ntouches: []\ntags: [%s]\n---\n\n# Task\n\nSee `docs/specs/0000-template.md` and `docs/specs/0007-widgets.md` §2. Replaces #12, not other/repo#34.\nAlso https://github.com/acme/widgets/pull/56.\n' "$1" "${2:-}"
 }
 
+# main_config <json>: main, here and as last synced, gets this .agenticwork.json. Call it on main.
+main_config() {
+    printf '%s\n' "$1" > .agenticwork.json
+    commit_all "config"
+    git update-ref refs/remotes/origin/main HEAD
+}
+
 # A task branch as `just record-verdict t-1 complete` leaves it.
 completed_task() {
     git switch -q -c "${BRANCH}"
@@ -90,6 +97,24 @@ open_pr() { printf '[{"url":"%s","isCrossRepository":false}]' "${1:-${URL}}"; }
 
 # The arguments of the logged `gh pr <create|edit>` call, with real newlines again.
 gh_call() { grep "pr $1 " "${STUB_GH_LOG}" | sed 's/\\n/\n/g'; }
+
+# assert_gates <file>...: the created PR lists exactly these files under Gate changes.
+assert_gates() {
+    local got want
+    got="$(gh_call create | sed -n '/^## Gate changes/,/^## /p' | grep '^- ' | sort)"
+    want="$(printf -- '- `%s`\n' "$@" | sort)"
+    [ "${got}" = "${want}" ] || fail "expected:" "${want}" "--- got:" "${got}"
+}
+
+# change <file>...: write each file and commit them.
+change() {
+    local f
+    for f in "$@"; do
+        mkdir -p "$(dirname "${f}")"
+        printf 'changed %s\n' "${f}" > "${f}"
+    done
+    commit_all "change"
+}
 
 pushed() { git -C "${BARE}" rev-parse --verify --quiet "refs/heads/$1"; }
 
@@ -180,8 +205,8 @@ assert_nothing_published() {
     commit_all "base"
     git update-ref refs/remotes/origin/main HEAD
     git switch -q -c "${BRANCH}"
-    gate=(justfile template.just scripts/a.sh tests/a.bats .github/workflows/ci.yml .githooks/pre-push .agents/skills/x/SKILL.md .claude/settings.json)
-    others=(.claude/other.json docs/scripts/a.md scripts-old/b.sh src/justfile README.md)
+    gate=(justfile template.just scripts/a.sh tests/a.bats .github/workflows/ci.yml .githooks/pre-push .agents/skills/x/SKILL.md .claude/settings.json .agenticwork.json)
+    others=(.claude/other.json docs/.agenticwork.json docs/scripts/a.md scripts-old/b.sh src/justfile README.md)
     git rm -q justfile
     for f in "${gate[@]:1}" "${others[@]}"; do
         mkdir -p "$(dirname "${f}")"
@@ -198,9 +223,7 @@ assert_nothing_published() {
     git switch -q "${BRANCH}"
     github_ready
     pr publish t-1
-    output="$(gh_call create | sed -n '/^## Gate changes/,/^## /p' | grep '^- ' | sort)"
-    want="$(printf -- '- `%s`\n' "${gate[@]}" | sort)"
-    [ "${output}" = "${want}" ] || fail "${output}"
+    assert_gates "${gate[@]}"
 }
 
 @test "publish: a gate file that was moved away is listed, and no gate change is 'none'" {
@@ -223,6 +246,51 @@ assert_nothing_published() {
     assert_output_contains '- `scripts/guard.sh`'
     assert_output_contains '- `scripts/inner.sh`'
     assert_output_contains '- `tests/inner.sh`'
+}
+
+@test "publish: Gate changes also lists files at or below main's pr.gate_paths" {
+    main_config '{"pr": {"gate_paths": ["package.json", "conf/lint/"]}}'
+    completed_task
+    change package.json conf/lint/a.toml conf/lint/deep/b.toml conf/other.toml conf/lint-old/c.toml src/package.json scripts/x.sh
+    github_ready
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    assert_gates package.json conf/lint/a.toml conf/lint/deep/b.toml scripts/x.sh
+}
+
+@test "publish: pr.gate_paths are plain paths, so pathspec magic and globs hide and widen nothing" {
+    main_config '{"pr": {"gate_paths": [":(exclude)scripts", ":!tests", ":^.github", "*", "src/*.txt", "[a-z]x"]}}'
+    completed_task # changes src/a.txt
+    change scripts/x.sh tests/x.bats .github/x.yml other.txt ax '[a-z]x/y'
+    github_ready
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    assert_gates scripts/x.sh tests/x.bats .github/x.yml '[a-z]x/y'
+}
+
+@test "publish: a branch cannot change its own gate paths" {
+    main_config '{"pr": {"gate_paths": ["conf"]}}'
+    completed_task
+    printf '{"pr": {"gate_paths": ["src"]}}\n' > .agenticwork.json
+    change conf/x.toml
+    github_ready
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    assert_gates .agenticwork.json conf/x.toml
+}
+
+@test "publish: an invalid config on main stops it before the gate and the push" {
+    main_config '{"pr": {"gate_paths": ["../x"]}}'
+    completed_task
+    printf '{}\n' > .agenticwork.json # the branch's own copy doesn't help
+    commit_all "fix the config"
+    github_ready
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${stderr}"
+    [ -z "${output}" ]
+    [[ "${stderr}" == *"pr.gate_paths"*"../x"* ]] || fail "${stderr}"
+    [ ! -s "${GATE_LOG}" ]
+    assert_nothing_published
 }
 
 # --- publish: reuse --------------------------------------------------------------
@@ -672,6 +740,58 @@ failed_log() {
     assert_not_ready
 }
 
+@test "pr-status: waits for main's pr.ci_timeout_minutes, unless an argument says otherwise" {
+    main_config '{"pr": {"ci_timeout_minutes": 4}}'
+    published && no_comments
+    printf '{"pr": {"ci_timeout_minutes": 1}}\n' > .agenticwork.json # not from the working tree
+    polls "$(view Slow=PENDING)"
+    run --separate-stderr pr pr-status t-1
+    assert_result 1 "[CI:TIMEOUT]"
+    [ "$(poll_count)" -eq 9 ]
+    : > "${STUB_GH_LOG}"
+    run --separate-stderr pr pr-status t-1 2
+    assert_result 1 "[CI:TIMEOUT]"
+    [ "$(poll_count)" -eq 5 ]
+}
+
+@test "pr-status: with pr.ready_on_green false, green leaves the draft to the human" {
+    main_config '{"pr": {"ready_on_green": false}}'
+    published && no_comments
+    polls "$(view "${REQ}=SUCCESS")" "$(view draft=false "${REQ}=SUCCESS")"
+    run --separate-stderr pr pr-status t-1
+    assert_result 0 "[CI:GREEN] task=t-1 branch=${BRANCH} pr=${URL}"
+    [ "${output}" = "[CI:GREEN] task=t-1 branch=${BRANCH} pr=${URL}" ]
+    [[ "${stderr}" == *"stays a draft"*"human marks it ready"* ]] || fail "${stderr}"
+    assert_not_ready
+    # Nothing is left for the human once the PR is ready.
+    run --separate-stderr pr pr-status t-1
+    assert_result 0 "[CI:GREEN]"
+    [[ "${stderr}" != *"stays a draft"* ]] || fail "${stderr}"
+}
+
+@test "pr-status: with pr.ready_on_green false, the host commands leave out gh pr ready" {
+    main_config '{"pr": {"ready_on_green": false}}'
+    completed_task
+    run --separate-stderr pr pr-status t-1
+    [ "${status}" -eq 3 ]
+    [ -z "${output}" ]
+    [[ "${stderr}" == *"    gh pr checks ${BRANCH} --watch"* ]] || fail "${stderr}"
+    [[ "${stderr}" != *"pr ready"* ]] || fail "${stderr}"
+}
+
+@test "pr-status: an invalid config on main stops it before it asks GitHub" {
+    main_config '{"pr": {"ready_on_green": "no"}}'
+    published && no_comments
+    for args in "t-1" "t-1 5"; do
+        # shellcheck disable=SC2086 # split on purpose
+        run --separate-stderr pr pr-status ${args}
+        [ "${status}" -eq 1 ] || fail "exit ${status}" "${stderr}"
+        [ -z "${output}" ]
+        [[ "${stderr}" == *"pr.ready_on_green"* ]] || fail "${stderr}"
+    done
+    [ ! -s "${STUB_GH_LOG}" ]
+}
+
 @test "pr-status: a PR that is already ready is not marked again" {
     published && no_comments
     polls "$(view draft=false "${REQ}=SUCCESS")"
@@ -736,7 +856,7 @@ failed_log() {
     run --separate-stderr pr pr-status t-1
     [ "${status}" -eq 3 ]
     [ -z "${output}" ]
-    [[ "${stderr}" == *"    gh pr checks ${BRANCH}"* ]] || fail "${stderr}"
+    [[ "${stderr}" == *"    gh pr checks ${BRANCH} --watch && gh pr ready ${BRANCH}"* ]] || fail "${stderr}"
     [ ! -s "${STUB_GH_LOG}" ]
 }
 

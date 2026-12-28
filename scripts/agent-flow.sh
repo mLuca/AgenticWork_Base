@@ -16,6 +16,8 @@ set -euo pipefail
 
 # shellcheck source=scripts/agent-github.sh
 . "$(dirname "${BASH_SOURCE[0]}")/agent-github.sh"
+# shellcheck source=scripts/agent-config.sh
+. "$(dirname "${BASH_SOURCE[0]}")/agent-config.sh"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit "${AGH_ERROR}"; }
 info() { printf '==> %s\n' "$*" >&2; }
@@ -215,13 +217,12 @@ cmd_start_task() {
 
 # --- pick ------------------------------------------------------------------------
 
-MAX_AGENT_PRS=2
-
 # Set AGENT_PRS to the head branches of the open agent PRs: task/* from this repository, never from a
 # fork (ADR-0012 Decision 9). Without a usable token pick works from the branches alone (spec 0001 §4.6).
+# load_agent_prs <offline> <limit>
 AGENT_PRS=()
 load_agent_prs() {
-    local offline="$1" repo json="" heads rc=0
+    local offline="$1" limit="$2" repo json="" heads rc=0
     agh_set_host_fallback "count open PRs" "gh pr list"
     agh_load_token || rc=$?
     if [ "${rc}" -eq 0 ]; then
@@ -235,7 +236,7 @@ load_agent_prs() {
     elif [ "${rc}" -eq "${AGH_NEEDS_HOST}" ] || [ "${offline}" -eq 1 ]; then
         info "No usable GH_TOKEN or no connection: open PRs could not be counted. Going by local and remote-tracking branches only."
     else
-        die "could not list the open PRs, so the limit of ${MAX_AGENT_PRS} cannot be checked."
+        die "could not list the open PRs, so the limit of ${limit} cannot be checked."
     fi
 }
 
@@ -291,7 +292,7 @@ in_flight_tasks() {
 }
 
 cmd_pick() {
-    local offline=0 template=false dir verdicts verdict id detail humans=""
+    local offline=0 max_open template=false dir verdicts verdict id detail humans=""
     if [ "${1:-}" = --offline ]; then
         offline=1
         shift
@@ -299,8 +300,10 @@ cmd_pick() {
     [ "$#" -eq 0 ] || die "usage: agent-flow.sh pick [--offline]"
     # Both change to the main worktree root.
     if [ "${offline}" -eq 1 ]; then use_main_offline; else cmd_sync_main; fi
-    load_agent_prs "${offline}"
-    [ "${#AGENT_PRS[@]}" -lt "${MAX_AGENT_PRS}" ] || idle "${#AGENT_PRS[@]} agent PRs open; waiting for a merge"
+    # Read only now, so a limit that was just merged counts.
+    max_open="$(agc_get pr.max_open)" || exit "$?"
+    load_agent_prs "${offline}" "${max_open}"
+    [ "${#AGENT_PRS[@]}" -lt "${max_open}" ] || idle "${#AGENT_PRS[@]} agent PRs open; waiting for a merge"
 
     TASKS_TMP="$(mktemp -d)"
     dir="$(export_tasks refs/heads/main)"

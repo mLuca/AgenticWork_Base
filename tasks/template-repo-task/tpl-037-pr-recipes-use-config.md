@@ -1,7 +1,7 @@
 ---
 id: "tpl-037"
 title: "pick, pr-status and publish take their limits and gate paths from .agenticwork.json"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-035"]
 touches:
@@ -9,12 +9,13 @@ touches:
   - "scripts/agent-pr.sh"
   - "tests/agent-flow.bats"
   - "tests/agent-pr.bats"
-tags: ["template-maintenance", "project-config", "agent-prs"]
+tags: ["template-maintenance", "project-config", "agent-prs", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-flow.bats tests/agent-pr.bats"
+completed_at: 2026-12-28
 ---
 
 # PR Recipes Use the Config
