@@ -1,6 +1,6 @@
 ---
 id: "tpl-039"
-title: "Human gate: live run of a pair with changed .agenticwork.json values"
+title: "Human gate: change a setting in .agenticwork.json for good and see it take effect"
 status: pending
 priority: low
 dependencies: ["tpl-038"]
@@ -8,24 +8,25 @@ touches: []
 tags: ["template-maintenance", "project-config", "human"]
 verify:
   - type: assert
-    check: "With pr.max_open 1 and a changed pr.ci_timeout_minutes merged to main, one pair took a task from just pick to a ready PR, a second just pick exited 2 while that PR was open, and just herdr-start without arguments started the configured CLIs"
+    check: "The PR that set agents.reviewer to agy was published with just publish and listed .agenticwork.json under Gate changes; after its merge, just herdr-start without arguments started claude as the Worker and agy as the Reviewer"
 ---
 
-# Human Gate: Live Run With a Changed Config
+# Human Gate: A Settings Change, Live
 
 ## Reference
 
-* `docs/specs/0003-project-configuration.md` §8 (live run)
+* `docs/specs/0003-project-configuration.md` §8 (live check)
 
 ## Context & Scope
 
-1. On a branch, set `pr.max_open` to `1`, `pr.ci_timeout_minutes` to another value and swap the two CLIs in `agents`. Merge that PR. Its body must list `.agenticwork.json` under **Gate changes**.
-2. Start the workspace with `just herdr-start` (no arguments) and let the pair take any open task to a ready PR. `tpl-040` is a good candidate if it's still open.
-3. Run `just pick` again while that PR is open.
-4. Set the values you want to keep.
+The recipes read `.agenticwork.json` only from `main`, so a setting can be tried live only once it is merged. Merge only values you want to keep: temporary ones cost a second PR to undo them and show little that the tests don't.
+
+1. A Worker publishes a PR with `just publish` that sets `agents.reviewer` to `agy`. The built-in default is `codex`, so a start with `agy` can only come from the file. Its body must list `.agenticwork.json` under **Gate changes**. Merge it.
+2. The next time you restart the workspace anyway, for example for `tpl-045`: `just herdr-stop`, then `just herdr-start` without arguments. `WORKER_AGENT` and `REVIEWER_AGENT` must not be set, because they win over the file.
+
+**Covered by tests only,** with `gh` stubbed: the limit `pr.max_open` (`tests/agent-flow.bats`), and `pr.ci_timeout_minutes` and `pr.ready_on_green` (`tests/agent-pr.bats`). Live, the recipes have run only with the default values. If one of these settings is changed for good later, check then that it takes effect.
 
 ## Acceptance Criteria
 
 * [ ] The `verify` block holds.
-* [ ] `pr-status` reports the configured number of minutes.
 * [ ] Gaps are recorded as `FOLLOW-UP:` in this task's worklog.
