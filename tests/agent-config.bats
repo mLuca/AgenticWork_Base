@@ -373,7 +373,7 @@ assert_accepted() {
     [ "${status}" -eq 0 ] || fail "${output}"
     commit_config "$(cat "${REPO_ROOT}/.agenticwork.json")"
     assert_get agents.worker claude
-    assert_get agents.reviewer codex
+    assert_get agents.reviewer agy
     assert_get pr.max_open 2
     assert_get pr.ready_on_green true
     assert_get pr.ci_timeout_minutes 50
