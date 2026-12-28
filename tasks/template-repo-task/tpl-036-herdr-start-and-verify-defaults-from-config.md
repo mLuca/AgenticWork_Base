@@ -1,7 +1,7 @@
 ---
 id: "tpl-036"
 title: "herdr-start and verify take their defaults from .agenticwork.json"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-035"]
 touches:
@@ -10,12 +10,13 @@ touches:
   - "scripts/agent-config.sh"
   - "tests/herdr-start.bats"
   - "tests/agent-config.bats"
-tags: ["template-maintenance", "project-config"]
+tags: ["template-maintenance", "project-config", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/herdr-start.bats tests/agent-config.bats"
+completed_at: 2026-12-28
 ---
 
 # `herdr-start` and `verify` Use the Config

@@ -20,8 +20,11 @@
 # so autonomous flags like `--dangerously-skip-permissions` never execute on a host.
 #
 # Usage:
-#   WORKER_AGENT=claude REVIEWER_AGENT=codex bash ./scripts/herdr-start.sh
-#   WORKER_AGENT=agy    REVIEWER_AGENT=claude bash ./scripts/herdr-start.sh
+#   bash ./scripts/herdr-start.sh [<worker> [<reviewer>]]
+#   WORKER_AGENT=agy REVIEWER_AGENT=claude bash ./scripts/herdr-start.sh
+#
+# Each pane's CLI is the first non-empty one of: the argument, WORKER_AGENT/REVIEWER_AGENT, and
+# agents.worker/agents.reviewer of .agenticwork.json on main or its built-in default (ADR-0014).
 set -euo pipefail
 
 if [ "${AGENTIC_WORK_CONTAINER:-}" != "1" ]; then
@@ -33,25 +36,41 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_NAME="$(basename "${REPO_ROOT}")"
-WORKER_AGENT="${WORKER_AGENT:-claude}"
-REVIEWER_AGENT="${REVIEWER_AGENT:-codex}"
+
+# agent_for <key> <argument> <environment value>: the CLI for a pane. The config is read only if it's needed.
+agent_for() {
+  if [ -n "$2$3" ]; then
+    printf '%s\n' "${2:-$3}"
+  else
+    (cd "${REPO_ROOT}" && bash scripts/agent-config.sh get "$1")
+  fi
+}
+
+WORKER_AGENT="$(agent_for agents.worker "${1:-}" "${WORKER_AGENT:-}")"
+REVIEWER_AGENT="$(agent_for agents.reviewer "${2:-}" "${REVIEWER_AGENT:-}")"
 
 if ! command -v herdr >/dev/null 2>&1; then
   echo "ERROR: 'herdr' is not installed in PATH. Run this inside the devcontainer." >&2
   exit 1
 fi
 
+# The CLIs this script can launch. scripts/agent-config.sh accepts the same names for agents.worker and
+# agents.reviewer; tests/herdr-start.bats fails when the two lists differ.
+declare -A AGENT_CMDS=(
+  [agy]="agy"
+  [claude]="claude --dangerously-skip-permissions"
+  [codex]="codex"
+  [shell]="bash"
+)
+
 agent_cmd() {
-  case "$1" in
-    agy)    echo "agy" ;;
-    claude) echo "claude --dangerously-skip-permissions" ;;
-    codex)  echo "codex" ;;
-    shell)  echo "bash" ;;
-    *)
-      echo "ERROR: Unknown agent '$1'. Supported values: agy | claude | codex | shell" >&2
-      exit 1
-      ;;
-  esac
+  local supported
+  if [ -z "${AGENT_CMDS[$1]:-}" ]; then
+    supported="$(printf '%s\n' "${!AGENT_CMDS[@]}" | sort | paste -sd '|' | sed 's/|/ | /g')"
+    echo "ERROR: Unknown agent '$1'. Supported values: ${supported}" >&2
+    exit 1
+  fi
+  echo "${AGENT_CMDS[$1]}"
 }
 
 WORKER_CMD="$(agent_cmd "${WORKER_AGENT}")"

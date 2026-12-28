@@ -343,6 +343,31 @@ assert_accepted() {
     assert_output_lacks "fmt-check"
 }
 
+@test "just verify: the configured timeout is the default, an argument wins, an invalid config stops it" {
+    mkdir scripts bin
+    cp "${REPO_ROOT}/justfile" .
+    cp "${CONFIG}" scripts/
+    # shellcheck disable=SC2016 # expanded by the stub
+    printf '#!/usr/bin/env bash\necho "taskmd[$#]: $*"\n' > bin/taskmd
+    chmod +x bin/taskmd
+    export PATH="${REPO}/bin:${PATH}"
+    verify() { just verify "$@" 2>/dev/null; }
+
+    run verify t-1
+    [ "${output}" = "taskmd[4]: verify t-1 --timeout 600" ] || fail "without a config: ${output}"
+    commit_config '{"verify": {"timeout_seconds": 45}}'
+    run verify t-1
+    [ "${output}" = "taskmd[4]: verify t-1 --timeout 45" ] || fail "configured: ${output}"
+    run verify t-1 30
+    [ "${output}" = "taskmd[4]: verify t-1 --timeout 30" ] || fail "argument: ${output}"
+
+    commit_config '{"verify": {"timeout_seconds": 0}}'
+    run just verify t-1
+    [ "${status}" -ne 0 ]
+    assert_output_contains '"verify.timeout_seconds"'
+    assert_output_lacks "taskmd["
+}
+
 @test "the repository's own file is valid and holds today's values" {
     run validate "${REPO_ROOT}/.agenticwork.json"
     [ "${status}" -eq 0 ] || fail "${output}"

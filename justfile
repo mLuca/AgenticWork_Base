@@ -89,9 +89,14 @@ graph:
 board:
     taskmd web start
 
-# Run a task's verify: checks; <timeout> is in seconds per command (taskmd's own default, 60, is too short for a full gate)
-verify id timeout="600":
-    taskmd verify {{quote(id)}} --timeout {{quote(timeout)}}
+# taskmd's own default, 60 seconds, is too short for a full gate.
+# Run a task's verify: checks; <timeout> is in seconds per command (default: verify.timeout_seconds of .agenticwork.json on main)
+verify id timeout="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    timeout={{quote(timeout)}}
+    [ -n "${timeout}" ] || timeout="$(bash ./scripts/agent-config.sh get verify.timeout_seconds)"
+    taskmd verify {{quote(id)}} --timeout "${timeout}"
 
 # ==============================================================================
 # Task Lifecycle Helpers (ADR-0006; logic in scripts/task-workflow.sh)
@@ -175,11 +180,12 @@ setup-github *args:
 # Herdr Multi-Agent Workspace Helpers
 # ==============================================================================
 
-# Launch a Herdr Worker + Reviewer + Monitor workspace (container-only)
+# Without an argument: WORKER_AGENT / REVIEWER_AGENT, then agents.* of .agenticwork.json on main.
 # Example: just herdr-start claude codex
 #          just herdr-start agy claude
-herdr-start worker="claude" reviewer="codex":
-    WORKER_AGENT={{quote(worker)}} REVIEWER_AGENT={{quote(reviewer)}} bash ./scripts/herdr-start.sh
+# Launch a Herdr Worker + Reviewer + Monitor workspace (container-only)
+herdr-start worker="" reviewer="":
+    bash ./scripts/herdr-start.sh {{quote(worker)}} {{quote(reviewer)}}
 
 # Stop the persistent headless Herdr server
 herdr-stop:

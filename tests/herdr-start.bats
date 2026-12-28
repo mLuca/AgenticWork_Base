@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # scripts/herdr-start.sh host-IPC guard (ADR-0010, tpl-009): the Herdr server and every pane must
 # not carry VS Code's forwarding handles, and a running server that does is refused.
+# Which CLI runs in which pane: argument, environment, .agenticwork.json, built-in default (spec 0003 §4.1).
 # `herdr` is a stub that records the server's environment (names only) and each pane command.
 
 setup() {
@@ -34,7 +35,8 @@ EOF
     # A throw-away project so REPO_ROOT (derived from the script's path) is not the real repo.
     git_init proj
     mkdir proj/scripts
-    cp "${REPO_ROOT}/scripts/herdr-start.sh" proj/scripts/
+    cp "${REPO_ROOT}/scripts/herdr-start.sh" "${REPO_ROOT}/scripts/agent-config.sh" proj/scripts/
+    cp "${REPO_ROOT}/justfile" proj/
     (cd proj && commit_all "init")
     export AGENTIC_WORK_CONTAINER=1 WORKER_AGENT=shell REVIEWER_AGENT=shell
     export REVIEW_CLONE="${BATS_TEST_TMPDIR}/review-clone"
@@ -49,7 +51,22 @@ teardown() {
 }
 
 start() {
-    bash proj/scripts/herdr-start.sh
+    bash proj/scripts/herdr-start.sh "$@"
+}
+
+# Commit <json> as the project's .agenticwork.json on main.
+project_config() {
+    printf '%s\n' "$1" > proj/.agenticwork.json
+    (cd proj && commit_all "config")
+}
+
+# assert_panes <worker> <reviewer>: the last start succeeded and launched these two CLIs.
+assert_panes() {
+    [ "${status}" -eq 0 ] || fail "exit ${status}: ${output}"
+    local runs="${HERDR_STUB_DIR}/pane-runs"
+    grep -Fq "=== WORKER ($1) |" "${runs}" || fail "Worker isn't $1:" "$(cat "${runs}")"
+    grep -Fq "=== REVIEWER ($2) |" "${runs}" || fail "Reviewer isn't $2:" "$(cat "${runs}")"
+    rm -rf "${HERDR_STUB_DIR:?}"/*   # ready for another start
 }
 
 # A process whose command line is exactly `herdr server`, whose environment holds only PATH and
@@ -124,4 +141,72 @@ skip_if_real_herdr_server() {
     [ "${status}" -eq 0 ] || fail "${output}"
     [ ! -f "${HERDR_STUB_DIR}/server-env" ] || fail "started a second server"
     [ "$(wc -l < "${HERDR_STUB_DIR}/pane-runs")" -eq 3 ]
+}
+
+# --- which CLI runs in which pane ------------------------------------------------
+
+@test "agents: argument, environment variable, config and built-in default win in this order" {
+    unset WORKER_AGENT REVIEWER_AGENT
+    run start
+    assert_panes claude codex
+    project_config '{"agents": {"worker": "codex", "reviewer": "agy"}}'
+    run start
+    assert_panes codex agy
+    WORKER_AGENT=shell REVIEWER_AGENT=claude run start
+    assert_panes shell claude
+    WORKER_AGENT=shell REVIEWER_AGENT=claude run start agy codex
+    assert_panes agy codex
+}
+
+@test "agents: each pane resolves on its own, and an empty value counts as not given" {
+    unset WORKER_AGENT REVIEWER_AGENT
+    project_config '{"agents": {"reviewer": "agy"}}'
+    run start shell
+    assert_panes shell agy
+    run start "" shell
+    assert_panes claude shell
+    WORKER_AGENT=codex REVIEWER_AGENT="" run start "" ""
+    assert_panes codex agy
+}
+
+@test "agents: just herdr-start passes its arguments on and keeps an exported variable" {
+    unset WORKER_AGENT REVIEWER_AGENT
+    project_config '{"agents": {"worker": "codex", "reviewer": "agy"}}'
+    run just --justfile proj/justfile herdr-start
+    assert_panes codex agy
+    WORKER_AGENT=shell run just --justfile proj/justfile herdr-start
+    assert_panes shell agy
+    WORKER_AGENT=shell run just --justfile proj/justfile herdr-start claude codex
+    assert_panes claude codex
+}
+
+@test "agents: an invalid config on main stops the start with the reader's message" {
+    unset WORKER_AGENT REVIEWER_AGENT
+    project_config '{"agents": {"worker": "cluade"}}'
+    run just --justfile proj/justfile herdr-start
+    [ "${status}" -ne 0 ]
+    assert_output_contains '"agents.worker": must be one of'
+    [ ! -f "${HERDR_STUB_DIR}/server-env" ] || fail "the server was started"
+    # Also when only the Reviewer still needs the config.
+    run just --justfile proj/justfile herdr-start claude
+    [ "${status}" -ne 0 ]
+    assert_output_contains '"agents.worker": must be one of'
+}
+
+@test "agents: the config accepts exactly the CLIs that herdr-start can launch" {
+    local launchable accepted name
+    run start no-such-cli
+    [ "${status}" -eq 1 ]
+    launchable="$(sed -n 's/^ERROR: Unknown agent .*Supported values: //p' <<<"${output}" | sed 's/ | /\n/g' | sort)"
+    printf '{"agents": {"worker": "no-such-cli"}}\n' > invalid.json
+    run bash "${REPO_ROOT}/scripts/agent-config.sh" validate invalid.json
+    [ "${status}" -eq 1 ]
+    accepted="$(sed -n 's/.*"agents.worker": must be one of \(.*\), not .*/\1/p' <<<"${output}" | sed 's/, /\n/g' | sort)"
+    [ -n "${accepted}" ] || fail "no CLI names in: ${output}"
+    [ "${launchable}" = "${accepted}" ] || fail "herdr-start launches:" "${launchable}" "the config accepts:" "${accepted}"
+    # The names in the message are the ones that really start.
+    while IFS= read -r name; do
+        run start "${name}" "${name}"
+        assert_panes "${name}" "${name}"
+    done <<<"${accepted}"
 }
