@@ -2,6 +2,8 @@
 # Renders the agents' deny rules from .agents/guards.json (ADR-0013 Decision 1, spec 0002 §4.3).
 #
 #   bash scripts/render-guards.sh <target>     prints one rule file to stdout
+#   bash scripts/render-guards.sh --write      writes every committed rule file: .claude/settings.json and,
+#                                              if base-image/ exists, the image's files in base-image/guards/
 #
 #   claude-managed       Claude Code's managed settings (container rules)
 #   claude-repo          .claude/settings.json with its permissions.deny replaced (host rules)
@@ -9,8 +11,8 @@
 #   codex-rules          the same rules as a .rules file, which `codex execpolicy check` can read
 #   agy                  agy's deny rules (container rules); replace @WORKSPACE_DIR@ with the workspace path
 #
-# After changing the source, write the claude-repo output to .claude/settings.json;
-# tests/render-guards.bats fails while they differ. Needs jq. Exit codes: 0 done, 1 error.
+# Run it with --write after changing the source; tests/render-guards.bats fails while a file differs.
+# Needs jq. Exit codes: 0 done, 1 error.
 set -euo pipefail
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -19,14 +21,43 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="${ROOT}/.agents/guards.json"
 CLAUDE_SETTINGS="${ROOT}/.claude/settings.json"
 
-[ "$#" -eq 1 ] || die "usage: render-guards.sh claude-managed|claude-repo|codex-requirements|codex-rules|agy"
+# Writes the committed rule files. Everything is rendered before the first file changes, so a rule that
+# one CLI can't express never leaves the files half updated.
+write_all() {
+    local files=(claude-repo:.claude/settings.json) entry file tmp
+    if [ -d "${ROOT}/base-image" ]; then
+        files+=(
+            claude-managed:base-image/guards/claude-managed-settings.json
+            codex-requirements:base-image/guards/codex-requirements.toml
+            agy:base-image/guards/agy-permissions.json
+        )
+    fi
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064 # expand now: tmp is local
+    trap "rm -rf -- '${tmp}'" EXIT
+    for entry in "${files[@]}"; do
+        bash "${BASH_SOURCE[0]}" "${entry%%:*}" > "${tmp}/${entry%%:*}" || die "nothing written."
+    done
+    for entry in "${files[@]}"; do
+        file="${entry#*:}"
+        mkdir -p "$(dirname "${ROOT}/${file}")"
+        cat "${tmp}/${entry%%:*}" > "${ROOT}/${file}"
+        printf 'wrote %s\n' "${file}"
+    done
+}
+
+[ "$#" -eq 1 ] || die "usage: render-guards.sh claude-managed|claude-repo|codex-requirements|codex-rules|agy|--write"
 target="$1"
+if [ "${target}" = --write ]; then
+    write_all
+    exit 0
+fi
 case "${target}" in
     claude-managed) cli=claude scope=container ;;
     claude-repo) cli=claude scope=host ;;
     codex-requirements | codex-rules) cli=codex scope=container ;;
     agy) cli=agy scope=container ;;
-    *) die "unknown target '${target}' (claude-managed, claude-repo, codex-requirements, codex-rules, agy)" ;;
+    *) die "unknown target '${target}' (claude-managed, claude-repo, codex-requirements, codex-rules, agy, --write)" ;;
 esac
 command -v jq >/dev/null 2>&1 || die "jq not found in PATH."
 [ -f "${SOURCE}" ] || die "${SOURCE} not found."

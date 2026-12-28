@@ -1,0 +1,33 @@
+{
+  "permissions": {
+    "deny": [
+      "command(gh)",
+      "command(git push)",
+      "read_file(@WORKSPACE_DIR@/.env)",
+      "command(cat .env)",
+      "command(cat ./.env)",
+      "command(cat @WORKSPACE_DIR@/.env)",
+      "read_file(@WORKSPACE_DIR@/.env.local)",
+      "command(cat .env.local)",
+      "command(cat ./.env.local)",
+      "command(cat @WORKSPACE_DIR@/.env.local)",
+      "read_file(@WORKSPACE_DIR@/.env.development)",
+      "command(cat .env.development)",
+      "command(cat ./.env.development)",
+      "command(cat @WORKSPACE_DIR@/.env.development)",
+      "read_file(@WORKSPACE_DIR@/.env.production)",
+      "command(cat .env.production)",
+      "command(cat ./.env.production)",
+      "command(cat @WORKSPACE_DIR@/.env.production)",
+      "read_file(@WORKSPACE_DIR@/.env.staging)",
+      "command(cat .env.staging)",
+      "command(cat ./.env.staging)",
+      "command(cat @WORKSPACE_DIR@/.env.staging)",
+      "read_file(@WORKSPACE_DIR@/.env.test)",
+      "command(cat .env.test)",
+      "command(cat ./.env.test)",
+      "command(cat @WORKSPACE_DIR@/.env.test)",
+      "command(rm -rf /)"
+    ]
+  }
+}

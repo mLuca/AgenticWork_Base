@@ -38,31 +38,23 @@ echo "==> [agent-container-init] Converging container-safe default agent configs
 # managed scalar defaults are added only when the key is missing, so user choices win.
 
 # 1. Antigravity CLI (agy): disable nested Linux sandbox inside Docker; allow autonomous runs
-#    with best-effort deny rules mirroring .claude/settings.json. `command(...)` rules match by
-#    literal token prefix, so these are soft defense-in-depth (the pre-push hook and GitHub
-#    branch protection are the real guards). `read_file(...)` covers agy's own file tool, relative
-#    to its workspace. The .env rules guard the agents' GitHub token against a casual read
-#    (ADR-0012). They name only .env itself: agents need to read .env.example.
+#    with best-effort deny rules. agy has no system-wide rules file, so the image ships the rules
+#    rendered from .agents/guards.json (ADR-0013), and this script merges them into the user settings.
+#    `command(...)` rules match by literal token prefix, so these are soft defense-in-depth (the
+#    pre-push hook and GitHub branch protection are the real guards). `read_file(...)` takes only
+#    absolute paths, so the rules hold a placeholder that the workspace path replaces here.
+AGY_RULES_FILE="${AGY_RULES_FILE:-/etc/agentic-work/agy-permissions.json}"   # overridable for tests
 AGY_SETTINGS="${HOME}/.gemini/antigravity-cli/settings.json"
-AGY_MANAGED='{
-  "agentMode": "auto",
-  "enableTerminalSandbox": false,
-  "toolPermission": "always-proceed",
-  "permissions": {
-    "deny": [
-      "command(git push --force)",
-      "command(git push -f)",
-      "command(git push origin main)",
-      "command(git push origin master)",
-      "command(gh repo delete)",
-      "command(gh pr merge)",
-      "command(rm -rf /)",
-      "command(cat .env)",
-      "command(cat ./.env)",
-      "read_file(.env)"
-    ]
-  }
-}'
+# Without usable rules, stop: seeding an empty deny list would look like a protected agy.
+# shellcheck disable=SC2016  # $ws is a jq variable, not a shell expansion
+if [ ! -f "${AGY_RULES_FILE}" ] || ! AGY_MANAGED="$(jq -es --arg ws "$(realpath -ms -- "${WORKSPACE_DIR}")" '
+    .[0].permissions.deny
+    | if type == "array" and length > 0 and all(.[]; type == "string") then . else error("no deny rules") end
+    | {agentMode: "auto", enableTerminalSandbox: false, toolPermission: "always-proceed",
+       permissions: {deny: map(split("@WORKSPACE_DIR@") | join($ws))}}' "${AGY_RULES_FILE}")"; then
+  echo "ERROR: ${AGY_RULES_FILE} is missing or holds no valid agy deny rules; rebuild the base image." >&2
+  exit 1
+fi
 # shellcheck disable=SC2016  # $m and $d are jq variables, not shell expansions
 AGY_MERGE='($m | del(.permissions)) + .
   | .permissions = ((.permissions // {})
@@ -204,25 +196,36 @@ fi
 
 # Persist bash history in the dedicated per-project history volume if available.
 # PROMPT_COMMAND is chained (not overwritten) so shell integrations that hook it keep working, and the
-# guard keeps nested shells from appending `history -a` twice.
-# shellcheck disable=SC2016  # literal line written into .bashrc
-PROMPT_LINE='case ";${PROMPT_COMMAND:-};" in *";history -a;"*|*"; history -a;"*) ;; *) export PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;; esac'
+# guard keeps a second run from adding `history -a` twice. The variable must not be exported: VS Code sets
+# it to one of its own functions, and a Herdr server started in that terminal would pass the name on to
+# its panes, but not the function. `export -n` is needed because VS Code can start the shell with the
+# variable already exported.
+# shellcheck disable=SC2016  # literal lines of .bashrc
+PROMPT_LINE='case ";${PROMPT_COMMAND:-};" in *";history -a;"*|*"; history -a;"*) ;; *) PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;; esac; export -n PROMPT_COMMAND'
+# Written by base images <= 0.2.0 (overwrites the hook) and 0.2.1 to 0.2.5 (exports the variable).
+# shellcheck disable=SC2016  # literal lines of .bashrc
+OLD_PROMPT_LINES=(
+  "export PROMPT_COMMAND='history -a'"
+  'case ";${PROMPT_COMMAND:-};" in *";history -a;"*|*"; history -a;"*) ;; *) export PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;; esac'
+)
 if [ -f "${HOME}/.bashrc" ]; then
-  # Migrate the overwriting line written by base image <= 0.2.0
-  LEGACY_LINE="export PROMPT_COMMAND='history -a'"
-  if grep -Fxq -- "${LEGACY_LINE}" "${HOME}/.bashrc"; then
-    awk -v legacy="${LEGACY_LINE}" -v repl="${PROMPT_LINE}" '$0 == legacy {print repl; next} {print}' \
-      "${HOME}/.bashrc" > "${HOME}/.bashrc.tmp"
-    mv "${HOME}/.bashrc.tmp" "${HOME}/.bashrc"
-  fi
+  for old_line in "${OLD_PROMPT_LINES[@]}"; do
+    if grep -Fxq -- "${old_line}" "${HOME}/.bashrc"; then
+      awk -v old="${old_line}" -v new="${PROMPT_LINE}" '$0 == old {print new; next} {print}' \
+        "${HOME}/.bashrc" > "${HOME}/.bashrc.tmp"
+      mv "${HOME}/.bashrc.tmp" "${HOME}/.bashrc"
+    fi
+  done
 fi
 if [ -d "${HOME}/.local/share/bash-history" ] && ! grep -q "HISTFILE=.*/bash-history" "${HOME}/.bashrc" 2>/dev/null; then
+  # A line replaced above is not added a second time.
+  if grep -Fxq -- "${PROMPT_LINE}" "${HOME}/.bashrc" 2>/dev/null; then PROMPT_LINE=""; fi
   {
     echo ""
     echo "# Persistent container shell history"
     # shellcheck disable=SC2016  # literal line written into .bashrc
     echo 'export HISTFILE="${HOME}/.local/share/bash-history/.bash_history"'
-    echo "${PROMPT_LINE}"
+    if [ -n "${PROMPT_LINE}" ]; then echo "${PROMPT_LINE}"; fi
   } >> "${HOME}/.bashrc"
 fi
 
