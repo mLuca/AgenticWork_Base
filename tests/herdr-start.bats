@@ -551,7 +551,7 @@ WORKER_REPO_ROOT=${MAIN}" ] || fail "${output}"
     hash -r
     command -v herdr >/dev/null || skip "herdr not installed"
     lock_herdr_servers
-    local var i
+    local var
     for var in $(compgen -e | grep '^HERDR' || true); do unset "${var}"; done
     mkdir -p real/{home,config,state,runtime}
     chmod 700 real/runtime
@@ -559,7 +559,7 @@ WORKER_REPO_ROOT=${MAIN}" ] || fail "${output}"
     ! herdr workspace list >/dev/null 2>&1 || fail "reached a server that isn't the test's" || return 1
     herdr server >/dev/null 2>&1 3>&- {HERDR_LOCK_FD}>&- &
     FAKE_SERVER_PID=$!   # teardown stops it
-    for i in $(seq 1 50); do herdr workspace list >/dev/null 2>&1 && break; sleep 0.1; done
+    for _ in $(seq 1 50); do herdr workspace list >/dev/null 2>&1 && break; sleep 0.1; done
     herdr workspace list >/dev/null || fail "the test's server did not start" || return 1
     printf '#!/usr/bin/env bash\necho %s\n' "${FAKE_SERVER_PID}" > bin/pgrep
     chmod +x bin/pgrep
@@ -580,7 +580,7 @@ WORKER_REPO_ROOT=${MAIN}" ] || fail "${output}"
     [ "$(jq -r --arg p "${added}" '.result.panes[] | select(.pane_id == $p) | .cwd' <<<"${list}")" = "$(cd proj && pwd -P)" ] || fail "${list}"
     # shellcheck disable=SC2016 # expanded in the pane
     herdr pane run "${added}" 'echo "$WORKER_PANE_ID $REVIEWER_PANE_ID $MONITOR_PANE_ID $WORKER_REPO_ROOT $REVIEW_CLONE" > '"${PWD}/env.tmp && mv ${PWD}/env.tmp ${PWD}/env.txt" >/dev/null
-    for i in $(seq 1 50); do [ ! -f env.txt ] || break; sleep 0.1; done
+    for _ in $(seq 1 50); do [ ! -f env.txt ] || break; sleep 0.1; done
     [ "$(cat env.txt)" = "${added} ${reviewer} ${monitor} $(cd proj && pwd -P) ${REVIEW_CLONE}" ] || fail "$(cat env.txt)"
     [ "${added}" != "${worker}" ]
 }

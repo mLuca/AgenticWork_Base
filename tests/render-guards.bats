@@ -298,7 +298,7 @@ assert_no_drift() {
             [[ .env.example != ${glob} ]] || fail "${target}: ${glob} matches .env.example"
         done < <(deny "${target}" | sed -n 's|^Read(//\*\*/\(.*\))$|\1|p')
         # Every file rule has the form checked above, and none goes through a shell command.
-        [ -z "$(deny "${target}" | grep -F .env | grep -v '^Read(//\*\*/')" ] || fail "${target}: unexpected .env rule"
+        ! deny "${target}" | grep -F .env | grep -qv '^Read(//\*\*/' || fail "${target}: unexpected .env rule"
     done
 }
 
