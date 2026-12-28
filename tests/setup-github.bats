@@ -121,7 +121,7 @@ map_lines() { grep -E '^\.github/rulesets/[^|]+\|[^|]+\|(branch|tag)$' "${REPO_R
         "${REAL_JQ}" -e --arg n "${name}" --arg t "${target}" \
             '.name == $n and .target == $t and .enforcement == "active" and .bypass_actors == []' "${REPO_ROOT}/${file}" >/dev/null || fail "${file}"
     done < <(map_lines)
-    [ "$(cd "${REPO_ROOT}" && ls .github/rulesets/* | sort)" = "$(map_lines | cut -d'|' -f1 | sort)" ]
+    [ "$(cd "${REPO_ROOT}" && printf '%s\n' .github/rulesets/* | sort)" = "$(map_lines | cut -d'|' -f1 | sort)" ]
 }
 
 @test "rulesets: main.json is 'PRs for main' with the rules that just publish verifies" {

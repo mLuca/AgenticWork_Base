@@ -25,16 +25,25 @@ validate-tasks:
 validate-config:
     @bash ./scripts/agent-config.sh validate
 
-# Lint all tracked shell scripts and Git hooks with shellcheck (discovered via git, so deleting a script never breaks this)
+# Lint all tracked shell scripts, Git hooks and bats tests with shellcheck (discovered via git, so deleting one never breaks this)
 lint-shell:
     #!/usr/bin/env bash
     set -euo pipefail
     command -v shellcheck >/dev/null 2>&1 || { echo "ERROR: shellcheck not found in PATH." >&2; exit 1; }
-    listed="$(git ls-files '*.sh' .githooks/)"   # fails loudly outside a usable git checkout
-    mapfile -t files < <(while IFS= read -r f; do [ -f "${f}" ] && printf '%s\n' "${f}"; done <<<"${listed}")
+    existing() { while IFS= read -r f; do [ ! -f "${f}" ] || printf '%s\n' "${f}"; done; }
+    listed="$(git ls-files '*.sh' '*.bash' .githooks/)"   # fails loudly outside a usable git checkout
+    listed_bats="$(git ls-files '*.bats')"
+    mapfile -t files < <(existing <<<"${listed}")
+    mapfile -t bats_files < <(existing <<<"${listed_bats}")
     [ "${#files[@]}" -gt 0 ] || { echo "ERROR: no shell scripts found to lint." >&2; exit 1; }
-    printf '    %s\n' "${files[@]}"
-    shellcheck "${files[@]}"
+    printf '    %s\n' "${files[@]}" "${bats_files[@]}"
+    # Both calls always run, so that one run shows every finding.
+    rc=0
+    shellcheck "${files[@]}" || rc=1
+    # Bats runs every @test in a subshell, so SC2030 and SC2031 report normal test code, and SC2016
+    # reports literal $ and backticks in fixtures. Only here: in a script they are real findings.
+    [ "${#bats_files[@]}" -eq 0 ] || shellcheck --exclude=SC2016,SC2030,SC2031 "${bats_files[@]}" || rc=1
+    exit "${rc}"
 
 # Validate tracked JSON/JSONC files (comments and trailing commas allowed) with a zero-dependency Node script
 validate-json: validate-config

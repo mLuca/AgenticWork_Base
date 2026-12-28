@@ -1136,7 +1136,7 @@ DIAGRAMS.gates={id:'gates',label:'Verification recipes and who runs them',title:
   N('ct','auto',{c:1,r:2,rs:2},'just check-template','the template’s own gate','Checks the template infrastructure itself: task files, shell scripts, JSON config, image and CI pins, explainer drift, and the bats suite in `tests/`.',{icon:'🧪'}),
   N('proj','safe',{c:2,r:0},'Project checks','fmt · lint · typecheck · test','Placeholders that exit 1 until onboarding task 001 replaces them with your real commands — so a new project can never be falsely green.',{icon:'🚧'}),
   N('vt','task',{c:2,r:1,rs:2},'validate-tasks','taskmd validate ./tasks','Fails loudly (even if `taskmd` is missing) when a task file’s frontmatter is invalid. Shared by both gates.'),
-  N('to','auto',{c:2,r:3},'Template-only checks','lint-shell · validate-json · image pin','`shellcheck` on every script and the hook, JSON validity of the configs, and `check-image-pin` (devcontainer pin = `base-image/VERSION`).')],
+  N('to','auto',{c:2,r:3},'Template-only checks','lint-shell · validate-json · image pin','`shellcheck` on every script, the hook and the bats tests, JSON validity of the configs, and `check-image-pin` (devcontainer pin = `base-image/VERSION`).')],
  edges:[E('worker','check','before handoff'),E('reviewer','check','re-run'),E('ci','ct','every PR'),E('bimg','ct','inside\nthe image'),E('check','proj','fails until\ntask 001'),E('check','vt','tasks valid?'),E('ct','vt','tasks valid?'),E('ct','to','checks')]};
 
 DIAGRAMS.maint={id:'maint',label:'Template and project repositories over time',title:'Two lifetimes',cols:3,rows:2,cw:240,ch:96,gx:120,gy:90,
