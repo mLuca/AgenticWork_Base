@@ -1,7 +1,7 @@
 ---
 id: "tpl-041"
 title: "Host script that builds, verifies and tags a base image release"
-status: in-review
+status: completed
 priority: high
 dependencies: []
 touches:
@@ -11,12 +11,13 @@ touches:
   - "tests/init-project.bats"
   - "template.just"
   - "README.md"
-tags: ["template-maintenance", "release", "base-image"]
+tags: ["template-maintenance", "release", "base-image", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/release-base-image.bats"
+completed_at: 2026-12-28
 ---
 
 # Base Image Release Script
