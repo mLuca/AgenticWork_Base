@@ -1,7 +1,7 @@
 ---
 id: "tpl-042"
 title: "Gate checks for stale ADR statuses, the ADR index and leftovers of init-project"
-status: in-progress
+status: in-review
 priority: medium
 dependencies: []
 touches:
