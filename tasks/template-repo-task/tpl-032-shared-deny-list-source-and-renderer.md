@@ -1,7 +1,7 @@
 ---
 id: "tpl-032"
 title: "One deny list in .agents/guards.json, rendered per CLI, with a drift test"
-status: in-progress
+status: in-review
 priority: high
 dependencies: []
 touches:
