@@ -187,6 +187,11 @@ setup-github *args:
 herdr-start worker="" reviewer="":
     bash ./scripts/herdr-start.sh {{quote(worker)}} {{quote(reviewer)}}
 
+# Without an argument: WORKER_AGENT, then agents.worker of .agenticwork.json on main.
+# Add another Worker pane (worker-2, worker-3, ...) to the running workspace; the Captain gives it a task ID
+herdr-add-worker worker="":
+    bash ./scripts/herdr-start.sh --add-worker {{quote(worker)}}
+
 # Stop the persistent headless Herdr server
 herdr-stop:
     herdr server stop

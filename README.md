@@ -129,7 +129,7 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
 | Key | Values | Default | Used by |
 | :--- | :--- | :--- | :--- |
 | `version` | `1` | `1` | Format of the file |
-| `agents.worker` | `agy`, `claude`, `codex`, `shell` | `claude` | `just herdr-start` |
+| `agents.worker` | `agy`, `claude`, `codex`, `shell` | `claude` | `just herdr-start`, `just herdr-add-worker` |
 | `agents.reviewer` | the same | `codex` | `just herdr-start`; a different CLI than the Worker's gives a more independent review |
 | `pr.max_open` | 1 to 5 | `2` | `just pick` stops while this many agent PRs are open |
 | `pr.ready_on_green` | `true`, `false` | `true` | `just pr-status`; with `false` a green PR stays a draft until you mark it ready |
@@ -152,6 +152,7 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
    ```bash
    just herdr-start                 # the CLIs from .agenticwork.json
    # or name them: just herdr-start agy claude
+   # optional, for parallel tasks: just herdr-add-worker [<cli>]
    # then attach:
    herdr
    # stop the persistent server anytime with:
@@ -162,6 +163,7 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
    * **Reviewer pane (`reviewer`, in `$REVIEW_CLONE`)** follows `review-task` (fresh context, Stage 1 spec check → Stage 2 architecture/test/doc check, hard cap of **3 rounds** before escalating to `blocked`). It reviews the handoff commit in its clone and records the verdict with **`WORKER_TREE=<worktree> just verdict <id> <approve|changes|block> <round> "<summary>"`**, which writes task state into the Worker's tree only and never commits there (approve: tag `approved`, status stays `in-review`; changes: back to `in-progress`; block: `blocked`).
    * **The Worker commits every verdict** with **`just record-verdict <id>`**; on approval, **`just record-verdict <id> complete`** sets `status: completed` as the branch's final commit.
    * `just active` shows every local `task/*` branch and the status committed on it.
+   * **More Workers (optional):** `just herdr-add-worker [<cli>]` adds a pane `worker-2`, `worker-3`, … to the running workspace, with the same guards as `just herdr-start`. All Workers share the one Reviewer. As soon as there are several, only the Captain runs `just pick` and gives each Worker a task ID.
 4. **Publish (Worker):** After approval, the Worker runs **`just publish <id>`** (checks the protection of `main`, re-runs the gate, pushes, opens a draft PR) and **`just pr-status <id>`**, which waits for GitHub CI and marks the PR ready for review once it is green (unless `pr.ready_on_green` is `false`). Red CI, a merge conflict, or changes you request on the PR go through **`just reopen <id> "<reason>"`**: the PR becomes a draft again and the next review round starts, still within the limit of 3. While a ready PR waits for you, the Worker may take the next task; `just pick` stops at `pr.max_open` open agent PRs (2 by default) and skips tasks that touch the same files.
 5. **Merge (Human Gate):** Review the PR once it is marked ready, and merge it (with `pr.ready_on_green: false`, the Worker tells you when CI is green, and you mark it ready yourself). Look closely at the files its body lists under **Gate changes**: they decide what the checks on this PR prove. The merge is what lands `completed` on `main`: `main` only ever holds `pending` and `completed` tasks, and nobody sets `completed` there by hand ([ADR-0006](./docs/adr/0006-task-state-and-merge-completion.md)). The `task-approvals` CI job (`just check-task-approvals`) fails any change that sets a task `completed` without the `approved` tag; the only exemption is human-gate tasks that were already tagged `human` before the change (they have no Reviewer).
 

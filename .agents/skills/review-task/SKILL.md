@@ -71,7 +71,7 @@ Record the verdict with one recipe. It writes exactly **one** `Reviewer (Round N
 ```bash
 reply="$(WORKER_TREE="$WORKER_TREE" just verdict <id> <approve|changes|block> <round> "<summary>")"
 ```
-Then send `$reply` via `herdr-orchestrate` to the sender pane (or `$WORKER_PANE_ID` / the pane labeled `worker` in `herdr pane list`):
+Then send `$reply` via `herdr-orchestrate` to the pane ID named at the end of the handoff ("reply to pane <id>"). With several Workers that is not always `$WORKER_PANE_ID`, which means the first one: use it only if the handoff names no pane:
 
 * **Case A — Zero BLOCKING issues:** `just verdict <id> approve <N> "<what you verified>"`. Status stays `in-review` and the task gets tag `approved`. The `[REVIEW:APPROVED]` reply tells the Worker to run `just record-verdict <id> complete`, which makes `status: completed` the branch's final commit, and then to publish it; the human's merge marks it completed on `main`.
 * **Case B — BLOCKING issues found AND Round < 3:** `just verdict <id> changes <N> "1) <file:line> ... 2) ..."`. The task returns to `in-progress`, and the `[REVIEW:CHANGES_REQUESTED]` reply carries the numbered BLOCKING list's location (the worklog) and the next round's handoff command.
