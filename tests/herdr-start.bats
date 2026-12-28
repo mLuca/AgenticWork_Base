@@ -2,7 +2,9 @@
 # scripts/herdr-start.sh host-IPC guard (ADR-0010, tpl-009): the Herdr server and every pane must
 # not carry VS Code's forwarding handles, and a running server that does is refused.
 # Which CLI runs in which pane: argument, environment, .agenticwork.json, built-in default (spec 0003 §4.1).
-# `herdr` is a stub that records the server's environment (names only) and each pane command.
+# `just herdr-add-worker` (--add-worker): another Worker pane in the running workspace (tpl-044).
+# `herdr` is a stub that records the server's environment (names only) and each pane command; one test
+# at the end uses the real one on a server of its own.
 
 setup() {
     load test_helper
@@ -19,8 +21,16 @@ setup() {
     cat > bin/herdr <<'EOF'
 #!/usr/bin/env bash
 d="${HERDR_STUB_DIR}"
+printf '%s\n' "$*" >> "${d}/calls"
+if [ -f "${d}/fail" ] && [ "$1 ${2:-}" = "$(cat "${d}/fail")" ]; then echo "herdr stub: $1 $2 failed" >&2; exit 1; fi
 case "$1:${2:-}" in
-    workspace:list) [ -f "${d}/server-up" ] || exit 1; echo '{"result":{"workspaces":[]}}' ;;
+    workspace:list) [ -f "${d}/server-up" ] || exit 1
+                    cat "${d}/workspaces.json" 2>/dev/null || echo '{"result":{"workspaces":[]}}' ;;
+    pane:list) # panes-late.json replaces panes.json from the third call on
+               if [ -f "${d}/panes-late.json" ] && [ "$(grep -c '^pane list' "${d}/calls")" -ge 3 ]; then
+                   cat "${d}/panes-late.json"
+               else cat "${d}/panes.json"; fi ;;
+    pane:close) ;;
     server:) env | cut -d= -f1 | sort > "${d}/server-env"; touch "${d}/server-up" ;;
     workspace:create) echo '{"result":{"root_pane":{"pane_id":"p1"}}}' ;;
     pane:split) n=$(( $(cat "${d}/splits" 2>/dev/null || echo 1) + 1 )); echo "${n}" > "${d}/splits"
@@ -256,4 +266,321 @@ skip_if_real_herdr_server() {
         run start "${name}" "${name}"
         assert_panes "${name}" "${name}"
     done <<<"${accepted}"
+}
+
+# --- herdr-add-worker (tpl-044) --------------------------------------------------
+
+# workspaces <label>=<id>...: what `herdr workspace list` answers.
+workspaces() {
+    local spec out='[]'
+    for spec in "$@"; do
+        out="$(jq -c --arg l "${spec%%=*}" --arg w "${spec#*=}" '. + [{label: $l, workspace_id: $w}]' <<<"${out}")"
+    done
+    printf '{"result":{"workspaces":%s}}\n' "${out}" > "${HERDR_STUB_DIR}/workspaces.json"
+}
+
+# panes [--late] "<id> <workspace> <label> <cwd> [<agent>]"...: what `herdr pane list` answers.
+panes() {
+    local file=panes.json spec out='[]' id ws label cwd agent
+    if [ "$1" = --late ]; then file=panes-late.json; shift; fi
+    for spec in "$@"; do
+        read -r id ws label cwd agent <<<"${spec}"
+        # Like herdr, leave out `agent` where none runs.
+        out="$(jq -c --arg i "${id}" --arg w "${ws}" --arg l "${label}" --arg c "${cwd}" --arg a "${agent}" \
+            '. + [{pane_id: $i, workspace_id: $w, label: $l, cwd: $c} + if $a == "" then {} else {agent: $a} end]' <<<"${out}")"
+    done
+    printf '{"result":{"panes":%s}}\n' "${out}" > "${HERDR_STUB_DIR}/${file}"
+}
+
+# workspace_up [NAME=value]...: the project's workspace as herdr-start leaves it, on a running server
+# with this environment. The Reviewer's clone isn't at the default path.
+workspace_up() {
+    fake_running_server "$@" || return 1
+    # The fake is the only server the script finds, whatever else runs in this container.
+    printf '#!/usr/bin/env bash\necho %s\n' "${FAKE_SERVER_PID}" > bin/pgrep
+    chmod +x bin/pgrep
+    MAIN="$(cd proj && pwd -P)"
+    CLONE="${BATS_TEST_TMPDIR}/custom-clone"
+    WORKER="p1 w1 worker ${MAIN} claude"
+    REVIEWER="p2 w1 reviewer ${CLONE} codex"
+    MONITOR="p3 w1 monitor ${MAIN}"
+    workspaces proj=w1
+    panes "${WORKER}" "${REVIEWER}" "${MONITOR}"
+    echo 3 > "${HERDR_STUB_DIR}/splits"   # the next pane is p4
+    unset REVIEW_CLONE REVIEWER_AGENT
+}
+
+add_worker() { bash "${SCRIPT_DIR:-proj/scripts}/herdr-start.sh" --add-worker "$@"; }
+
+# The options of the logged `herdr <call>`, e.g. `calls "pane split"`.
+calls() { sed -n "s/^$1 *//p" "${HERDR_STUB_DIR}/calls"; }
+
+# assert_added <pane> <label> <cli>: the last run added exactly this Worker.
+assert_added() {
+    [ "${status}" -eq 0 ] || fail "exit ${status}: ${output}"
+    [ "$(calls 'pane split')" = "p1 --direction down --cwd ${MAIN} --no-focus" ] || fail "split:" "$(calls 'pane split')"
+    [ "$(calls 'pane rename')" = "$1 $2" ] || fail "rename:" "$(calls 'pane rename')"
+    [ "$(wc -l < "${HERDR_STUB_DIR}/pane-runs")" -eq 1 ] || fail "$(cat "${HERDR_STUB_DIR}/pane-runs")"
+    grep -Fq "($3) |" "${HERDR_STUB_DIR}/pane-runs" || fail "CLI isn't $3:" "$(cat "${HERDR_STUB_DIR}/pane-runs")"
+    [ -z "$(calls 'pane close')" ] || fail "closed a pane"
+}
+
+# assert_refused <text>: the last run stopped with this message and created nothing.
+assert_refused() {
+    [ "${status}" -ne 0 ] || fail "did not stop:" "${output}"
+    assert_output_contains "$1"
+    ! grep -E '^(pane (split|rename|run|close)|workspace create|server)' "${HERDR_STUB_DIR}/calls" || fail "changed something"
+}
+
+forget() { rm -f "${HERDR_STUB_DIR}"/{calls,pane-runs}; }
+
+# pane_env: what the new pane's shell exports, by running its command up to the banner.
+pane_env() {
+    local cmd
+    cmd="$(cat "${HERDR_STUB_DIR}/pane-runs")"
+    env "$@" bash -c "${cmd%% && echo *}; env | grep -E '^(WORKER_|REVIEW|MONITOR_|VSCODE_(IPC|GIT)|GIT_ASKPASS)' | LC_ALL=C sort"
+}
+
+@test "add-worker: splits a labeled Worker off the worker pane, with the first Worker's peers" {
+    workspace_up
+    run add_worker shell
+    assert_added p4 worker-2 shell
+    assert_output_contains "p4"
+    assert_output_contains "Captain"
+    assert_output_contains "just pick"
+    run pane_env VSCODE_IPC_HOOK_CLI=/tmp/x GIT_ASKPASS=/tmp/y VSCODE_GIT_ASKPASS_NODE=/tmp/z
+    [ "${output}" = "MONITOR_PANE_ID=p3
+REVIEWER_PANE_ID=p2
+REVIEW_CLONE=${CLONE}
+WORKER_AGENT=shell
+WORKER_PANE_ID=p4
+WORKER_REPO_ROOT=${MAIN}" ] || fail "${output}"
+    # The variables go before anything else runs.
+    grep -q '^unset REMOTE_CONTAINERS_IPC ' "${HERDR_STUB_DIR}/pane-runs"
+}
+
+@test "add-worker: works without a monitor pane" {
+    workspace_up
+    panes "${WORKER}" "${REVIEWER}"
+    MONITOR_PANE_ID=stale run add_worker shell
+    assert_added p4 worker-2 shell
+    run pane_env
+    grep -qx 'MONITOR_PANE_ID=' <<<"${output}" || fail "${output}"
+}
+
+@test "add-worker: finds the main checkout from a task worktree and from any directory" {
+    workspace_up
+    git -C proj worktree add -q .worktrees/task-1 -b task/1
+    SCRIPT_DIR=proj/.worktrees/task-1/scripts run add_worker shell
+    assert_added p4 worker-2 shell
+    forget
+    mkdir elsewhere && cd elsewhere
+    # Stale peers of another workspace in the caller's environment don't count.
+    WORKER_PANE_ID=x1 REVIEWER_PANE_ID=x2 REVIEW_CLONE=/x WORKER_REPO_ROOT=/x SCRIPT_DIR=../proj/scripts run add_worker shell
+    assert_added p5 worker-2 shell
+    [[ "$(cat "${HERDR_STUB_DIR}/pane-runs")" != *"x1"* && "$(cat "${HERDR_STUB_DIR}/pane-runs")" != *"/x'"* ]]
+}
+
+@test "add-worker: takes the lowest free number from 2" {
+    workspace_up
+    panes "${WORKER}" "${REVIEWER}" "${MONITOR}" "p4 w1 worker-2 ${MAIN} claude"
+    run add_worker shell
+    assert_added p4 worker-3 shell
+    forget
+    panes "${WORKER}" "${REVIEWER}" "p5 w1 worker-3 ${MAIN} claude" "p6 w1 worker-10 ${MAIN}" "p7 w2 worker-2 /x"
+    run add_worker shell
+    assert_added p5 worker-2 shell
+}
+
+@test "add-worker: the CLI comes from the argument, WORKER_AGENT, the config, then the default" {
+    workspace_up
+    export REVIEWER_AGENT=no-such-cli   # not read in this mode
+    unset WORKER_AGENT
+    run just --justfile proj/justfile herdr-add-worker
+    assert_added p4 worker-2 claude
+    forget
+    project_config '{"agents": {"worker": "codex"}}'
+    run just --justfile proj/justfile herdr-add-worker
+    assert_added p5 worker-2 codex
+    forget
+    export WORKER_AGENT=shell
+    run just --justfile proj/justfile herdr-add-worker
+    assert_added p6 worker-2 shell
+    forget
+    run just --justfile proj/justfile herdr-add-worker agy
+    assert_added p7 worker-2 agy
+    forget
+    run add_worker no-such-cli
+    assert_refused "Unknown agent 'no-such-cli'"
+    run add_worker shell shell
+    assert_refused "Usage"
+}
+
+@test "add-worker: leaves the Reviewer's clone alone" {
+    workspace_up
+    git clone -q proj "${CLONE}"
+    local real
+    real="$(command -v git)"
+    printf '#!/usr/bin/env bash\necho "$PWD: $*" >> "%s/git-calls"\nexec "%s" "$@"\n' "${BATS_TEST_TMPDIR}" "${real}" > bin/git
+    chmod +x bin/git
+    hash -r
+    run add_worker shell
+    assert_added p4 worker-2 shell
+    [ -s git-calls ] || fail "the wrapper saw no git call"
+    ! grep -F "${CLONE}" git-calls || fail "ran git in the Reviewer's clone"
+    [ ! -e "${CLONE}/.claude" ]
+    [ ! -e /tmp/herdr-review/proj ] || fail "created the default clone"
+}
+
+@test "add-worker: refuses to put a Worker into the Reviewer's clone" {
+    workspace_up
+    CLONE="${BATS_TEST_TMPDIR}/review/proj"   # same folder name, as in /tmp/herdr-review/<project>
+    git clone -q proj "${CLONE}"
+    panes "${WORKER}" "p2 w1 reviewer ${CLONE} codex"
+    SCRIPT_DIR="${CLONE}/scripts" run add_worker shell
+    assert_refused "Reviewer's clone"
+}
+
+@test "add-worker: ignores the workspaces and labels of other projects" {
+    workspace_up
+    workspaces other=w2 proj=w1
+    panes "x1 w2 worker /x claude" "x2 w2 reviewer /x claude" "x3 w2 monitor /x" "${WORKER}" "${REVIEWER}" "${MONITOR}"
+    run add_worker shell
+    assert_added p4 worker-2 shell
+    forget
+    panes "x1 w2 worker /x claude" "x2 w2 reviewer /x claude" "${WORKER}"
+    run add_worker shell
+    assert_refused "'reviewer'"
+}
+
+@test "add-worker: stops without a server, a workspace, or unique worker and reviewer labels" {
+    run add_worker shell
+    assert_refused "just herdr-start"
+    AGENTIC_WORK_CONTAINER="" run add_worker shell
+    assert_refused "outside an AgenticWork DevContainer"
+    workspace_up
+    workspaces other=w2
+    run add_worker shell
+    assert_refused "no Herdr workspace"
+    workspaces proj=w1 proj=w2
+    run add_worker shell
+    assert_refused "w1 w2"
+    workspaces proj=w1
+    panes "${REVIEWER}" "${MONITOR}"
+    run add_worker shell
+    assert_refused "'worker'"
+    panes "${WORKER}" "p9 w1 worker ${MAIN}" "${REVIEWER}"
+    run add_worker shell
+    assert_refused "'worker'"
+    panes "${WORKER}" "${MONITOR}"
+    run add_worker shell
+    assert_refused "'reviewer'"
+    panes "${WORKER}" "${REVIEWER}" "p9 w1 reviewer ${CLONE} agy"
+    run add_worker shell
+    assert_refused "'reviewer'"
+    echo 'not json' > "${HERDR_STUB_DIR}/panes.json"
+    run add_worker shell
+    assert_refused "herdr pane list"
+    echo 'pane list' > "${HERDR_STUB_DIR}/fail"
+    run add_worker shell
+    assert_refused "herdr pane list"
+}
+
+@test "add-worker: waits a few seconds for the Reviewer's agent, then stops" {
+    workspace_up
+    printf '#!/usr/bin/env bash\necho "$1" >> "%s/sleeps"\n' "${BATS_TEST_TMPDIR}" > bin/sleep
+    chmod +x bin/sleep
+    hash -r
+    panes "${WORKER}" "p2 w1 reviewer ${CLONE}"
+    run add_worker shell
+    assert_refused "No agent runs in the 'reviewer' pane"
+    assert_output_contains "wait a moment"
+    assert_output_contains "herdr workspace close w1"
+    local waited
+    waited="$(awk '{ s += $1 } END { print s }' sleeps)"
+    awk -v s="${waited}" 'BEGIN { exit !(s >= 3 && s <= 10) }' || fail "waited ${waited} s"
+    forget
+    panes --late "${WORKER}" "${REVIEWER}" "${MONITOR}"
+    run add_worker shell
+    assert_added p4 worker-2 shell
+    [ "$(calls 'pane list' | wc -l)" -eq 3 ]
+}
+
+@test "add-worker: closes the new pane again when a later step fails" {
+    workspace_up
+    local step n=4
+    for step in "pane rename" "pane run"; do
+        echo "${step}" > "${HERDR_STUB_DIR}/fail"
+        run add_worker shell
+        [ "${status}" -ne 0 ] || fail "${step}: ${output}"
+        [ "$(calls 'pane close')" = "p${n}" ] || fail "${step}: closed '$(calls 'pane close')'"
+        assert_output_contains "closed"
+        forget
+        n=$((n + 1))
+    done
+    echo "pane split" > "${HERDR_STUB_DIR}/fail"
+    run add_worker shell
+    [ "${status}" -ne 0 ]
+    [ -z "$(calls 'pane close')$(calls 'pane run')" ] || fail "went on after a failed split"
+}
+
+@test "add-worker: refuses a running server that carries a forwarding variable" {
+    workspace_up VSCODE_IPC_HOOK_CLI=/tmp/vscode-ipc-test.sock
+    run add_worker shell
+    assert_refused "VSCODE_IPC_HOOK_CLI"
+}
+
+@test "herdr-start from a task worktree starts the main checkout's workspace" {
+    git -C proj worktree add -q .worktrees/task-1 -b task/1
+    run bash proj/.worktrees/task-1/scripts/herdr-start.sh
+    [ "${status}" -eq 0 ] || fail "${output}"
+    grep -qx "workspace create --cwd $(cd proj && pwd -P) --label proj --no-focus" "${HERDR_STUB_DIR}/calls" || fail "$(cat "${HERDR_STUB_DIR}/calls")"
+}
+
+@test "herdr-start outside a git checkout uses the script's folder" {
+    rm -rf proj/.git
+    run start
+    [ "${status}" -eq 0 ] || fail "${output}"
+    grep -q "^workspace create --cwd ${BATS_TEST_TMPDIR}/proj --label proj " "${HERDR_STUB_DIR}/calls" || fail "$(cat "${HERDR_STUB_DIR}/calls")"
+}
+
+# The JSON paths both modes read, against the installed herdr. The server gets a home and socket of its
+# own: in a Herdr pane the HERDR_* variables point at the live server with the real agents.
+@test "add-worker: works with the real herdr, on a separate server" {
+    rm bin/herdr
+    hash -r
+    command -v herdr >/dev/null || skip "herdr not installed"
+    lock_herdr_servers
+    local var i
+    for var in $(compgen -e | grep '^HERDR' || true); do unset "${var}"; done
+    mkdir -p real/{home,config,state,runtime}
+    chmod 700 real/runtime
+    export HOME="${PWD}/real/home" XDG_CONFIG_HOME="${PWD}/real/config" XDG_STATE_HOME="${PWD}/real/state" XDG_RUNTIME_DIR="${PWD}/real/runtime"
+    ! herdr workspace list >/dev/null 2>&1 || fail "reached a server that isn't the test's" || return 1
+    herdr server >/dev/null 2>&1 3>&- {HERDR_LOCK_FD}>&- &
+    FAKE_SERVER_PID=$!   # teardown stops it
+    for i in $(seq 1 50); do herdr workspace list >/dev/null 2>&1 && break; sleep 0.1; done
+    herdr workspace list >/dev/null || fail "the test's server did not start" || return 1
+    printf '#!/usr/bin/env bash\necho %s\n' "${FAKE_SERVER_PID}" > bin/pgrep
+    chmod +x bin/pgrep
+
+    herdr workspace create --cwd "${PWD}" --label other --no-focus >/dev/null
+    run start shell shell
+    [ "${status}" -eq 0 ] || fail "${output}"
+    local list worker reviewer monitor added
+    pane() { herdr pane list | jq -er --arg l "$1" '.result.panes[] | select(.label == $l) | .pane_id'; }
+    worker="$(pane worker)" reviewer="$(pane reviewer)" monitor="$(pane monitor)"
+    # A shell is no agent, so report one, as a CLI's herdr integration does.
+    herdr pane report-agent "${reviewer}" --source bats --agent codex --state idle >/dev/null
+    run add_worker shell
+    [ "${status}" -eq 0 ] || fail "${output}"
+    added="$(pane worker-2)"
+    list="$(herdr pane list)"
+    [ "$(jq '.result.panes | length' <<<"${list}")" -eq 5 ] || fail "${list}"
+    [ "$(jq -r --arg p "${added}" '.result.panes[] | select(.pane_id == $p) | .cwd' <<<"${list}")" = "$(cd proj && pwd -P)" ] || fail "${list}"
+    # shellcheck disable=SC2016 # expanded in the pane
+    herdr pane run "${added}" 'echo "$WORKER_PANE_ID $REVIEWER_PANE_ID $MONITOR_PANE_ID $WORKER_REPO_ROOT $REVIEW_CLONE" > '"${PWD}/env.tmp && mv ${PWD}/env.tmp ${PWD}/env.txt" >/dev/null
+    for i in $(seq 1 50); do [ ! -f env.txt ] || break; sleep 0.1; done
+    [ "$(cat env.txt)" = "${added} ${reviewer} ${monitor} $(cd proj && pwd -P) ${REVIEW_CLONE}" ] || fail "$(cat env.txt)"
+    [ "${added}" != "${worker}" ]
 }

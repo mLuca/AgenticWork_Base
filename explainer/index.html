@@ -531,6 +531,7 @@ verify:
     <div class="card reveal"><h4>Handy commands</h4>
 <pre class="code"><span class="k">just</span> herdr-start              <span class="c"># CLIs from .agenticwork.json</span>
 <span class="k">just</span> herdr-start claude codex   <span class="c"># worker=claude, reviewer=codex</span>
+<span class="k">just</span> herdr-add-worker         <span class="c"># one more Worker pane (worker-2, …)</span>
 herdr                           <span class="c"># attach (detach: ctrl+b q)</span>
 <span class="k">just</span> herdr-status             <span class="c"># integrations + pane list</span>
 <span class="k">just</span> herdr-stop               <span class="c"># stop the background server</span></pre>
@@ -631,7 +632,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
     <h3 class="reveal">4.3 · Going parallel, and when things go wrong</h3>
     <div class="grid g2">
       <div class="card reveal"><h4>Parallel Workers (optional)</h4>
-        <p>One <b>Captain</b> (you or a captain pane) runs <code>just cleanup-merged</code> and <code>just pick</code> and gives each Worker one task id. <code>pick</code> skips tasks that touch the same files as a task in flight, and stops at <b><code>pr.max_open</code> open agent PRs</b> (2 by default). Every Worker has its own worktree and pane; keep <b>one</b> Reviewer pane working through <code>in-review</code> tasks. Handoffs carry the right <code>worktree=</code> path, so the Reviewer always edits the correct Worker’s task state.</p>
+        <p>One <b>Captain</b> (you or a captain pane) runs <code>just cleanup-merged</code> and <code>just pick</code> and gives each Worker one task id. <code>pick</code> skips tasks that touch the same files as a task in flight, and stops at <b><code>pr.max_open</code> open agent PRs</b> (2 by default). Every Worker has its own worktree and pane (<code>just herdr-add-worker</code> adds one to the running workspace); keep <b>one</b> Reviewer pane working through <code>in-review</code> tasks. Handoffs carry the right <code>worktree=</code> path, so the Reviewer always edits the correct Worker’s task state.</p>
         <p class="muted" style="margin:0">Create and clean up worktrees only <i>inside</i> the container: git records container-absolute paths that your host cannot resolve, so a <code>git worktree prune</code> on the host would drop them all.</p></div>
       <div class="tablewrap reveal"><table>
         <thead><tr><th>Symptom</th><th>Usual cause → fix</th></tr></thead>
@@ -723,6 +724,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
         <tr><td><code>just cleanup-merged</code></td><td>Remove worktrees and branches of merged PRs (container only)</td></tr>
         <tr><td><code>just setup-github [--dry-run]</code></td><td>You, on the host: apply the rulesets, then create the agents’ token</td></tr>
         <tr><td><code>just herdr-start [worker] [reviewer]</code></td><td>Create the three-pane workspace (worker, reviewer, monitor)</td></tr>
+        <tr><td><code>just herdr-add-worker [cli]</code></td><td>Add a Worker pane (<code>worker-2</code>, …) to the running workspace</td></tr>
         <tr><td><code>just herdr-stop | herdr-status</code></td><td>Stop the Herdr server / show integrations and panes</td></tr>
         <tr><td><code>./scripts/build-base-image.sh [VER] [--force]</code></td><td>Build <code>agentic-work-base:&lt;VER&gt;</code> + <code>:latest</code> (PowerShell: <code>.\scripts\build-base-image.ps1 [-Version] [-Force] [-NoCache]</code>)</td></tr>
       </tbody></table></div>

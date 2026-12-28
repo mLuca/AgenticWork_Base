@@ -20,7 +20,7 @@ Every pane launched inside Herdr inherits:
 * `$HERDR_SOCKET_PATH` (local Herdr socket)
 
 Panes started via `just herdr-start` also inherit peer pane IDs, standard labels, and the checkout paths:
-* `$WORKER_PANE_ID` (pane labeled `worker`)
+* `$WORKER_PANE_ID` (the pane labeled `worker`; in a pane added by `just herdr-add-worker`, that pane itself). In the Reviewer's pane it is always the first Worker
 * `$REVIEWER_PANE_ID` (pane labeled `reviewer`)
 * `$MONITOR_PANE_ID` (pane labeled `monitor`)
 * `$WORKER_REPO_ROOT` (the main checkout; Workers work in `.worktrees/task-<id>` below it)
@@ -37,12 +37,11 @@ herdr pane list | jq -r '.result.panes[] | select(.label=="reviewer") | .pane_id
 # 1. Discover panes and their IDs/labels/agent states
 herdr pane list
 
-# 2. Split and label a new pane in the current workspace
-herdr pane split "$HERDR_PANE_ID" --direction right --no-focus
-herdr pane rename <pane_id> "worker-2"
+# 2. Add another Worker pane to the running workspace (labels it, sets the peer variables, applies the guards)
+just herdr-add-worker [<cli>]
 
 # 3. Run a shell command in a pane (submits with Enter)
-herdr pane run <pane_id> "cd /workspaces/project && claude --dangerously-skip-permissions"
+herdr pane run <pane_id> "<command>"
 
 # 4. Wait until the peer agent is ready, then submit a prompt (handles bracketed paste + Enter)
 herdr agent wait "${REVIEWER_PANE_ID}" --until idle --until done --timeout 300000
@@ -79,8 +78,11 @@ herdr agent wait "${REVIEWER_PANE_ID}" --until idle --until done --timeout 30000
 herdr agent prompt "${REVIEWER_PANE_ID}" "${envelope}"
 
 reply="$(WORKER_TREE=<worktree> just verdict <id> <kind> <round> "<summary>")"   # Reviewer
-herdr agent prompt "${WORKER_PANE_ID}" "${reply}"
+herdr agent wait <worker_pane_id> --until idle --until done --timeout 300000   # the pane ID named in the handoff
+herdr agent prompt <worker_pane_id> "${reply}"
 ```
+The Reviewer always replies to the pane ID at the end of the `[HANDOFF:REVIEW]` envelope: several Workers can share one Reviewer, and `$WORKER_PANE_ID` means only the first. Use `$WORKER_PANE_ID` only for a handoff that names no pane.
+
 The formats below are what the recipes print.
 
 ### Worker → Reviewer
@@ -129,6 +131,6 @@ One **Captain** (the human or a dedicated captain pane) is the single dispatcher
 
 ## Panes for Several Workers
 
-1. Spawn one Herdr pane per Worker and start its CLI (`agy`, `claude`, or `codex`) in the main checkout; the Worker changes to its worktree after `just start-task`.
+1. Add each further Worker with **`just herdr-add-worker [<cli>]`**, from any terminal in the container. It splits a pane `worker-2`, `worker-3`, … off the `worker` pane, starts the CLI in the main checkout with the right peer variables, and prints a prompt to send with a task ID from the Captain. It stops without creating a pane if the workspace, the `worker` or `reviewer` pane, or the Reviewer's agent is missing. The Worker changes to its worktree after `just start-task`.
 2. Keep **one dedicated Reviewer pane** (ideally using a different CLI/model than the Workers) processing `in-review` tasks sequentially in fresh context; it reads each Worker's tree path from the handoff.
 3. Check `herdr pane list` to monitor `working` / `idle` / `blocked` states before sending new messages to a pane—do not interrupt a pane while its state is `working`.

@@ -22,6 +22,11 @@
 # Usage:
 #   bash ./scripts/herdr-start.sh [<worker> [<reviewer>]]
 #   WORKER_AGENT=agy REVIEWER_AGENT=claude bash ./scripts/herdr-start.sh
+#   bash ./scripts/herdr-start.sh --add-worker [<worker>]
+#
+# --add-worker (`just herdr-add-worker`) adds a pane `worker-<n>` to the workspace that is already
+# running. It has the same guards, but starts no server and never touches the Reviewer's clone, where a
+# review may be under way. The panes are found by label, so it works from any terminal in the container.
 #
 # Each pane's CLI is the first non-empty one of: the argument, WORKER_AGENT/REVIEWER_AGENT, and
 # agents.worker/agents.reviewer of .agenticwork.json on main or its built-in default (ADR-0014).
@@ -34,7 +39,23 @@ if [ "${AGENTIC_WORK_CONTAINER:-}" != "1" ]; then
   exit 1
 fi
 
+ADD_WORKER=0
+if [ "${1:-}" = --add-worker ]; then
+  ADD_WORKER=1
+  shift
+  if [ "$#" -gt 1 ]; then
+    echo "ERROR: Usage: herdr-start.sh --add-worker [<worker>]" >&2
+    exit 1
+  fi
+fi
+
+# The project is the main checkout, also when this script is called from a task worktree. Outside a git
+# checkout it is the script's folder.
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GIT_COMMON="$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+if [ "${GIT_COMMON##*/}" = .git ]; then
+  REPO_ROOT="${GIT_COMMON%/.git}"
+fi
 PROJECT_NAME="$(basename "${REPO_ROOT}")"
 
 # agent_for <key> <argument> <environment value>: the CLI for a pane. The config is read only if it's needed.
@@ -47,7 +68,9 @@ agent_for() {
 }
 
 WORKER_AGENT="$(agent_for agents.worker "${1:-}" "${WORKER_AGENT:-}")"
-REVIEWER_AGENT="$(agent_for agents.reviewer "${2:-}" "${REVIEWER_AGENT:-}")"
+if [ "${ADD_WORKER}" -eq 0 ]; then
+  REVIEWER_AGENT="$(agent_for agents.reviewer "${2:-}" "${REVIEWER_AGENT:-}")"
+fi
 
 if ! command -v herdr >/dev/null 2>&1; then
   echo "ERROR: 'herdr' is not installed in PATH. Run this inside the devcontainer." >&2
@@ -74,7 +97,9 @@ agent_cmd() {
 }
 
 WORKER_CMD="$(agent_cmd "${WORKER_AGENT}")"
-REVIEWER_CMD="$(agent_cmd "${REVIEWER_AGENT}")"
+if [ "${ADD_WORKER}" -eq 0 ]; then
+  REVIEWER_CMD="$(agent_cmd "${REVIEWER_AGENT}")"
+fi
 
 # --- Host credential forwarding guard (ADR-0010) -------------------------------------------
 # VS Code Dev Containers configures a git credential helper that forwards requests over IPC to
@@ -145,25 +170,31 @@ credential_forwarding_selftest
 # `--no-local` copies objects through the regular Git transport instead of hardlinking/copying
 # the bind-mounted object store directly, which fails with "dubious ownership" on Docker
 # Desktop bind mounts.
-REVIEW_CLONE="${REVIEW_CLONE:-/tmp/herdr-review/${PROJECT_NAME}}"
-REVIEWER_CWD="${REPO_ROOT}"
-if [ -e "${REPO_ROOT}/.git" ] && git -C "${REPO_ROOT}" rev-parse --verify HEAD >/dev/null 2>&1; then
-  if [ -d "${REVIEW_CLONE}/.git" ]; then
-    git -C "${REVIEW_CLONE}" fetch --prune -q origin
+prepare_reviewer_clone() {
+  REVIEW_CLONE="${REVIEW_CLONE:-/tmp/herdr-review/${PROJECT_NAME}}"
+  REVIEWER_CWD="${REPO_ROOT}"
+  if [ -e "${REPO_ROOT}/.git" ] && git -C "${REPO_ROOT}" rev-parse --verify HEAD >/dev/null 2>&1; then
+    if [ -d "${REVIEW_CLONE}/.git" ]; then
+      git -C "${REVIEW_CLONE}" fetch --prune -q origin
+    else
+      echo "==> Creating container-local Reviewer clone at ${REVIEW_CLONE}..."
+      mkdir -p "$(dirname "${REVIEW_CLONE}")"
+      git clone -q --no-local "${REPO_ROOT}" "${REVIEW_CLONE}"
+    fi
+    # .claude/skills is gitignored, so a fresh clone needs its own link
+    if [ -d "${REVIEW_CLONE}/.agents/skills" ]; then
+      mkdir -p "${REVIEW_CLONE}/.claude"
+      ln -sfn "../.agents/skills" "${REVIEW_CLONE}/.claude/skills"
+    fi
+    REVIEWER_CWD="${REVIEW_CLONE}"
   else
-    echo "==> Creating container-local Reviewer clone at ${REVIEW_CLONE}..."
-    mkdir -p "$(dirname "${REVIEW_CLONE}")"
-    git clone -q --no-local "${REPO_ROOT}" "${REVIEW_CLONE}"
+    echo "WARNING: ${REPO_ROOT} has no commits yet; the Reviewer will share the Worker's working tree." >&2
+    echo "         Commit once and re-run to get an isolated Reviewer clone." >&2
   fi
-  # .claude/skills is gitignored, so a fresh clone needs its own link
-  if [ -d "${REVIEW_CLONE}/.agents/skills" ]; then
-    mkdir -p "${REVIEW_CLONE}/.claude"
-    ln -sfn "../.agents/skills" "${REVIEW_CLONE}/.claude/skills"
-  fi
-  REVIEWER_CWD="${REVIEW_CLONE}"
-else
-  echo "WARNING: ${REPO_ROOT} has no commits yet; the Reviewer will share the Worker's working tree." >&2
-  echo "         Commit once and re-run to get an isolated Reviewer clone." >&2
+}
+
+if [ "${ADD_WORKER}" -eq 0 ]; then
+  prepare_reviewer_clone
 fi
 
 # Ensure the persistent Herdr server is running before issuing socket API calls.
@@ -190,6 +221,10 @@ if herdr workspace list >/dev/null 2>&1; then
       exit 1
     fi
   done
+elif [ "${ADD_WORKER}" -eq 1 ]; then
+  echo "ERROR: No Herdr server is running, so there is no workspace to add a Worker to." >&2
+  echo "       Run 'just herdr-start' first." >&2
+  exit 1
 else
   echo "==> Starting headless Herdr server (VS Code IPC and credential-forwarding variables removed)..."
   nohup env "${SANITIZE_ENV_ARGS[@]}" herdr server >/dev/null 2>&1 &
@@ -205,7 +240,7 @@ else
   fi
 fi
 
-# Refuse to spawn a duplicate set of agents if this project's workspace already exists.
+# Look up this project's workspace.
 # Fail closed: an unreadable workspace list must not be mistaken for "no such workspace".
 WORKSPACES_JSON="$(herdr workspace list)"
 if ! EXISTING_WS="$(printf '%s\n' "${WORKSPACES_JSON}" | jq -er --arg label "${PROJECT_NAME}" \
@@ -213,6 +248,111 @@ if ! EXISTING_WS="$(printf '%s\n' "${WORKSPACES_JSON}" | jq -er --arg label "${P
   echo "ERROR: Could not parse 'herdr workspace list' output; refusing to continue." >&2
   exit 1
 fi
+
+# Shell prefix for a pane whose Worker is <pane>: strips the forwarding variables, then exports the
+# peers. Needs REVIEWER_PANE, SHELL_PANE and REVIEWER_CWD.
+peer_env() {
+  printf '%s' "${PANE_SANITIZE}; export WORKER_PANE_ID='$1' REVIEWER_PANE_ID='${REVIEWER_PANE}' MONITOR_PANE_ID='${SHELL_PANE}' WORKER_REPO_ROOT='${REPO_ROOT}' REVIEW_CLONE='${REVIEWER_CWD}'"
+}
+
+# --- Another Worker in the running workspace (--add-worker) ----------------------------------
+
+# Set PANES to the panes of workspace <id>, as a JSON array.
+load_panes() {
+  local json
+  if ! json="$(herdr pane list)" \
+    || ! PANES="$(jq -ce --arg ws "$1" '[.result.panes[] | select(.workspace_id == $ws)]' <<<"${json}" 2>/dev/null)"; then
+    echo "ERROR: Could not read the panes from 'herdr pane list'; no Worker was added." >&2
+    exit 1
+  fi
+}
+
+# Print <field> of the one pane labeled <label>.
+pane_field() {
+  local value
+  if ! value="$(jq -er --arg label "$1" --arg field "$2" \
+    '[.[] | select(.label == $label)] | if length == 1 then .[0][$field] else null end' <<<"${PANES}")"; then
+    echo "ERROR: The workspace '${PROJECT_NAME}' needs exactly one pane labeled '$1' with a $2 (see 'herdr pane list')." >&2
+    echo "       Rename the panes, or close the workspace and run 'just herdr-start'." >&2
+    exit 1
+  fi
+  printf '%s\n' "${value}"
+}
+
+close_new_pane() {
+  if herdr pane close "${NEW_PANE}" >/dev/null; then
+    echo "ERROR: The new Worker could not be started; its pane ${NEW_PANE} was closed again." >&2
+  else
+    echo "ERROR: The new Worker could not be started. Close its pane: herdr pane close ${NEW_PANE}" >&2
+  fi
+}
+
+add_worker() {
+  local ws="$1" worker worker_cwd number label json
+  case "${ws}" in
+    "")
+      echo "ERROR: There is no Herdr workspace labeled '${PROJECT_NAME}'. Run 'just herdr-start' first." >&2
+      exit 1 ;;
+    *" "*)
+      echo "ERROR: Several Herdr workspaces are labeled '${PROJECT_NAME}' (${ws}). Close all but one" >&2
+      echo "       with 'herdr workspace close <id>'." >&2
+      exit 1 ;;
+  esac
+
+  load_panes "${ws}"
+  worker="$(pane_field worker pane_id)"
+  worker_cwd="$(pane_field worker cwd)"
+  REVIEWER_PANE="$(pane_field reviewer pane_id)"
+  # Where the Reviewer really works: herdr-start may have used another path than the default.
+  REVIEWER_CWD="$(pane_field reviewer cwd)"
+  # The clone's folder is named like the project, so its own copy of this script finds this workspace.
+  # (Without commits, herdr-start puts both agents into the project folder.)
+  if [ "${REPO_ROOT}" = "${REVIEWER_CWD}" ] && [ "${REPO_ROOT}" != "${worker_cwd}" ]; then
+    echo "ERROR: ${REPO_ROOT} is the Reviewer's clone. Run this in the project's own checkout." >&2
+    exit 1
+  fi
+  # Empty if the human closed that pane.
+  SHELL_PANE="$(jq -r '[.[] | select(.label == "monitor") | .pane_id] | if length == 1 then .[0] else "" end' <<<"${PANES}")"
+
+  # Herdr restores a saved workspace with its panes and labels, but without the agents. Right after
+  # herdr-start it needs a moment to recognise them.
+  for _ in $(seq 1 10); do
+    [ -z "$(jq -r '.[] | select(.label == "reviewer") | .agent // empty' <<<"${PANES}")" ] || break
+    sleep 0.5
+    load_panes "${ws}"
+  done
+  if [ -z "$(jq -r '.[] | select(.label == "reviewer") | .agent // empty' <<<"${PANES}")" ]; then
+    echo "ERROR: No agent runs in the 'reviewer' pane (${REVIEWER_PANE}), so nobody would review the new Worker's tasks." >&2
+    echo "       If 'just herdr-start' has only just run, wait a moment and try again. Otherwise close the" >&2
+    echo "       workspace with 'herdr workspace close ${ws}' and run 'just herdr-start'." >&2
+    exit 1
+  fi
+
+  number="$(jq -r '[.[].label // empty] as $labels | first(range(2; 1000) | select("worker-\(.)" | IN($labels[]) | not))' <<<"${PANES}")"
+  label="worker-${number}"
+
+  json="$(herdr pane split "${worker}" --direction down --cwd "${REPO_ROOT}" --no-focus)"
+  NEW_PANE="$(jq -er '.result.pane.pane_id' <<<"${json}")"
+  trap close_new_pane EXIT
+  herdr pane rename "${NEW_PANE}" "${label}" >/dev/null
+  herdr pane run "${NEW_PANE}" "$(peer_env "${NEW_PANE}") && echo '=== WORKER ${number} (${WORKER_AGENT}) | Pane ${NEW_PANE} | Reviewer=${REVIEWER_PANE} ===' && ${WORKER_CMD}"
+  trap - EXIT
+
+  echo ""
+  echo "Added to the Herdr workspace '${PROJECT_NAME}':"
+  printf "  %-8s (%-6s): pane %s  [%s]\n" "${label}" "${WORKER_AGENT}" "${NEW_PANE}" "${REPO_ROOT}"
+  echo ""
+  echo "Paste this prompt into it, with a task ID from the Captain ('just pick' in the main checkout):"
+  echo ""
+  echo "  Run work-task on task <id>. You are one of several Workers: the Captain assigns every task ID, so don't run 'just pick' yourself."
+}
+
+if [ "${ADD_WORKER}" -eq 1 ]; then
+  add_worker "${EXISTING_WS}"
+  exit 0
+fi
+
+# Refuse to spawn a duplicate set of agents if this project's workspace already exists.
 if [ -n "${EXISTING_WS}" ]; then
   echo "ERROR: A Herdr workspace labeled '${PROJECT_NAME}' already exists (${EXISTING_WS})." >&2
   echo "       Attach to it by running 'herdr', or close it first with" >&2
@@ -236,7 +376,7 @@ herdr pane rename "${WORKER_PANE}" "worker" >/dev/null
 herdr pane rename "${REVIEWER_PANE}" "reviewer" >/dev/null
 herdr pane rename "${SHELL_PANE}" "monitor" >/dev/null
 
-PEER_ENV="${PANE_SANITIZE}; export WORKER_PANE_ID='${WORKER_PANE}' REVIEWER_PANE_ID='${REVIEWER_PANE}' MONITOR_PANE_ID='${SHELL_PANE}' WORKER_REPO_ROOT='${REPO_ROOT}' REVIEW_CLONE='${REVIEWER_CWD}'"
+PEER_ENV="$(peer_env "${WORKER_PANE}")"
 
 herdr pane run "${WORKER_PANE}" "${PEER_ENV} && echo '=== WORKER (${WORKER_AGENT}) | Pane ${WORKER_PANE} | Reviewer=${REVIEWER_PANE} ===' && ${WORKER_CMD}"
 herdr pane run "${REVIEWER_PANE}" "${PEER_ENV} && echo '=== REVIEWER (${REVIEWER_AGENT}) | Pane ${REVIEWER_PANE} | Worker=${WORKER_PANE} | CWD=${REVIEWER_CWD} ===' && ${REVIEWER_CMD}"
