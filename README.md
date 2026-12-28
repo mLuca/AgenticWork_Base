@@ -54,6 +54,13 @@ This builds `agentic-work-base:<version>` (the version in [base-image/VERSION](.
 
 Each base-image release is tagged in this repository as `base-image/vX.Y.Z` (the `base-image/VERSION` it built, [ADR-0007](./docs/adr/0007-template-project-split-and-init.md)). On a new machine, check out the tag a project pins (`git checkout base-image/v<BASE_IMAGE_TAG>`) and run the build script once before opening that project's DevContainer.
 
+**Releasing a base image (maintainers):** after a PR that raises `base-image/VERSION` is merged and its `Build and verify agentic-work-base` check is green on `main`, run this on the **host** with your own `gh` login (on Windows in Git Bash):
+```bash
+bash scripts/template/release-base-image.sh --dry-run   # runs every check and prints the plan
+bash scripts/template/release-base-image.sh
+```
+It builds the image from the merge commit that raised the version, in a temporary clone, so your branch and uncommitted changes don't matter. It checks the image's labels, asks you to type the tag name, and only then pushes `base-image/vX.Y.Z`. A pushed tag is permanent, because the ruleset blocks moving or deleting it. If the version already exists locally with other labels, the script stops; `--force` rebuilds it. To build an image without releasing it, use the build script above.
+
 Releases of the template itself are tagged `vX.Y.Z`, a separate namespace from `base-image/vX.Y.Z`: a release names the whole template (recipes, skills, docs, rulesets), and its `BASE_IMAGE_TAG` names the image it expects. Release tags mark tested snapshots of the template; GitHub's `--template` (step 2 below) always copies the current `main`. Both tag namespaces are protected against updates and deletion by template-only rulesets (`just setup-github`).
 
 `.devcontainer/Dockerfile` pins `ARG BASE_IMAGE=agentic-work-base` and `ARG BASE_IMAGE_TAG=<version>`; fresh clones build on any day because the tag comes from `base-image/VERSION`, not from the build date.
