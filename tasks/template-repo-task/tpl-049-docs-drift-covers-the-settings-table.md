@@ -1,19 +1,20 @@
 ---
 id: "tpl-049"
 title: "just check-docs-drift compares README's settings table with the reader"
-status: in-review
+status: completed
 priority: low
 dependencies: ["tpl-038", "tpl-042"]
 touches:
   - "template.just"
   - "tests/docs-drift.bats"
   - "README.md"
-tags: ["template-maintenance", "project-config", "docs"]
+tags: ["template-maintenance", "project-config", "docs", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/docs-drift.bats"
+completed_at: 2026-12-28
 ---
 
 # Docs Drift Check for the Settings Table
