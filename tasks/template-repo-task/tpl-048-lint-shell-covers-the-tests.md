@@ -1,13 +1,14 @@
 ---
 id: "tpl-048"
 title: "just lint-shell also checks *.bats and *.bash files"
-status: in-progress
+status: in-review
 priority: low
 dependencies: []
 touches:
   - "justfile"
   - "tests/lint-shell.bats"
   - "tests/agent-github.bats"
+  - "tests/herdr-start.bats"
   - "tests/render-guards.bats"
   - "tests/setup-github.bats"
   - "tests/task-workflow.bats"
