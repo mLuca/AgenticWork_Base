@@ -1,0 +1,86 @@
+{
+  "notes": [
+    "Single source of the agents' deny rules (ADR-0013 Decision 1). scripts/render-guards.sh renders it per CLI; tests/render-guards.bats fails when a committed file differs or a CLI misses a rule. These rules are a convenience, not a security boundary: every CLI matches a command by its leading words, so other spellings pass.",
+    "scope: 'container' rules go to the image's rule files. 'host' rules go to .claude/settings.json, which also applies to a session on the host, where the human may ask for a git push or a gh command (AGENTS.md section 6).",
+    "commands: lists of words; a rule matches a command that starts with them. A last word ending in '*' also matches longer words; only Claude Code can express that. files: names matched in every directory, with '*' as a wildcard only Claude Code can express.",
+    "not_expressible: per CLI, why its format can't express the rule. The renderer stops on a rule that a CLI can't express and that has no reason here. known_gaps: what a rendered rule still lets through.",
+    "Copilot CLI isn't installed, so it has no renderer. It is added together with the CLI (spec 0002, Decision D3)."
+  ],
+  "rules": [
+    {
+      "id": "gh",
+      "scope": ["container"],
+      "why": "In the container only the just recipes talk to GitHub (AGENTS.md section 6). Use just publish, just pr-status or just reopen.",
+      "commands": [["gh"]]
+    },
+    {
+      "id": "git-push",
+      "scope": ["container"],
+      "why": "In the container only the just recipes push (AGENTS.md section 6). Use just publish.",
+      "commands": [["git", "push"]]
+    },
+    {
+      "id": "github-api",
+      "scope": ["container"],
+      "why": "curl or wget to api.github.com: only the just recipes talk to GitHub (AGENTS.md section 6).",
+      "not_expressible": {
+        "claude": "The URL can stand anywhere in the command, and a wildcard over the arguments misses variables, redirects and config files. Denying curl and wget altogether would block normal work.",
+        "codex": "Rules match leading words only, and the URL can stand anywhere in the command. Denying curl and wget altogether would block normal work.",
+        "agy": "Rules match leading words only, and the URL can stand anywhere in the command. Denying curl and wget altogether would block normal work."
+      }
+    },
+    {
+      "id": "env-files",
+      "scope": ["container", "host"],
+      "why": ".env files hold secrets such as the agents' GitHub token. .env.example is meant to be read, so the usual names are listed instead of .env.*: no CLI can carve an exception out of a deny rule that reaches the main checkout from a worktree.",
+      "files": [".env", ".env.local", ".env.development", ".env.production", ".env.staging", ".env.test"],
+      "not_expressible": {
+        "codex": "Codex has no file rules outside its sandbox, and sandbox_mode = \"danger-full-access\" turns the sandbox off."
+      },
+      "known_gaps": {
+        "claude": "grep -r <text> <directory> still prints the lines of a denied file in that directory. So does any program that opens the file itself.",
+        "agy": "read_file covers agy's own file tool, and the added command rules cover only cat. Other programs, such as sed or grep, still read the file."
+      }
+    },
+    {
+      "id": "env-local-variants",
+      "scope": ["container", "host"],
+      "why": "The local override of any environment (.env.test.local, .env.production.local) holds secrets like .env does.",
+      "files": [".env.*.local"],
+      "not_expressible": {
+        "codex": "Codex has no file rules outside its sandbox, and sandbox_mode = \"danger-full-access\" turns the sandbox off.",
+        "agy": "read_file takes literal paths, without wildcards inside a name."
+      }
+    },
+    {
+      "id": "rm-rf-root",
+      "scope": ["container", "host"],
+      "why": "Deletes every file the user can write, including the mounted workspace.",
+      "commands": [["rm", "-rf", "/"]]
+    },
+    {
+      "id": "force-push",
+      "scope": ["host"],
+      "why": "Never force-push shared branches (AGENTS.md section 6). In the container, git-push covers it.",
+      "commands": [["git", "push", "--force*"], ["git", "push", "-f*"]]
+    },
+    {
+      "id": "push-main",
+      "scope": ["host"],
+      "why": "Changes reach main only through a PR (AGENTS.md section 6). In the container, git-push covers it.",
+      "commands": [["git", "push", "origin", "main*"], ["git", "push", "origin", "master*"]]
+    },
+    {
+      "id": "gh-repo-delete",
+      "scope": ["host"],
+      "why": "Agents never delete repositories (AGENTS.md section 6). In the container, gh covers it.",
+      "commands": [["gh", "repo", "delete*"]]
+    },
+    {
+      "id": "gh-pr-merge",
+      "scope": ["host"],
+      "why": "Only the human merges PRs (AGENTS.md section 6). In the container, gh covers it.",
+      "commands": [["gh", "pr", "merge*"]]
+    }
+  ]
+}

@@ -790,9 +790,10 @@ pr() { printf '{"url":"https://github.com/acme/widgets/pull/%s","isDraft":%s,"is
 @test "settings: .env files are denied to Claude Code, .env.example stays readable" {
     run jq -r '.permissions.deny[]' "${REPO_ROOT}/.claude/settings.json"
     [ "${status}" -eq 0 ]
-    for rule in 'Read(./.env)' 'Read(./.env.*)' 'Read(!.env.example)' 'Bash(cat .env*)'; do
-        grep -Fxq -- "${rule}" <<<"${output}" || fail "missing deny rule: ${rule}"
+    # `//` anchors the pattern at the filesystem root, so it also covers the main checkout's .env from a
+    # worktree. An exception can't reach such a pattern, so no rule may name or match .env.example.
+    grep -Fxq -- 'Read(//**/.env)' <<<"${output}" || fail "missing deny rule: Read(//**/.env)"
+    for rule in 'Read(//**/.env*)' 'Read(//**/.env.*)' 'Bash(cat .env*)'; do
+        ! grep -Fxq -- "${rule}" <<<"${output}" || fail "also denies .env.example: ${rule}"
     done
-    # A negation only carves out of the rules before it.
-    [ "$(grep -Fxn 'Read(!.env.example)' <<<"${output}" | cut -d: -f1)" -gt "$(grep -Fxn 'Read(./.env.*)' <<<"${output}" | cut -d: -f1)" ]
 }
