@@ -50,12 +50,14 @@ check-explainer-drift:
     exit "${status}"
 
 # The ADR index, the ADR statuses and the ADR range in README.md must match docs/adr/, and an ADR must
-# not stay Proposed once a task or spec named in its status line has moved on (tpl-042).
+# not stay Proposed once a task or spec named in its status line has moved on (tpl-042). The settings
+# table in README.md must match the rules in scripts/agent-config.sh (tpl-049).
 check-docs-drift:
     #!/usr/bin/env bash
     set -euo pipefail
     index=docs/adr/README.md
-    for f in "${index}" README.md; do
+    reader=scripts/agent-config.sh
+    for f in "${index}" README.md "${reader}"; do
         [ -f "${f}" ] || { echo "ERROR: ${f} not found." >&2; exit 1; }
     done
     status=0
@@ -113,7 +115,48 @@ check-docs-drift:
         [ -z "${range}" ] || [ "${range##*-}" = "${newest}" ] \
             || error "README.md:${range%%:*}: the ADR range ends at ADR-${range##*-}, but the newest ADR is ADR-${newest}: update the range."
     done <<< "${ranges}"
-    [ "${status}" -eq 0 ] && echo "==> ADR index, statuses and the README range match docs/adr/ (newest: ADR-${newest})."
+    # Rows of the first table under the heading, each with its line number in front: "131| `version` | ...".
+    heading="## Project Settings"
+    table="$(awk -v heading="${heading}" '
+        /^## / { inside = (index($0, heading) == 1) }
+        inside && /^\|/ { if (++n > 2) print NR $0; next }
+        n { exit }' README.md)"
+    if [ -z "${table}" ]; then
+        error "README.md has no settings table under '${heading}': restore it, or correct the heading in template.just."
+    else
+        # Values of the other types are described in words, so only their defaults are compared.
+        problems="$(. "${reader}" && jq -Rnr --arg reader "${reader}" --arg heading "${heading}" "${_AGC_JQ}"'
+            def quoted: "\u0027\(.)\u0027";
+            def expected_values:
+              if .type == "choice" then .choices | join(", ")
+              elif .type != "integer" then null
+              elif .min == .max then "\(.min)"
+              else "\(.min) to \(.max)" end;
+            def differs($row; $name; $actual; $expected):
+              "README.md:\($row.line): \($row.key | quoted) has the \($name) \($actual | quoted), but \($reader) says \($expected | quoted): correct the row.";
+            [rules[] | {key: (.path | join(".")), values: expected_values, default: (.default | if type == "string" then . else tojson end)}] as $keys
+            | [inputs | [splits("(?<!\\\\)\\|") | gsub("`"; "") | gsub("^\\s+|\\s+$"; "")]
+                | {line: .[0], key: .[1], values: .[2], default: .[3]}]
+            # "the same" stands for the values of the row above.
+            | reduce .[] as $row ([]; . + [$row + if $row.values == "the same" and . != [] then {values: .[-1].values} else {} end]) as $rows
+            | ($keys[] | . as $key | [$rows[] | select(.key == $key.key)]
+                | if length == 0 then
+                    "README.md has no row for \($key.key | quoted) under \($heading | quoted), but \($reader) has the key: add one with "
+                    + if $key.values then "the values \($key.values | quoted) and " else "" end + "the default \($key.default | quoted)."
+                  elif length > 1 then
+                    "README.md lists \($key.key | quoted) \(length) times (lines \(map(.line) | join(", "))): keep one row."
+                  else .[0]
+                    | (select($key.values and .values != $key.values) | differs(.; "values"; .values; $key.values)),
+                      (select(.default != $key.default) | differs(.; "default"; .default; $key.default))
+                  end),
+              ($rows[] | select(.key as $key | any($keys[]; .key == $key) | not)
+                | "README.md:\(.line): the settings table has a row for \(.key | quoted), but \($reader) has no such key: remove or correct the row.")
+        ' <<< "${table}")" || error "could not compare the settings table in README.md with the rules in ${reader}."
+        while IFS= read -r problem; do
+            [ -z "${problem}" ] || error "${problem}"
+        done <<< "${problems}"
+    fi
+    [ "${status}" -eq 0 ] && echo "==> ADR index, statuses and the README range match docs/adr/ (newest: ADR-${newest}), and the settings table matches ${reader}."
     exit "${status}"
 
 # Run the bats suite for the template's scripts and guardrails (tests/ is removed by init-project)
