@@ -51,7 +51,8 @@ leftovers() {
     done
     for path in justfile AGENTS.md CLAUDE.md .devcontainer/Dockerfile .github/workflows/ci.yml \
         .github/rulesets/main.json docs/specs/0000-template.md docs/specs/README.md scripts/setup-github.sh \
-        .githooks/pre-push scripts/task-workflow.sh scripts/herdr-start.sh scripts/validate-jsonc.js \
+        .githooks/pre-push scripts/task-workflow.sh scripts/herdr-start.sh scripts/herdr-stop.sh \
+        scripts/validate-jsonc.js \
         .agenticwork.json scripts/agent-config.sh \
         tasks/001-configure-project-toolchain.md tasks/README.md docs/adr; do
         [ -e "${path}" ] || fail "missing after init-project: ${path}"

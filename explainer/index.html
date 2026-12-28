@@ -534,7 +534,8 @@ verify:
 <span class="k">just</span> herdr-add-worker         <span class="c"># one more Worker pane (worker-2, …)</span>
 herdr                           <span class="c"># attach (detach: ctrl+b q)</span>
 <span class="k">just</span> herdr-status             <span class="c"># integrations + pane list</span>
-<span class="k">just</span> herdr-stop               <span class="c"># stop the background server</span></pre>
+<span class="k">just</span> herdr-stop               <span class="c"># close the workspace, stop the server</span></pre>
+      <p class="muted"><code>herdr-stop</code> ends the agents’ conversations, so don’t run it while an agent is in the middle of a task. Code, task state and worklogs stay in the worktrees.</p>
       <p class="muted" style="margin:0">Any pair of <code>agy</code>, <code>claude</code>, <code>codex</code> works. A different model for the Reviewer is recommended: fresh eyes.</p></div>
   </div>
   <h4 style="margin-top:18px" class="reveal">The four handoff messages, and what the Worker sees after publishing</h4>
@@ -646,6 +647,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
           <tr><td><code>just pick</code> exits 2</td><td><code>pr.max_open</code> agent PRs (2 by default) wait for your merge, or only tasks for you are left → it prints which</td></tr>
           <tr><td>CI is red or the PR conflicts</td><td>The Worker runs <code>just reopen</code> and fixes it in the next review round</td></tr>
           <tr><td><code>herdr-start.sh</code> refuses to run</td><td>Not inside the container (<code>AGENTIC_WORK_CONTAINER</code> unset)</td></tr>
+          <tr><td><code>herdr-add-worker</code>: the Reviewer “was not started by <code>just herdr-start</code>”</td><td>Herdr restored the workspace after a restart and resumed its agents without their setup → <code>just herdr-stop</code>, then <code>just herdr-start</code>, in a terminal outside Herdr. If other projects use the same server: <code>herdr workspace close &lt;id&gt;</code> instead of <code>herdr-stop</code></td></tr>
           <tr><td>Task <code>blocked</code> after round 3</td><td>Deadlock summary is in the worklog → you decide: change the spec, split the task, or overrule</td></tr>
         </tbody></table></div>
     </div>
@@ -666,7 +668,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
     <thead><tr><th>Paths</th><th>Owner</th><th>How it changes</th></tr></thead>
     <tbody>
       <tr><td><code>base-image/</code>, <code>scripts/build-base-image.*</code>, <code>template.just</code>, <code>tests/</code>, <code>explainer/</code>, <code>.github/workflows/template-ci.yml</code>, <code>.github/workflows/base-image.yml</code>, <code>.github/rulesets/template-*.json</code></td><td><span class="chip t-host">Template only</span></td><td><code>just init-project</code> deletes them from a new project (ADR-0007). Each machine builds the shared image from a template checkout of the release tag <code>base-image/vX.Y.Z</code>.</td></tr>
-      <tr><td><code>.agents/skills/</code>, <code>.githooks/</code>, <code>scripts/herdr-start.sh</code>, <code>scripts/task-workflow.sh</code>, <code>scripts/agent-*.sh</code>, <code>scripts/setup-github.sh</code>, <code>.github/dependabot.yml</code> (rewritten to Actions-only by <code>init-project</code>)</td><td><span class="chip t-host">Template</span></td><td>Improve in the template, then sync into projects <b>manually</b> (flow D below). Customise in a project only knowingly.</td></tr>
+      <tr><td><code>.agents/skills/</code>, <code>.githooks/</code>, <code>scripts/herdr-start.sh</code>, <code>scripts/herdr-stop.sh</code>, <code>scripts/task-workflow.sh</code>, <code>scripts/agent-*.sh</code>, <code>scripts/setup-github.sh</code>, <code>.github/dependabot.yml</code> (rewritten to Actions-only by <code>init-project</code>)</td><td><span class="chip t-host">Template</span></td><td>Improve in the template, then sync into projects <b>manually</b> (flow D below). Customise in a project only knowingly.</td></tr>
       <tr><td><code>.devcontainer/</code>, <code>justfile</code>, <code>.github/workflows/ci.yml</code>, <code>.github/rulesets/main.json</code></td><td><span class="chip t-ctr">Shared</span></td><td>The project adds its toolchain, real checks and the <code>project-checks</code> job; workflow recipes (<code>herdr-*</code>, the task and PR recipes) still come from the template.</td></tr>
       <tr><td><code>AGENTS.md</code> overview, <code>docs/architecture.md</code>, <code>docs/specs/</code>, project ADRs, <code>tasks/</code></td><td><span class="chip t-human">Project</span></td><td>Written and owned by the project. Never overwrite them from the template.</td></tr>
     </tbody></table></div>
@@ -725,7 +727,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
         <tr><td><code>just setup-github [--dry-run]</code></td><td>You, on the host: apply the rulesets, then create the agents’ token</td></tr>
         <tr><td><code>just herdr-start [worker] [reviewer]</code></td><td>Create the three-pane workspace (worker, reviewer, monitor)</td></tr>
         <tr><td><code>just herdr-add-worker [cli]</code></td><td>Add a Worker pane (<code>worker-2</code>, …) to the running workspace</td></tr>
-        <tr><td><code>just herdr-stop | herdr-status</code></td><td>Stop the Herdr server / show integrations and panes</td></tr>
+        <tr><td><code>just herdr-stop | herdr-status</code></td><td>Close this project’s workspace and stop the Herdr server (ends the agents’ conversations) / show integrations and panes</td></tr>
         <tr><td><code>./scripts/build-base-image.sh [VER] [--force]</code></td><td>Build <code>agentic-work-base:&lt;VER&gt;</code> + <code>:latest</code> (PowerShell: <code>.\scripts\build-base-image.ps1 [-Version] [-Force] [-NoCache]</code>)</td></tr>
       </tbody></table></div>
     <div class="tablewrap reveal"><table>
@@ -1052,7 +1054,7 @@ DIAGRAMS.repo={id:'repo',label:'What is inside the template repository',title:'T
   N('agentsmd','repo',{c:1,r:0},'AGENTS.md','the one rulebook','Single source of truth for all agents: project overview, repo map, workflow, `taskmd` conventions and hard guardrails.',{icon:'📜',files:['AGENTS.md']}),
   N('skills','skill',{c:2,r:0},'.agents/skills/','5 repo skills','Runbooks for each workflow stage: `brainstorm-spec`, `plan-tasks`, `work-task`, `review-task`, `herdr-orchestrate`.',{goto:'#skills',files:['.agents/skills/*/SKILL.md']}),
   N('docs','docs',{c:3,r:0},'docs/','architecture · adr · specs','The project’s long-term memory: how it is now, why it is so, and what each feature must do.',{goto:'#docs',files:['docs/architecture.md','docs/adr/','docs/specs/']}),
-  N('scripts','auto',{c:0,r:1},'scripts/','image · Herdr · task and PR recipes','Host: `build-base-image.{sh,ps1}` and `setup-github.sh`. Container: `herdr-start.sh`, and the logic behind the task and PR recipes (`task-workflow.sh`, `agent-*.sh`).',{goto:'#github-layer',files:['scripts/build-base-image.sh','scripts/build-base-image.ps1','scripts/setup-github.sh','scripts/herdr-start.sh','scripts/task-workflow.sh','scripts/agent-github.sh','scripts/agent-flow.sh','scripts/agent-pr.sh','scripts/agent-config.sh']}),
+  N('scripts','auto',{c:0,r:1},'scripts/','image · Herdr · task and PR recipes','Host: `build-base-image.{sh,ps1}` and `setup-github.sh`. Container: `herdr-start.sh`, `herdr-stop.sh`, and the logic behind the task and PR recipes (`task-workflow.sh`, `agent-*.sh`).',{goto:'#github-layer',files:['scripts/build-base-image.sh','scripts/build-base-image.ps1','scripts/setup-github.sh','scripts/herdr-start.sh','scripts/herdr-stop.sh','scripts/task-workflow.sh','scripts/agent-github.sh','scripts/agent-flow.sh','scripts/agent-pr.sh','scripts/agent-config.sh']}),
   N('justfile','auto',{c:1,r:1},'justfile','one command per job','The verification gate (`just check`), template checks, `taskmd` shortcuts, the task and PR recipes and Herdr helpers.',{goto:'#gates',files:['justfile']}),
   N('tasks','task',{c:2,r:1},'tasks/','one Markdown file per task','Task files plus their worklogs, managed by `taskmd`.',{goto:'#tasks',files:['tasks/*.md','tasks/.worklogs/','.taskmd.yaml']}),
   N('misc','repo',{c:3,r:1},'Housekeeping','config and ignore files','Project settings of the recipes (`.agenticwork.json`), token-tier docs (`.env.example`), ignore rules, line-ending rules (`.gitattributes`) and `.taskmd.yaml`.',{files:['.agenticwork.json','.env.example','.gitignore','.gitattributes','.taskmd.yaml']}),
@@ -1114,7 +1116,7 @@ DIAGRAMS.herdr={id:'herdr',label:'Herdr runtime and the two checkouts',title:'He
  groups:[{id:'ws',c:0,r:1,cs:3,rs:1,label:'Workspace = your project',tone:'ctr'},{id:'two',c:0,r:2,cs:2,rs:1,label:'Two checkouts, one repo',tone:'repo'}],
  nodes:[
   N('tui','human',{c:0,r:0},'herdr TUI','you attach & detach','The terminal UI you open with `herdr`. Detach with `ctrl+b q`; nothing stops running.',{icon:'🖥️'}),
-  N('server','ctr',{c:1,r:0},'Herdr server','persistent, headless','Started by `just herdr-start` if needed; keeps every pane alive across detaches. Stop with `just herdr-stop`.',{icon:'🪢',files:['~/.config/herdr/herdr-server.log']}),
+  N('server','ctr',{c:1,r:0},'Herdr server','persistent, headless','Started by `just herdr-start` if needed; keeps every pane alive across detaches. `just herdr-stop` closes the workspace and stops it.',{icon:'🪢',files:['~/.config/herdr/herdr-server.log']}),
   N('env','auto',{c:2,r:0},'Pane environment','ids & checkout paths','Exported into every pane: `WORKER_PANE_ID`, `REVIEWER_PANE_ID`, `MONITOR_PANE_ID`, `WORKER_REPO_ROOT`, `REVIEW_CLONE`.',{icon:'🏷️'}),
   N('worker','agent',{c:0,r:1},'worker pane','Worker agent · its worktree','Starts in the repo root and works in the task’s worktree. Owns the task branch and the task state.',{icon:'🛠️'}),
   N('reviewer','agent',{c:1,r:1},'reviewer pane','Reviewer agent · own clone','Runs a different CLI in `$REVIEW_CLONE`. Reads code from the clone and task state from the Worker tree.',{icon:'🔍'}),

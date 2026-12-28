@@ -11,7 +11,9 @@
 # review round, so the Reviewer always reviews exactly what the Worker committed.
 #
 # Idempotency: refuses to start if a Herdr workspace labeled with the project name already
-# exists, so a second run never spawns a duplicate set of agents on the same tree.
+# exists, so a second run never spawns a duplicate set of agents on the same tree. Only if this script
+# had to start the server itself, such a workspace is one that Herdr restored, with resumed agents that lack
+# everything below: it is closed and replaced.
 #
 # All three panes receive WORKER_PANE_ID, REVIEWER_PANE_ID, MONITOR_PANE_ID, WORKER_REPO_ROOT,
 # and REVIEW_CLONE in their environment so agents can coordinate without manual copy/paste.
@@ -27,6 +29,7 @@
 # --add-worker (`just herdr-add-worker`) adds a pane `worker-<n>` to the workspace that is already
 # running. It has the same guards, but starts no server and never touches the Reviewer's clone, where a
 # review may be under way. The panes are found by label, so it works from any terminal in the container.
+# It refuses a restored workspace, whose Reviewer was resumed by Herdr and not started by this script.
 #
 # Each pane's CLI is the first non-empty one of: the argument, WORKER_AGENT/REVIEWER_AGENT, and
 # agents.worker/agents.reviewer of .agenticwork.json on main or its built-in default (ADR-0014).
@@ -162,6 +165,20 @@ forwarding_vars_in_process() {
   { tr '\0' '\n' < "/proc/$1/environ" | cut -d= -f1 | grep -E "${FORWARDING_VARS_REGEX}" || true; } | sort -u
 }
 
+# Whether herdr-start started what runs in <pane>: at least one of its foreground processes has
+# WORKER_PANE_ID (the name is enough, no value is read out). False if that can't be determined.
+started_by_herdr_start() {
+  local pids pid
+  pids="$(herdr pane process-info --pane "$1" 2>/dev/null \
+    | jq -r '.result.process_info.foreground_processes[].pid' 2>/dev/null)" || return 1
+  for pid in ${pids}; do
+    if { tr '\0' '\n' < "/proc/${pid}/environ" | cut -d= -f1 | grep -x WORKER_PANE_ID; } >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 credential_forwarding_selftest
 
 # Prepare a container-local clone for the Reviewer. Unlike a git worktree, it writes nothing
@@ -201,6 +218,7 @@ fi
 # Herdr writes its own server logs to ~/.config/herdr/herdr-server.log.
 # An already-running server keeps leaking whatever environment it was started with into every
 # new pane, so refuse to reuse one that still carries forwarding variables (ADR-0010).
+SERVER_STARTED=0
 if herdr workspace list >/dev/null 2>&1; then
   SERVER_PIDS="$(pgrep -f '^([^ ]*/)?herdr server$' || true)"
   if [ -z "${SERVER_PIDS}" ]; then
@@ -227,17 +245,27 @@ elif [ "${ADD_WORKER}" -eq 1 ]; then
   exit 1
 else
   echo "==> Starting headless Herdr server (VS Code IPC and credential-forwarding variables removed)..."
-  nohup env "${SANITIZE_ENV_ARGS[@]}" herdr server >/dev/null 2>&1 &
+  # Without the peer variables too, if this runs in a pane: agents that Herdr resumes get the server's
+  # environment, and started_by_herdr_start would take them for prepared ones.
+  nohup env "${SANITIZE_ENV_ARGS[@]}" -u WORKER_PANE_ID -u REVIEWER_PANE_ID -u MONITOR_PANE_ID \
+    -u WORKER_REPO_ROOT -u REVIEW_CLONE herdr server >/dev/null 2>&1 &
+  SERVER_PID=$!
   for _ in $(seq 1 30); do
+    sleep 0.2   # first, so that a server that finds another one running has exited
     if herdr workspace list >/dev/null 2>&1; then
       break
     fi
-    sleep 0.2
   done
   if ! herdr workspace list >/dev/null 2>&1; then
     echo "ERROR: Herdr server failed to start. Check ~/.config/herdr/herdr-server.log" >&2
     exit 1
   fi
+  # The server that answers must be this one: only then are its workspaces restored ones.
+  if ! kill -0 "${SERVER_PID}" 2>/dev/null && ! wait "${SERVER_PID}"; then
+    echo "ERROR: Another Herdr server was started at the same time. Run this recipe again." >&2
+    exit 1
+  fi
+  SERVER_STARTED=1
 fi
 
 # Look up this project's workspace.
@@ -287,6 +315,13 @@ close_new_pane() {
   fi
 }
 
+# How to get from a workspace <id> without prepared agents to a fresh one. herdr-stop comes first: it also
+# gets rid of a server that carries forwarding variables, which herdr-start would refuse.
+restart_advice() {
+  echo "       run 'just herdr-stop' and then 'just herdr-start' in a terminal outside Herdr. If other projects" >&2
+  echo "       use this server too, run 'herdr workspace close $1' instead of 'just herdr-stop'." >&2
+}
+
 add_worker() {
   local ws="$1" worker worker_cwd number label json
   case "${ws}" in
@@ -314,8 +349,7 @@ add_worker() {
   # Empty if the human closed that pane.
   SHELL_PANE="$(jq -r '[.[] | select(.label == "monitor") | .pane_id] | if length == 1 then .[0] else "" end' <<<"${PANES}")"
 
-  # Herdr restores a saved workspace with its panes and labels, but without the agents. Right after
-  # herdr-start it needs a moment to recognise them.
+  # Right after herdr-start, Herdr needs a moment to recognise the agents.
   for _ in $(seq 1 10); do
     [ -z "$(jq -r '.[] | select(.label == "reviewer") | .agent // empty' <<<"${PANES}")" ] || break
     sleep 0.5
@@ -323,8 +357,18 @@ add_worker() {
   done
   if [ -z "$(jq -r '.[] | select(.label == "reviewer") | .agent // empty' <<<"${PANES}")" ]; then
     echo "ERROR: No agent runs in the 'reviewer' pane (${REVIEWER_PANE}), so nobody would review the new Worker's tasks." >&2
-    echo "       If 'just herdr-start' has only just run, wait a moment and try again. Otherwise close the" >&2
-    echo "       workspace with 'herdr workspace close ${ws}' and run 'just herdr-start'." >&2
+    echo "       If 'just herdr-start' has only just run, wait a moment and try again. Otherwise" >&2
+    restart_advice "${ws}"
+    exit 1
+  fi
+
+  # A new Herdr server restores a saved workspace, with its pane IDs and labels, and resumes the agents
+  # itself: without the peer variables, the CLI's flags and the unset prefix (ADR-0010).
+  if ! started_by_herdr_start "${REVIEWER_PANE}"; then
+    echo "ERROR: The agent in the 'reviewer' pane (${REVIEWER_PANE}) was not started by 'just herdr-start', or that can't be" >&2
+    echo "       determined. Herdr probably restored this workspace after a restart; its agents then lack" >&2
+    echo "       their variables, flags and the guard against forwarded credentials. To replace them," >&2
+    restart_advice "${ws}"
     exit 1
   fi
 
@@ -352,11 +396,24 @@ if [ "${ADD_WORKER}" -eq 1 ]; then
   exit 0
 fi
 
+# A server that this script has just started can only have restored them. Its first list already has all.
+if [ "${SERVER_STARTED}" -eq 1 ] && [ -n "${EXISTING_WS}" ]; then
+  echo "==> Herdr restored the workspace '${PROJECT_NAME}' (${EXISTING_WS}) from before its last stop. Its agents"
+  echo "    lack the setup of this script, so it is closed and replaced..."
+  for ws in ${EXISTING_WS}; do
+    if ! herdr workspace close "${ws}" >/dev/null; then
+      echo "ERROR: Could not close the restored workspace. Run 'herdr workspace close ${ws}', then this recipe again." >&2
+      exit 1
+    fi
+  done
+  EXISTING_WS=""
+fi
+
 # Refuse to spawn a duplicate set of agents if this project's workspace already exists.
 if [ -n "${EXISTING_WS}" ]; then
   echo "ERROR: A Herdr workspace labeled '${PROJECT_NAME}' already exists (${EXISTING_WS})." >&2
   echo "       Attach to it by running 'herdr', or close it first with" >&2
-  echo "       'herdr workspace close <id>' (or 'just herdr-stop' to stop the server)." >&2
+  echo "       'herdr workspace close <id>' (or 'just herdr-stop', which also stops the server)." >&2
   exit 1
 fi
 
