@@ -1,7 +1,7 @@
 ---
 id: "tpl-048"
 title: "just lint-shell also checks *.bats and *.bash files"
-status: pending
+status: in-progress
 priority: low
 dependencies: []
 touches:
