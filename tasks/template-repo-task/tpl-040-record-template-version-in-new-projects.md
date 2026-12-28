@@ -1,7 +1,7 @@
 ---
 id: "tpl-040"
 title: "init-project records which template release a project started from"
-status: in-review
+status: completed
 priority: low
 dependencies: []
 touches:
@@ -9,12 +9,13 @@ touches:
   - "template.just"
   - "tests/init-project.bats"
   - "README.md"
-tags: ["template-maintenance", "release"]
+tags: ["template-maintenance", "release", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/init-project.bats"
+completed_at: 2026-12-28
 ---
 
 # Record the Template Version in New Projects
