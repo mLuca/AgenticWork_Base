@@ -159,7 +159,7 @@ cleanup-merged:
 publish id="":
     @bash ./scripts/agent-pr.sh publish {{ if id == "" { "" } else { quote(id) } }}
 
-# Watch the CI of the pushed HEAD (default 50 minutes) and mark the PR ready on green; prints [CI:...] or [PR:CONFLICT]
+# Watch the CI of the pushed HEAD and mark the PR ready on green (wait and ready step: pr.* of .agenticwork.json on main); prints [CI:...] or [PR:CONFLICT]
 pr-status id="" minutes="":
     @bash ./scripts/agent-pr.sh pr-status {{quote(id)}} {{quote(minutes)}}
 

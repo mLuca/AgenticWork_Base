@@ -11,6 +11,7 @@ touches:
   - ".github/"
   - ".devcontainer/Dockerfile"
   - "justfile"
+  - ".agenticwork.json"
   - "AGENTS.md"
   - "docs/architecture.md"
 tags: ["setup", "onboarding"]
@@ -43,6 +44,11 @@ Customize this template repository for the new project before starting feature d
      { "context": "Project Verification Gate (just check)", "integration_id": 15368 }
      ```
   2. **Human step, on the host**, after that change is merged and pulled: run `just setup-github` again. It updates the existing `PRs for main` ruleset. Not earlier: a required check that no job reports blocks every PR, and the script warns if the name has not reported on `main` yet.
+* **Review `.agenticwork.json`** (ADR-0014), which still holds the template's own values. `just check` validates it, and a change takes effect once it is merged to `main`:
+  * `pr.ci_timeout_minutes`: how long `just pr-status` waits. The template's 50 minutes suit its container image build; set it comfortably above your own CI's usual duration.
+  * `pr.gate_paths`: replace `base-image`, which no longer exists, with the files that decide what your checks prove: manifests (`package.json`, `pyproject.toml`), linter, formatter and type-checker configs, and test directories other than `tests/`. The PR body then lists changes to them under **Gate changes**. `justfile`, `scripts/`, `tests/`, `.github/` and `.agenticwork.json` itself are always listed.
+  * `agents.worker` and `agents.reviewer`: the CLIs you logged in to. Different ones give a more independent review.
+  * `pr.max_open`, `pr.ready_on_green` and `verify.timeout_seconds`: keep them unless you have a reason to change them.
 * Replace template placeholders in `AGENTS.md` and `docs/architecture.md`.
 
 Out of scope:
@@ -56,6 +62,7 @@ Out of scope:
 - [ ] `just check` runs real formatting, linting, type-checking, unit tests, and `taskmd validate`, exiting 0 on a clean repo.
 - [ ] `.github/workflows/ci.yml` runs `just check` on pull requests and `main`.
 - [ ] `.github/rulesets/main.json` requires the `project-checks` job by its exact name with `integration_id` 15368, and (human) `just setup-github` has been rerun on the host after the merge; or the project stays on Tier 0.
+- [ ] `.agenticwork.json` fits this project: the CI wait matches its CI, and `pr.gate_paths` names its manifests and linter configs instead of `base-image`.
 - [ ] `AGENTS.md` Project Overview reflects the actual project name, purpose, and stack.
 - [ ] `docs/architecture.md` captures the initial components, tech stack, and invariants.
 

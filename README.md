@@ -23,6 +23,7 @@ A reusable, agent-agnostic project template and DevContainer base for structured
 | `scripts/agent-pr.sh` | `just publish`, `just pr-status`, `just close-superseded` |
 | `scripts/task-workflow.sh` | `just handoff`, `just verdict`, `just record-verdict`, `just reopen` (task state) |
 | `scripts/setup-github.sh` | `just setup-github`: run by the human on the host; applies the rulesets in `.github/rulesets/` |
+| `scripts/agent-config.sh` | Reads and validates `.agenticwork.json`, the [project settings](#project-settings-agenticworkjson) the recipes use |
 
 * **Token:** it lives only in the main checkout's `.env`. The recipes read it on each run and hand it only to the `gh` and `git` processes they start, so no pane has it in its environment. This is not a hard wall: an agent could read the file, which `AGENTS.md` and the deny rules of Claude Code and `agy` forbid. Codex has rules for commands (`gh`, `git push`) but can't deny file reads, and even with Claude Code's rule a recursive `grep` prints the file's lines.
 * **Push allow list:** only `task/*`, `plan/*` and `fix/*` branches, fast-forward only. Never `main`, never a tag, never a force push.
@@ -107,7 +108,7 @@ If VS Code still copies your host `~/.gitconfig`, the first container creation s
 
 ### 4. Run Onboarding Task `001`
 
-Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md): run `just init-project` to delete the template-only files (template tasks, `tests/`, `template.just`, …; see [ADR-0007](./docs/adr/0007-template-project-split-and-init.md)), replace the fail-loud placeholders in `justfile` (`just check`), enable the `project-checks` job in `.github/workflows/ci.yml`, run `just setup-github` on the host (step 5), and fill in `AGENTS.md` and `docs/architecture.md`.
+Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md): run `just init-project` to delete the template-only files (template tasks, `tests/`, `template.just`, …; see [ADR-0007](./docs/adr/0007-template-project-split-and-init.md)), replace the fail-loud placeholders in `justfile` (`just check`), enable the `project-checks` job in `.github/workflows/ci.yml`, run `just setup-github` on the host (step 5), review the [project settings](#project-settings-agenticworkjson), and fill in `AGENTS.md` and `docs/architecture.md`.
 
 *(Inside `AgenticWork_Base` itself the gate is `just check-template`: task files, shellcheck, JSON config, hadolint, the image and CI pins, a drift check that keeps [explainer/index.html](./explainer/index.html) on the current Ubuntu release and `base-image/VERSION`, a docs drift check (`just check-docs-drift`: the ADR index, stale "Proposed" ADRs and the ADR range in this file), and the bats suite in `tests/`. `just pick` skips task `001` there; `just next-template` / `just tracks-template` show the queue.)*
 
@@ -121,6 +122,27 @@ By default the container has no GitHub token (**Tier 0**): agents commit locally
 
 ---
 
+## Project Settings (`.agenticwork.json`)
+
+The workflow recipes take their settings from `.agenticwork.json` in the repository root ([ADR-0014](./docs/adr/0014-project-configuration.md)). The file and every key are optional: whatever is missing has the default below.
+
+| Key | Values | Default | Used by |
+| :--- | :--- | :--- | :--- |
+| `version` | `1` | `1` | Format of the file |
+| `agents.worker` | `agy`, `claude`, `codex`, `shell` | `claude` | `just herdr-start` |
+| `agents.reviewer` | the same | `codex` | `just herdr-start`; a different CLI than the Worker's gives a more independent review |
+| `pr.max_open` | 1 to 5 | `2` | `just pick` stops while this many agent PRs are open |
+| `pr.ready_on_green` | `true`, `false` | `true` | `just pr-status`; with `false` a green PR stays a draft until you mark it ready |
+| `pr.ci_timeout_minutes` | 1 to 9999 | `50` | `just pr-status`: how long it waits for CI |
+| `pr.gate_paths` | list of files and directories | `[]` | `just publish` lists changes to them under **Gate changes**, in addition to the built-in paths (`justfile`, `scripts`, `tests`, `.github`, `.agenticwork.json`, …). Plain paths, no patterns |
+| `verify.timeout_seconds` | 1 to 86400 | `600` | `just verify`: limit per command |
+
+* **Precedence:** a recipe argument (`just herdr-start agy claude`, `just pr-status <id> 20`, `just verify <id> 30`), then an environment variable (`WORKER_AGENT` and `REVIEWER_AGENT` only), then the file, then the default.
+* **A change takes effect once it is merged:** the recipes read the file from `main` as last synced, never from the working tree or a branch, so a branch can't change the rules it is checked against.
+* **Mistakes are errors:** an unknown key, a wrong type or a value out of range fails `just check` on the branch that adds it. If one reaches `main` anyway, the recipes stop and name the key.
+
+---
+
 ## Daily Workflow
 
 1. **Design (Human + any agent):** Run the `brainstorm-spec` skill → produces `docs/specs/NNNN-<slug>.md` (+ ADR in `docs/adr/` if structural). **Approve before planning.**
@@ -128,8 +150,8 @@ By default the container has no GitHub token (**Tier 0**): agents commit locally
 3. **Autonomous Worker ↔ Reviewer Loop (Herdr):**
    Launch a 3-pane Herdr workspace inside the container (mix any pair of `agy`, `claude`, `codex`):
    ```bash
-   just herdr-start claude codex
-   # or: just herdr-start agy claude
+   just herdr-start                 # the CLIs from .agenticwork.json
+   # or name them: just herdr-start agy claude
    # then attach:
    herdr
    # stop the persistent server anytime with:
@@ -140,8 +162,8 @@ By default the container has no GitHub token (**Tier 0**): agents commit locally
    * **Reviewer pane (`reviewer`, in `$REVIEW_CLONE`)** follows `review-task` (fresh context, Stage 1 spec check → Stage 2 architecture/test/doc check, hard cap of **3 rounds** before escalating to `blocked`). It reviews the handoff commit in its clone and records the verdict with **`WORKER_TREE=<worktree> just verdict <id> <approve|changes|block> <round> "<summary>"`**, which writes task state into the Worker's tree only and never commits there (approve: tag `approved`, status stays `in-review`; changes: back to `in-progress`; block: `blocked`).
    * **The Worker commits every verdict** with **`just record-verdict <id>`**; on approval, **`just record-verdict <id> complete`** sets `status: completed` as the branch's final commit.
    * `just active` shows every local `task/*` branch and the status committed on it.
-4. **Publish (Worker):** After approval, the Worker runs **`just publish <id>`** (checks the protection of `main`, re-runs the gate, pushes, opens a draft PR) and **`just pr-status <id>`**, which waits for GitHub CI and marks the PR ready for review once it is green. Red CI, a merge conflict, or changes you request on the PR go through **`just reopen <id> "<reason>"`**: the PR becomes a draft again and the next review round starts, still within the limit of 3. While a ready PR waits for you, the Worker may take the next task; `just pick` stops at 2 open agent PRs and skips tasks that touch the same files.
-5. **Merge (Human Gate):** Review the PR once it is marked ready, and merge it. Look closely at the files its body lists under **Gate changes**: they decide what the checks on this PR prove. The merge is what lands `completed` on `main`: `main` only ever holds `pending` and `completed` tasks, and nobody sets `completed` there by hand ([ADR-0006](./docs/adr/0006-task-state-and-merge-completion.md)). The `task-approvals` CI job (`just check-task-approvals`) fails any change that sets a task `completed` without the `approved` tag; the only exemption is human-gate tasks that were already tagged `human` before the change (they have no Reviewer).
+4. **Publish (Worker):** After approval, the Worker runs **`just publish <id>`** (checks the protection of `main`, re-runs the gate, pushes, opens a draft PR) and **`just pr-status <id>`**, which waits for GitHub CI and marks the PR ready for review once it is green (unless `pr.ready_on_green` is `false`). Red CI, a merge conflict, or changes you request on the PR go through **`just reopen <id> "<reason>"`**: the PR becomes a draft again and the next review round starts, still within the limit of 3. While a ready PR waits for you, the Worker may take the next task; `just pick` stops at `pr.max_open` open agent PRs (2 by default) and skips tasks that touch the same files.
+5. **Merge (Human Gate):** Review the PR once it is marked ready, and merge it (with `pr.ready_on_green: false`, the Worker tells you when CI is green, and you mark it ready yourself). Look closely at the files its body lists under **Gate changes**: they decide what the checks on this PR prove. The merge is what lands `completed` on `main`: `main` only ever holds `pending` and `completed` tasks, and nobody sets `completed` there by hand ([ADR-0006](./docs/adr/0006-task-state-and-merge-completion.md)). The `task-approvals` CI job (`just check-task-approvals`) fails any change that sets a task `completed` without the `approved` tag; the only exemption is human-gate tasks that were already tagged `human` before the change (they have no Reviewer).
 
    Afterwards there is nothing to do on the host. `just cleanup-merged` removes the worktree, the branches and the Reviewer clone's leftovers, and `just pick` starts from a freshly synced `main`. Run `cleanup-merged` only inside the container, because worktrees are registered with container paths. The Captain then promotes `FOLLOW-UP:` worklog entries into new tasks on a `plan/<slug>` branch.
 

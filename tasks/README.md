@@ -14,7 +14,7 @@ taskmd graph --format ascii               # Visualize dependency graph
 taskmd set <id> --status <status>         # Transition status: pending | in-progress | in-review | completed | blocked
 taskmd worklog <id> --add "<note>"        # Append a timestamped worklog entry (stored in tasks/.worklogs/<id>.md)
 taskmd -d <worker-tree>/tasks set ...     # Reviewer: write task state into the Worker's tree from another checkout
-just verify <id> [<seconds>]              # Run a task's verify checks (600 s per command; plain taskmd verify fails after 60 s)
+just verify <id> [<seconds>]              # Run a task's verify checks (per command verify.timeout_seconds, default 600; plain taskmd verify fails after 60 s)
 taskmd validate                           # Validate frontmatter schema across all tasks
 taskmd web start                          # Launch local Kanban/graph UI on http://localhost:8080
 ```
@@ -44,9 +44,11 @@ just sync-main                           # Only fetch and fast-forward main
 
 # From the branch's worktree
 just publish [<id>]                      # Gate, push, open or refresh the draft PR (no id for plan/* and fix/*)
-just pr-status [<id>] [<minutes>]        # Wait for CI; marks the PR ready on green
+just pr-status [<id>] [<minutes>]        # Wait for CI (default pr.ci_timeout_minutes); marks the PR ready on green unless pr.ready_on_green is false
 just close-superseded <id> <pr>          # Close a PR the task file names as replaced
 ```
+
+`pick` stops while `pr.max_open` agent PRs are open (2 by default). This and the other defaults above are set in `.agenticwork.json`, which the recipes read from `main` (ADR-0014).
 
 Exit codes: 0 success, 1 error, 2 nothing to do or waiting for the human, 3 the human must run the printed commands on the host. Exit 3 is normal without a GitHub token (Tier 0, see `.env.example`). In a private repository without a token, the human runs `git pull --ff-only` on the host and the agents add `--offline` to `pick` and `start-task`.
 

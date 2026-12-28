@@ -39,7 +39,7 @@ just pick                  # only without an assigned ID: prints the next task I
 just start-task <id>       # syncs main, creates or reuses .worktrees/task-<id>, prints its path last
 cd .worktrees/task-<id>
 ```
-* Work on the task ID the **Captain** assigned you. Only a single standalone Worker may use `just pick`; it already skips `human` tasks, tasks in flight, overlapping `touches:`, and task `001` in `AgenticWork_Base`, and it stops while 2 agent PRs are open.
+* Work on the task ID the **Captain** assigned you. Only a single standalone Worker may use `just pick`; it already skips `human` tasks, tasks in flight, overlapping `touches:`, and task `001` in `AgenticWork_Base`, and it stops while `pr.max_open` agent PRs are open (`.agenticwork.json`, 2 by default).
 * If the task file names a base branch (for example a Dependabot branch), pass it: `just start-task <id> origin/<branch>`.
 * **Private repository without a token (Tier 0):** `main` cannot be fetched in the container, so these recipes exit 3. Ask the human to run `git pull --ff-only` on the host, then use `just pick --offline` and `just start-task --offline <id>`. Never choose `--offline` without that confirmation: it uses `main` as it is.
 * Read the full task file, its linked `docs/specs/` file, `docs/architecture.md`, and any referenced ADRs in `docs/adr/`.
@@ -83,13 +83,13 @@ The Reviewer writes its verdict (worklog entry, tag or status) into **your** wor
 In the task's worktree:
 ```bash
 just publish <id>          # checks main's protection, re-runs the gate, pushes, opens a draft PR: [PR:OPENED]
-just pr-status <id>        # waits for CI on the pushed commit, up to 50 minutes
+just pr-status <id>        # waits for CI on the pushed commit, up to pr.ci_timeout_minutes (50 by default)
 ```
 If the task file names a PR that this one replaces, run `just close-superseded <id> <pr>` after publishing.
 
 | `pr-status` prints | What you do |
 | :--- | :--- |
-| `[CI:GREEN]` | The PR is now marked ready for review. Report its URL to the Captain or human. You may continue with step 1 for the next task |
+| `[CI:GREEN]` | The PR is now marked ready for review. Report its URL to the Captain or human. If the recipe says that the PR stays a draft (`pr.ready_on_green: false`), report that CI is green and that the human marks it ready; don't do it yourself. You may continue with step 1 for the next task |
 | `[CI:RED] failed=<names>` | Read the log excerpt it shows, then `just reopen <id> "<reason, with the run's URL>"` |
 | `[PR:CONFLICT]` | `just reopen <id> "conflict with main"` |
 | `[CI:TIMEOUT]` | The PR keeps its state. Report it to the human |
