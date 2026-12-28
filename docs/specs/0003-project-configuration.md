@@ -1,6 +1,6 @@
 # Spec 0003: Project Configuration (`.agenticwork.json`)
 
-* **Status:** Approved (2026-12-27); not implemented yet
+* **Status:** Approved (2026-12-27); amended 2026-12-28 while planning step 1 (§4.2: `setup-github`'s defaults, §4.7: when the `github` keys become valid); not implemented yet
 * **Date:** 2026-12-27
 * **Related ADRs:** `docs/adr/0014-project-configuration.md` (Accepted; amends ADR-0005, ADR-0012 Decision 8 and ADR-0013 Decision 2), ADR-0006, ADR-0012, ADR-0013, spec 0002
 
@@ -67,7 +67,7 @@ A plain JSON file at the repository root, read with `jq`, which the image alread
 | `pr.max_open` | integer 1–5 | `2` | `pick` |
 | `pr.ready_on_green` | boolean | `true` | `pr-status`; with `false` it prints `[CI:GREEN]` and leaves the PR a draft |
 | `pr.ci_timeout_minutes` | integer 1–9999 | `50` | `pr-status` |
-| `pr.gate_paths` | array of repository-relative paths; no empty string, `.`, leading `/` or `..` segment | `[]` | `publish` (**Gate changes**), `merge` (§4.5); **added to** the built-in list, never replacing it |
+| `pr.gate_paths` | array of repository-relative paths; no empty string, leading `/`, or `.` or `..` segment | `[]` | `publish` (**Gate changes**), `merge` (§4.5); **added to** the built-in list, never replacing it |
 | `verify.timeout_seconds` | integer 1–86400 | `600` | `just verify` |
 | `github.tier` | `0`, `1` or `2` | `2` | every recipe that talks to GitHub (§4.3) |
 | `github.merge_gate` | `"approval"`, `"human"` or `"agent"` | `"human"` | `setup-github`, `publish`, `merge`, the docs (§4.4) |
@@ -77,7 +77,7 @@ A plain JSON file at the repository root, read with `jq`, which the image alread
 * A missing file or a missing key gives the built-in default.
 * `merge_gate: "agent"` with a `tier` below 2 is an error: there would be no token to merge with.
 * `merge_gate: "agent"` with `pr.ready_on_green: false` is an error: `just merge` needs a PR that isn't a draft (§4.5), and nothing would mark it ready.
-* A `pr.gate_paths` entry that is empty, `.`, absolute or contains a `..` segment is an error, so one bad entry can't mark the whole repository, or a path outside it, as a gate path.
+* A `pr.gate_paths` entry that is empty, absolute or contains a `.` or `..` segment is an error, so one bad entry can't mark the whole repository, or a path outside it, as a gate path.
 * `agents.worker` equal to `agents.reviewer` is allowed, with a warning: `AGENTS.md` §3 recommends a different model or CLI for the fresh-context review.
 * **The gate validates the working tree's file** (`just check` and `just check-template`), not `main`'s. A PR that introduces an invalid value fails its own CI instead of breaking the recipes after the merge.
 
@@ -89,7 +89,7 @@ Agents edit tracked files on their branches, so a recipe never reads the policy 
 
 **Two exceptions,** both run on purpose against a specific copy:
 * **The gate** validates the working tree's file (§4.1).
-* **`setup-github`** reads the working tree of the checkout the human runs it in. The human is the authority there, and during task 001 the file may not be on `main` yet. It prints the tier and merge gate it applies before changing anything. It runs on the host with only bash, git and gh (no `jq`, so stock Git Bash on Windows works), so it doesn't use the reader. It extracts the two values with `grep -oE` on `"tier"` and `"merge_gate"`: the schema makes both key names unique, and it exits 1 if either value isn't one the schema allows. The gate has already checked that the file is valid JSON.
+* **`setup-github`** reads the working tree of the checkout the human runs it in. The human is the authority there, and during task 001 the file may not be on `main` yet. It prints the tier and merge gate it applies before changing anything. It runs on the host with only bash, git and gh (no `jq`, so stock Git Bash on Windows works), so it doesn't use the reader. It extracts the two values with `grep -oE` on `"tier"` and `"merge_gate"`: the schema makes both key names unique, and it exits 1 if either value isn't one the schema allows or a key matches more than once. If the file or a key is missing, it uses the built-in defaults (`2`, `human`). The gate has already checked that the file is valid JSON.
 
 Reading from `main` stops a branch from changing its own rules by accident. It doesn't stop a hostile agent: every local ref is writable by `dev`. That's why the policy keys can only add restrictions on top of GitHub's (§4.3, §4.4), and why the file is a built-in gate path: any change to it is listed under **Gate changes** in the PR body.
 
@@ -163,8 +163,8 @@ It then merges through the library (`agh_gh pr merge` with `--match-head-commit`
 
 ### 4.7 Rollout
 
-1. **Config file and ergonomic keys** (§4.1, §4.2, the ergonomic rows of §4.6). Independent of spec 0002; can run alongside its Phase 1.
-2. **Policy keys:** `github.tier` (§4.3) and the `human` gate's checks, then the `approval` gate as spec 0002 Phase 2.
+1. **Config file and ergonomic keys** (§4.1, §4.2, the ergonomic rows of §4.6). Independent of spec 0002; can run alongside its Phase 1. The `github` section isn't part of the schema yet, so declaring it is an error: a project can't declare a protection that no recipe applies.
+2. **Policy keys,** which add the `github` section to the schema and the template's file: `github.tier` (§4.3) and the `human` gate's checks, then the `approval` gate as spec 0002 Phase 2.
 3. **`agent` gate:** `just merge` and its docs (§4.5), after step 2.
 
 ### 4.8 Decisions for the Human Gate
