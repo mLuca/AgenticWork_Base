@@ -1,7 +1,7 @@
 ---
 id: "tpl-050"
 title: "herdr-stop closes the workspace, and agents that Herdr resumed are not taken for a prepared workspace"
-status: in-progress
+status: in-review
 priority: medium
 dependencies: ["tpl-044"]
 touches:
