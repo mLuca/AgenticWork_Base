@@ -41,6 +41,9 @@ EOF
     export AGENTIC_WORK_CONTAINER=1 WORKER_AGENT=shell REVIEWER_AGENT=shell
     export REVIEW_CLONE="${BATS_TEST_TMPDIR}/review-clone"
     FAKE_SERVER_PID=""
+    # One path for every run in the container, so not below TMPDIR.
+    HERDR_LOCK=/tmp/agenticwork-herdr-start-bats.lock
+    HERDR_LOCK_FD=""
 }
 
 teardown() {
@@ -48,6 +51,27 @@ teardown() {
         kill "${FAKE_SERVER_PID}" 2>/dev/null || true
         wait "${FAKE_SERVER_PID}" 2>/dev/null || true   # gone before the next test looks for servers
     fi
+    unlock_herdr_servers   # only now: another run would still see the server
+}
+
+# herdr-start.sh inspects every `herdr server` in the container, so two bats runs at the same time
+# would see each other's servers. Every test that starts or looks for one takes this lock first;
+# teardown releases it. Start servers with `3>&- {HERDR_LOCK_FD}>&-`: one that outlives a killed
+# test must not keep the lock (or bats's FD 3) open.
+lock_herdr_servers() {
+    [ -z "${HERDR_LOCK_FD}" ] || return 0   # this test already holds it
+    local timeout="${HERDR_LOCK_TIMEOUT:-120}"
+    exec {HERDR_LOCK_FD}>>"${HERDR_LOCK}" || fail "cannot open the lock file ${HERDR_LOCK}" || return 1
+    if ! flock -w "${timeout}" "${HERDR_LOCK_FD}"; then
+        unlock_herdr_servers
+        fail "no lock on ${HERDR_LOCK} after ${timeout}s: another bats run still holds it"
+    fi
+}
+
+unlock_herdr_servers() {
+    [ -n "${HERDR_LOCK_FD:-}" ] || return 0
+    exec {HERDR_LOCK_FD}>&-
+    HERDR_LOCK_FD=""
 }
 
 start() {
@@ -72,9 +96,10 @@ assert_panes() {
 # A process whose command line is exactly `herdr server`, whose environment holds only PATH and
 # the given NAME=value pairs (nothing inherited from the caller's terminal).
 fake_running_server() {
+    lock_herdr_servers || return 1
     touch "${HERDR_STUB_DIR}/server-up"
     mkfifo server
-    env -i PATH="${PATH}" "$@" bash -c 'exec -a herdr cat server' &
+    env -i PATH="${PATH}" "$@" bash -c 'exec -a herdr cat server' 3>&- {HERDR_LOCK_FD}>&- &
     FAKE_SERVER_PID=$!
     # Wait for this process's own exec, not for any `herdr server` in the container.
     local _
@@ -85,9 +110,10 @@ fake_running_server() {
     fail "fake herdr server did not appear"
 }
 
-# herdr-start.sh inspects every `herdr server` in the container, so a real one would decide the
-# outcome of the reuse test instead of the fake.
+# A real server would decide the outcome of the reuse test instead of the fake. The lock comes
+# first, so another run's fake isn't mistaken for a real one.
 skip_if_real_herdr_server() {
+    lock_herdr_servers || return 1
     if pgrep -f '^([^ ]*/)?herdr server$' >/dev/null; then
         skip "a real Herdr server is running in this container"
     fi
@@ -141,6 +167,27 @@ skip_if_real_herdr_server() {
     [ "${status}" -eq 0 ] || fail "${output}"
     [ ! -f "${HERDR_STUB_DIR}/server-env" ] || fail "started a second server"
     [ "$(wc -l < "${HERDR_STUB_DIR}/pane-runs")" -eq 3 ]
+}
+
+# --- the lock around fake servers (tpl-046) ----------------------------------------
+
+@test "lock: a held lock fails with its path after the timeout instead of hanging" {
+    lock_herdr_servers
+    # A second run has no descriptor of its own yet, so it opens the lock file again.
+    HERDR_LOCK_FD="" HERDR_LOCK_TIMEOUT=0.2 run lock_herdr_servers
+    [ "${status}" -ne 0 ] || fail "took a lock that is already held"
+    assert_output_contains "/tmp/agenticwork-herdr-start-bats.lock"
+}
+
+@test "lock: a fake server holds neither the lock nor bats's FD 3" {
+    fake_running_server
+    [ -n "${HERDR_LOCK_FD}" ] || fail "fake_running_server did not take the lock"
+    local fds bats_fd3
+    fds="$(readlink "/proc/${FAKE_SERVER_PID}/fd/"*)"
+    bats_fd3="$(readlink "/proc/${BASHPID}/fd/3")"
+    [ -n "${fds}" ] && [ -n "${bats_fd3}" ] || fail "could not read the open files"
+    ! grep -Fx "${HERDR_LOCK}" <<<"${fds}" || fail "the fake server keeps the lock open"
+    [ "$(readlink "/proc/${FAKE_SERVER_PID}/fd/3")" != "${bats_fd3}" ] || fail "the fake server keeps FD 3 open"
 }
 
 # --- which CLI runs in which pane ------------------------------------------------
