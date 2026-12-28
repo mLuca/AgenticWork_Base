@@ -1,7 +1,7 @@
 ---
 id: "tpl-037"
 title: "pick, pr-status and publish take their limits and gate paths from .agenticwork.json"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-035"]
 touches:
