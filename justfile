@@ -201,9 +201,10 @@ herdr-start worker="" reviewer="":
 herdr-add-worker worker="":
     bash ./scripts/herdr-start.sh --add-worker {{quote(worker)}}
 
-# Stop the persistent headless Herdr server
+# This ends the agents' conversations: don't run it while an agent is in the middle of a task.
+# Close this project's Herdr workspace and stop the persistent headless server
 herdr-stop:
-    herdr server stop
+    bash ./scripts/herdr-stop.sh
 
 # Inspect Herdr panes and integration status
 herdr-status:

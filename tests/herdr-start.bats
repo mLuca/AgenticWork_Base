@@ -3,8 +3,9 @@
 # not carry VS Code's forwarding handles, and a running server that does is refused.
 # Which CLI runs in which pane: argument, environment, .agenticwork.json, built-in default (spec 0003 §4.1).
 # `just herdr-add-worker` (--add-worker): another Worker pane in the running workspace (tpl-044).
-# `herdr` is a stub that records the server's environment (names only) and each pane command; one test
-# at the end uses the real one on a server of its own.
+# scripts/herdr-stop.sh, and workspaces that Herdr restored with resumed agents (tpl-050).
+# `herdr` is a stub that records the server's environment (names only) and each pane command; the tests
+# at the end use the real one on a server of their own.
 
 setup() {
     load test_helper
@@ -12,7 +13,7 @@ setup() {
     # Hermetic against a VS Code terminal: start from an environment without any of the handles
     # under test; tests that need one set it explicitly.
     local var
-    for var in REMOTE_CONTAINERS_IPC VSCODE_GIT_IPC_HANDLE VSCODE_IPC_HOOK_CLI GIT_ASKPASS SSH_ASKPASS SSH_AUTH_SOCK \
+    for var in REMOTE_CONTAINERS_IPC VSCODE_GIT_IPC_HANDLE VSCODE_IPC_HOOK_CLI GIT_ASKPASS SSH_ASKPASS SSH_AUTH_SOCK HERDR_PANE_ID \
                $(compgen -e | grep -E '^VSCODE_GIT_ASKPASS_' || true); do
         unset "${var}"
     done
@@ -26,6 +27,16 @@ if [ -f "${d}/fail" ] && [ "$1 ${2:-}" = "$(cat "${d}/fail")" ]; then echo "herd
 case "$1:${2:-}" in
     workspace:list) [ -f "${d}/server-up" ] || exit 1
                     cat "${d}/workspaces.json" 2>/dev/null || echo '{"result":{"workspaces":[]}}' ;;
+    workspace:close) jq -c --arg w "$3" 'del(.result.workspaces[] | select(.workspace_id == $w))' "${d}/workspaces.json" > "${d}/ws.tmp"
+                     mv "${d}/ws.tmp" "${d}/workspaces.json" ;;
+    status:server) # after a stop, `lingers` holds how many more times the server still answers
+                   if [ ! -f "${d}/server-up" ] && [ "$(cat "${d}/lingers" 2>/dev/null || echo 0)" -gt 0 ]; then
+                       echo $(( $(cat "${d}/lingers") - 1 )) > "${d}/lingers"; echo '{"running":true}'
+                   elif [ -f "${d}/server-up" ]; then echo '{"running":true}'
+                   else echo '{"running":false}'; fi ;;
+    server:stop) rm "${d}/server-up" ;;
+    pane:process-info) # procs-<pane>: the PIDs of its foreground processes
+                       jq -Rsc '{result:{process_info:{foreground_processes:[split("\n")[] | select(. != "") | {pid: tonumber}]}}}' "${d}/procs-$4" ;;
     pane:list) # panes-late.json replaces panes.json from the third call on
                if [ -f "${d}/panes-late.json" ] && [ "$(grep -c '^pane list' "${d}/calls")" -ge 3 ]; then
                    cat "${d}/panes-late.json"
@@ -45,18 +56,23 @@ EOF
     # A throw-away project so REPO_ROOT (derived from the script's path) is not the real repo.
     git_init proj
     mkdir proj/scripts
-    cp "${REPO_ROOT}/scripts/herdr-start.sh" "${REPO_ROOT}/scripts/agent-config.sh" proj/scripts/
+    cp "${REPO_ROOT}"/scripts/{herdr-start,herdr-stop,agent-config}.sh proj/scripts/
     cp "${REPO_ROOT}/justfile" proj/
     (cd proj && commit_all "init")
     export AGENTIC_WORK_CONTAINER=1 WORKER_AGENT=shell REVIEWER_AGENT=shell
     export REVIEW_CLONE="${BATS_TEST_TMPDIR}/review-clone"
     FAKE_SERVER_PID=""
+    AGENT_PIDS=()
+    REAL_HERDR=""
     # One path for every run in the container, so not below TMPDIR.
     HERDR_LOCK=/tmp/agenticwork-herdr-start-bats.lock
     HERDR_LOCK_FD=""
 }
 
 teardown() {
+    # Only set once the environment points at the test's own server.
+    if [ -n "${REAL_HERDR}" ]; then herdr server stop >/dev/null 2>&1 || true; fi
+    if [ "${#AGENT_PIDS[@]}" -gt 0 ]; then kill "${AGENT_PIDS[@]}" 2>/dev/null || true; fi
     if [ -n "${FAKE_SERVER_PID}" ]; then
         kill "${FAKE_SERVER_PID}" 2>/dev/null || true
         wait "${FAKE_SERVER_PID}" 2>/dev/null || true   # gone before the next test looks for servers
@@ -136,6 +152,14 @@ skip_if_real_herdr_server() {
     [ -f "${HERDR_STUB_DIR}/server-env" ] || fail "server was not started"
     run grep -xE 'VSCODE_IPC_HOOK_CLI|REMOTE_CONTAINERS_IPC' "${HERDR_STUB_DIR}/server-env"
     [ "${status}" -ne 0 ] || fail "server inherited: ${output}"
+}
+
+@test "starts the Herdr server without the peer variables of the pane it is run in" {
+    # add-worker takes WORKER_PANE_ID as the sign that herdr-start started an agent; resumed ones get the server's.
+    WORKER_PANE_ID=x1 REVIEWER_PANE_ID=x2 MONITOR_PANE_ID=x3 WORKER_REPO_ROOT=/x run start
+    [ "${status}" -eq 0 ] || fail "${output}"
+    run grep -xE 'WORKER_PANE_ID|REVIEWER_PANE_ID|MONITOR_PANE_ID|WORKER_REPO_ROOT|REVIEW_CLONE' "${HERDR_STUB_DIR}/server-env"
+    [ "${status}" -eq 1 ] || fail "server inherited: ${output}"
 }
 
 @test "every pane unsets VSCODE_IPC_HOOK_CLI before anything else runs" {
@@ -292,6 +316,20 @@ panes() {
     printf '{"result":{"panes":%s}}\n' "${out}" > "${HERDR_STUB_DIR}/${file}"
 }
 
+# agent_process <pane> [NAME=value]...: the pane's foreground process, with only this environment.
+agent_process() {
+    local pane="$1"; shift
+    env -i "$@" /bin/sleep 300 3>&- {HERDR_LOCK_FD}>&- &
+    AGENT_PIDS+=("$!")
+    echo "$!" > "${HERDR_STUB_DIR}/procs-${pane}"
+    local _
+    for _ in $(seq 1 50); do   # until its own exec: before that it has the environment of bats
+        [ "$(tr '\0' ' ' < "/proc/$!/cmdline" 2>/dev/null)" = "/bin/sleep 300 " ] && return 0
+        /bin/sleep 0.1
+    done
+    fail "the fake agent did not appear"
+}
+
 # workspace_up [NAME=value]...: the project's workspace as herdr-start leaves it, on a running server
 # with this environment. The Reviewer's clone isn't at the default path.
 workspace_up() {
@@ -306,6 +344,7 @@ workspace_up() {
     MONITOR="p3 w1 monitor ${MAIN}"
     workspaces proj=w1
     panes "${WORKER}" "${REVIEWER}" "${MONITOR}"
+    agent_process p2 WORKER_PANE_ID=p1 || return 1
     echo 3 > "${HERDR_STUB_DIR}/splits"   # the next pane is p4
     unset REVIEW_CLONE REVIEWER_AGENT
 }
@@ -329,7 +368,7 @@ assert_added() {
 assert_refused() {
     [ "${status}" -ne 0 ] || fail "did not stop:" "${output}"
     assert_output_contains "$1"
-    ! grep -E '^(pane (split|rename|run|close)|workspace create|server)' "${HERDR_STUB_DIR}/calls" || fail "changed something"
+    ! grep -E '^(pane (split|rename|run|close)|workspace (create|close)|server)' "${HERDR_STUB_DIR}/calls" || fail "changed something"
 }
 
 forget() { rm -f "${HERDR_STUB_DIR}"/{calls,pane-runs}; }
@@ -530,6 +569,179 @@ WORKER_REPO_ROOT=${MAIN}" ] || fail "${output}"
     assert_refused "VSCODE_IPC_HOOK_CLI"
 }
 
+@test "add-worker: refuses a Reviewer that herdr-start did not start" {
+    workspace_up
+    # As Herdr resumes it: no variable of herdr-start.
+    agent_process p2 REVIEWER_PANE_ID_X=p2 SOME_TOKEN=hunter2 NOTE=WORKER_PANE_ID=p1
+    run add_worker shell
+    assert_refused "was not started by 'just herdr-start'"
+    assert_output_contains "herdr workspace close w1"
+    assert_output_contains "run 'just herdr-start'"
+    assert_output_lacks hunter2
+    # One process with the variable is enough: an agent's own child may run with a clean environment.
+    agent_process p9 WORKER_PANE_ID=p1
+    cat "${HERDR_STUB_DIR}/procs-p9" >> "${HERDR_STUB_DIR}/procs-p2"
+    forget
+    run add_worker shell
+    assert_added p4 worker-2 shell
+    assert_output_lacks hunter2
+}
+
+@test "add-worker: refuses if it can't tell who started the Reviewer" {
+    workspace_up
+    local unreadable
+    /bin/sleep 0 & unreadable=$!
+    wait "${unreadable}"   # a process that is gone
+    echo "${unreadable}" > "${HERDR_STUB_DIR}/procs-p2"
+    run add_worker shell
+    assert_refused "was not started by 'just herdr-start'"
+    : > "${HERDR_STUB_DIR}/procs-p2"
+    run add_worker shell
+    assert_refused "was not started by 'just herdr-start'"
+    echo "pane process-info" > "${HERDR_STUB_DIR}/fail"
+    run add_worker shell
+    assert_refused "was not started by 'just herdr-start'"
+}
+
+# --- restored workspaces and herdr-stop (tpl-050) --------------------------------
+
+@test "herdr-start: closes the workspaces that its new server restored, and no other project's" {
+    workspaces proj=w1 other=w2 proj=w3
+    run start
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "restored"
+    [ "$(calls 'workspace close')" = $'w1\nw3' ] || fail "closed:" "$(calls 'workspace close')"
+    [ "$(calls 'workspace create' | wc -l)" -eq 1 ]
+    [ "$(wc -l < "${HERDR_STUB_DIR}/pane-runs")" -eq 3 ]
+}
+
+@test "herdr-start: stops if a restored workspace can't be closed" {
+    workspaces proj=w1
+    echo "workspace close" > "${HERDR_STUB_DIR}/fail"
+    run start
+    [ "${status}" -ne 0 ]
+    assert_output_contains "herdr workspace close w1"
+    [ -z "$(calls 'workspace create')" ] || fail "created a second workspace"
+}
+
+@test "herdr-start: refuses an existing workspace of a server that was already running" {
+    workspace_up
+    REVIEW_CLONE="${CLONE}" REVIEWER_AGENT=shell run start
+    assert_refused "already exists (w1)"
+}
+
+@test "herdr-start: closes nothing if another server came first" {
+    workspaces proj=w1
+    # The server of a simultaneous start answers, and this one's exits.
+    sed -i 's|^    server:) .*|    server:) touch "${d}/server-up"; exit 1 ;;|' bin/herdr
+    run start
+    [ "${status}" -ne 0 ] || fail "${output}"
+    assert_output_contains "Another Herdr server"
+    [ -z "$(calls 'workspace close')$(calls 'workspace create')" ] || fail "changed a workspace"
+}
+
+stop() { just --justfile proj/justfile herdr-stop; }
+
+# assert_stopped <closed workspace>...: the last run closed exactly these, then stopped the server.
+assert_stopped() {
+    [ "${status}" -eq 0 ] || fail "exit ${status}: ${output}"
+    [ "$(calls 'workspace close' | xargs)" = "$*" ] || fail "closed:" "$(calls 'workspace close')"
+    [ "$(grep -E '^(workspace close|server stop)' "${HERDR_STUB_DIR}/calls" | tail -1)" = "server stop" ] || fail "$(cat "${HERDR_STUB_DIR}/calls")"
+    [ ! -f "${HERDR_STUB_DIR}/server-up" ] || fail "the server is still up"
+}
+
+server_with() { forget; touch "${HERDR_STUB_DIR}/server-up"; workspaces "$@"; }
+
+@test "herdr-stop: closes every workspace of the project and no other, then stops the server" {
+    server_with proj=w1 other=w2 proj=w3
+    run stop
+    assert_stopped w1 w3
+    assert_output_lacks WARNING
+    server_with other=w2
+    run stop
+    assert_stopped
+    assert_output_lacks WARNING
+}
+
+@test "herdr-stop: works from a task worktree" {
+    git -C proj worktree add -q .worktrees/task-1 -b task/1
+    server_with proj=w1 task-1=w2
+    run just --justfile proj/.worktrees/task-1/justfile herdr-stop
+    assert_stopped w1
+}
+
+@test "herdr-stop: without a running server it says so and exits 0" {
+    run stop
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "No Herdr server is running"
+    [ -z "$(calls 'server stop')" ] || fail "tried to stop one"
+}
+
+@test "herdr-stop: needs no valid config, and stops a server that carries forwarding variables" {
+    project_config '{"agents": {"worker": "cluade"}}'
+    fake_running_server VSCODE_IPC_HOOK_CLI=/tmp/vscode-ipc-test.sock
+    workspaces proj=w1
+    run stop
+    assert_stopped w1
+}
+
+@test "herdr-stop: warns and still stops if the list can't be read or a close fails" {
+    server_with proj=w1
+    echo "workspace list" > "${HERDR_STUB_DIR}/fail"
+    run stop
+    assert_stopped
+    assert_output_contains WARNING
+    rm "${HERDR_STUB_DIR}/fail"
+    server_with
+    echo "not json" > "${HERDR_STUB_DIR}/workspaces.json"
+    run stop
+    assert_stopped
+    assert_output_contains WARNING
+    server_with proj=w1 proj=w3
+    echo "workspace close" > "${HERDR_STUB_DIR}/fail"
+    run stop
+    assert_stopped w1 w3
+    assert_output_contains "WARNING: Could not close the workspace w1"
+}
+
+@test "herdr-stop: still tries if the server's status can't be read" {
+    server_with proj=w1
+    echo "status server" > "${HERDR_STUB_DIR}/fail"
+    run stop
+    assert_stopped w1
+}
+
+@test "herdr-stop: fails if the server can't be stopped" {
+    server_with proj=w1
+    echo "server stop" > "${HERDR_STUB_DIR}/fail"
+    run stop
+    [ "${status}" -ne 0 ]
+    assert_output_contains "ERROR"
+}
+
+@test "herdr-stop: returns only when the server is down" {
+    server_with proj=w1
+    echo 3 > "${HERDR_STUB_DIR}/lingers"
+    run stop
+    assert_stopped w1
+    [ "$(cat "${HERDR_STUB_DIR}/lingers")" -eq 0 ] || fail "returned while the server still answered"
+}
+
+@test "herdr-stop: in a Herdr pane it prints first, then stops the server on its own" {
+    export XDG_CONFIG_HOME="${BATS_TEST_TMPDIR}/config"
+    mkdir -p config/herdr
+    server_with proj=w1
+    echo "workspace close" > "${HERDR_STUB_DIR}/fail"
+    HERDR_PANE_ID=p3 run stop
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "this pane"
+    assert_output_contains "${PWD}/config/herdr/herdr-stop.log"
+    assert_output_lacks WARNING   # nobody could read it any more
+    for _ in $(seq 1 50); do ! grep -q '^==> .*stopped' config/herdr/herdr-stop.log || break; sleep 0.1; done
+    assert_stopped w1
+    grep -q "WARNING: Could not close the workspace w1" config/herdr/herdr-stop.log || fail "$(cat config/herdr/herdr-stop.log)"
+}
+
 @test "herdr-start from a task worktree starts the main checkout's workspace" {
     git -C proj worktree add -q .worktrees/task-1 -b task/1
     run bash proj/.worktrees/task-1/scripts/herdr-start.sh
@@ -544,34 +756,70 @@ WORKER_REPO_ROOT=${MAIN}" ] || fail "${output}"
     grep -q "^workspace create --cwd ${BATS_TEST_TMPDIR}/proj --label proj " "${HERDR_STUB_DIR}/calls" || fail "$(cat "${HERDR_STUB_DIR}/calls")"
 }
 
-# The JSON paths both modes read, against the installed herdr. The server gets a home and socket of its
-# own: in a Herdr pane the HERDR_* variables point at the live server with the real agents.
-@test "add-worker: works with the real herdr, on a separate server" {
+# --- the real herdr ----------------------------------------------------------------
+
+# The server gets a home and socket of its own: in a Herdr pane the HERDR_* variables point at the live
+# server with the real agents.
+real_herdr() {
     rm bin/herdr
     hash -r
     command -v herdr >/dev/null || skip "herdr not installed"
-    lock_herdr_servers
+    lock_herdr_servers || return 1
     local var
-    for var in $(compgen -e | grep '^HERDR' || true); do unset "${var}"; done
+    # Nor may the server pass on the peer variables of the pane that runs bats.
+    for var in $(compgen -e | grep '^HERDR' || true) WORKER_PANE_ID REVIEWER_PANE_ID MONITOR_PANE_ID WORKER_REPO_ROOT; do unset "${var}"; done
     mkdir -p real/{home,config,state,runtime}
     chmod 700 real/runtime
     export HOME="${PWD}/real/home" XDG_CONFIG_HOME="${PWD}/real/config" XDG_STATE_HOME="${PWD}/real/state" XDG_RUNTIME_DIR="${PWD}/real/runtime"
     ! herdr workspace list >/dev/null 2>&1 || fail "reached a server that isn't the test's" || return 1
+    REAL_HERDR=1   # teardown stops it
+}
+
+# real_server_up: start the test's server. FIRST_LIST is its first successful workspace list.
+real_server_up() {
     herdr server >/dev/null 2>&1 3>&- {HERDR_LOCK_FD}>&- &
     FAKE_SERVER_PID=$!   # teardown stops it
-    for _ in $(seq 1 50); do herdr workspace list >/dev/null 2>&1 && break; sleep 0.1; done
+    local _
+    for _ in $(seq 1 500); do ! FIRST_LIST="$(herdr workspace list 2>/dev/null)" || break; sleep 0.01; done
     herdr workspace list >/dev/null || fail "the test's server did not start" || return 1
     printf '#!/usr/bin/env bash\necho %s\n' "${FAKE_SERVER_PID}" > bin/pgrep
     chmod +x bin/pgrep
+}
 
+# A server started by the command must not keep the lock or bats's FD 3 open.
+without_test_fds() { ( exec 3>&- {HERDR_LOCK_FD}>&-; exec "$@" ); }
+
+labels() { jq -r '[.result.workspaces[].label] | sort | join(" ")'; }
+
+# pane <label>: the ID of the one pane with this label.
+pane() { herdr pane list | jq -er --arg l "$1" '.result.panes[] | select(.label == $l) | .pane_id'; }
+
+# A shell is no agent, so report one, as a CLI's herdr integration does.
+report_reviewer() { herdr pane report-agent "$(pane reviewer)" --source bats --agent codex --state idle >/dev/null; }
+
+# Wait until the command in the pane <label> runs: a second process below the pane's shell.
+wait_for_command() {
+    local id _
+    id="$(pane "$1")"
+    for _ in $(seq 1 50); do
+        ! herdr pane process-info --pane "${id}" \
+            | jq -e '.result.process_info | .shell_pid as $s | any(.foreground_processes[]; .pid != $s)' >/dev/null || return 0
+        sleep 0.1
+    done
+    fail "nothing runs in the pane $1"
+}
+
+# The JSON paths both modes read, against the installed herdr.
+@test "add-worker: works with the real herdr, on a separate server" {
+    real_herdr
+    real_server_up
     herdr workspace create --cwd "${PWD}" --label other --no-focus >/dev/null
     run start shell shell
     [ "${status}" -eq 0 ] || fail "${output}"
     local list worker reviewer monitor added
-    pane() { herdr pane list | jq -er --arg l "$1" '.result.panes[] | select(.label == $l) | .pane_id'; }
     worker="$(pane worker)" reviewer="$(pane reviewer)" monitor="$(pane monitor)"
-    # A shell is no agent, so report one, as a CLI's herdr integration does.
-    herdr pane report-agent "${reviewer}" --source bats --agent codex --state idle >/dev/null
+    report_reviewer
+    wait_for_command reviewer
     run add_worker shell
     [ "${status}" -eq 0 ] || fail "${output}"
     added="$(pane worker-2)"
@@ -583,4 +831,52 @@ WORKER_REPO_ROOT=${MAIN}" ] || fail "${output}"
     for _ in $(seq 1 50); do [ ! -f env.txt ] || break; sleep 0.1; done
     [ "$(cat env.txt)" = "${added} ${reviewer} ${monitor} $(cd proj && pwd -P) ${REVIEW_CLONE}" ] || fail "$(cat env.txt)"
     [ "${added}" != "${worker}" ]
+}
+
+@test "a stop and a restore with the real herdr, on a separate server" {
+    real_herdr
+    real_server_up
+    herdr workspace create --cwd "${PWD}" --label other --no-focus >/dev/null
+    herdr workspace create --cwd "${PWD}" --label proj --no-focus >/dev/null
+    run start shell shell
+    assert_output_contains "already exists"
+    [ "$(herdr workspace list | labels)" = "other proj" ]
+
+    # From another terminal: down when it returns, and only the other project comes back.
+    run just --justfile proj/justfile herdr-stop
+    [ "${status}" -eq 0 ] || fail "${output}"
+    ! kill -0 "${FAKE_SERVER_PID}" 2>/dev/null || [ "$(ps -o stat= -p "${FAKE_SERVER_PID}")" = Z ] || fail "returned with the server up"
+    real_server_up
+    [ "$(labels <<<"${FIRST_LIST}")" = "other" ] || fail "${FIRST_LIST}"
+
+    # Without herdr-stop the workspace comes back, and the server's first list already has it.
+    run start shell shell
+    [ "${status}" -eq 0 ] || fail "${output}"
+    herdr server stop
+    real_server_up
+    [ "$(labels <<<"${FIRST_LIST}")" = "other proj" ] || fail "${FIRST_LIST}"
+    # The human opened it with plain `herdr`, and Herdr resumed the Reviewer.
+    report_reviewer
+    run add_worker shell
+    [ "${status}" -ne 0 ] || fail "${output}"
+    assert_output_contains "was not started by 'just herdr-start'"
+    # herdr-start with a server of its own replaces it.
+    herdr server stop
+    wait "${FAKE_SERVER_PID}" || true
+    FAKE_SERVER_PID=""
+    run without_test_fds bash proj/scripts/herdr-start.sh shell shell
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "restored"
+    [ "$(herdr workspace list | labels)" = "other proj" ] || fail "$(herdr workspace list)"
+    report_reviewer
+    wait_for_command reviewer
+
+    # From a pane of the workspace that it closes.
+    herdr pane run "$(pane monitor)" "just --justfile '${PWD}/proj/justfile' herdr-stop" >/dev/null
+    # This line comes after the close, which ended the pane, and after the stop.
+    for _ in $(seq 1 100); do ! grep -qs '^==> .*stopped' real/config/herdr/herdr-stop.log || break; sleep 0.1; done
+    grep -q '^==> .*stopped' real/config/herdr/herdr-stop.log || fail "not stopped:" "$(cat real/config/herdr/herdr-stop.log)"
+    ! herdr workspace list >/dev/null 2>&1 || fail "the server is still up"
+    real_server_up
+    [ "$(labels <<<"${FIRST_LIST}")" = "other" ] || fail "${FIRST_LIST}"
 }
