@@ -1,6 +1,6 @@
 # Spec 0003: Project Configuration (`.agenticwork.json`)
 
-* **Status:** Approved (2026-12-27); amended 2026-12-28 while planning step 1 (§4.2: `setup-github`'s defaults, §4.7: when the `github` keys become valid); not implemented yet
+* **Status:** Approved (2026-12-27); amended 2026-12-28 while planning step 1 (§4.2: `setup-github`'s defaults, §4.7: when the `github` keys become valid) and after it (§8: no temporary settings on `main` for a live run); not implemented yet
 * **Date:** 2026-12-27
 * **Related ADRs:** `docs/adr/0014-project-configuration.md` (Accepted; amends ADR-0005, ADR-0012 Decision 8 and ADR-0013 Decision 2), ADR-0006, ADR-0012, ADR-0013, spec 0002
 
@@ -242,5 +242,5 @@ Step 3, `agent` gate:
 ## 8. Verification Plan
 
 * **bats** for the reader, the tier ceiling, `pick`'s limit, `pr-status` with `ready_on_green: false`, `publish`'s gate paths and per-gate check, `setup-github`'s payloads per gate, and each `merge` condition, with `gh` stubbed as in the existing tests.
-* **Live,** in the template with tier 2 and `human`: one `pick` → `publish` → `pr-status` run with a changed `ci_timeout_minutes` and `max_open: 1`.
+* **Live,** in the template with tier 2 and `human`: one setting is changed for good through a PR that lists the file under **Gate changes**, and takes effect after the merge (`tpl-039`). The recipes read the file only from `main`, so a live run with temporary values would need a second PR to undo them. The limit and the CI wait stay covered by bats.
 * **Live `agent` gate,** in a throwaway repository: a reviewed task PR merges through `just merge`; one with a change under `scripts/` is refused; a push after green makes the merge fail.
