@@ -1,7 +1,7 @@
 ---
 id: "tpl-048"
 title: "just lint-shell also checks *.bats and *.bash files"
-status: in-review
+status: completed
 priority: low
 dependencies: []
 touches:
@@ -13,12 +13,13 @@ touches:
   - "tests/setup-github.bats"
   - "tests/task-workflow.bats"
   - "explainer/index.html"
-tags: ["template-maintenance", "tests"]
+tags: ["template-maintenance", "tests", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/lint-shell.bats"
+completed_at: 2026-12-28
 ---
 
 # `lint-shell` Covers the Tests
