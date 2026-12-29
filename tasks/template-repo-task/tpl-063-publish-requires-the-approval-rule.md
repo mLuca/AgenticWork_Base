@@ -1,7 +1,7 @@
 ---
 id: "tpl-063"
 title: "Add github.merge_gate: with approval, the recipes push only if main requires the human's approval"
-status: in-progress
+status: in-review
 priority: high
 dependencies: ["tpl-060", "tpl-062"]
 touches:
