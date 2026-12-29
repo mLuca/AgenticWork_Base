@@ -30,7 +30,8 @@ def rules:
     {path: ["pr", "ci_timeout_minutes"], type: "integer", min: 1, max: 9999,  default: 50},
     {path: ["pr", "gate_paths"],         type: "paths",                       default: []},
     {path: ["verify", "timeout_seconds"], type: "integer", min: 1, max: 86400, default: 600},
-    {path: ["github", "tier"],           type: "integer", min: 0, max: 2,     default: 2}
+    {path: ["github", "tier"],           type: "integer", min: 0, max: 2,     default: 2},
+    {path: ["github", "merge_gate"],     type: "choice",  choices: ["approval", "human"], default: "human"}
   ];
 
 # Repository-relative, one optional trailing slash. Any other empty, "." or ".." segment would never
