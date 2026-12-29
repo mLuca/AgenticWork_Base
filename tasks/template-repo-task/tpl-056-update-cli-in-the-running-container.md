@@ -38,6 +38,8 @@ The human wants to test a new version of `claude`, `codex`, `agy` or `herdr` wit
 
 GitHub's API returns the SHA-256 of each release file (`digest`).
 
+On image 0.2.7, another `codex` version changes only the CLI: a background daemon with its own version does the agent's work. `tpl-057` turns it off. Until then, the recipe says so when it changes `codex` and such a daemon runs. From 0.2.8 on there is none, so restarting the CLI is enough.
+
 In scope:
 * **`just update-cli <claude|codex|agy|herdr> [<version>]`** installs that version, `latest` by default, and prints the version before and after. Older versions work too, which is the way back.
 * **`just update-cli`** without arguments changes nothing and lists for each CLI the installed version, the image's version and the latest one. The image's versions are in `/etc/agentic-work/cli-versions`, which `tpl-057` adds, with one `<cli> <version>` per line. Without that file, or if a server can't be reached, the column shows `unknown`.
