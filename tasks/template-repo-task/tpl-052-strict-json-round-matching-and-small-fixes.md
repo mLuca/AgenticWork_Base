@@ -1,7 +1,7 @@
 ---
 id: "tpl-052"
 title: "Strict JSON for .json files, exact round matching in the worklog, and small corrections"
-status: pending
+status: in-progress
 priority: low
 dependencies: []
 touches:
