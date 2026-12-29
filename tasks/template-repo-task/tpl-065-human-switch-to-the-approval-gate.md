@@ -8,7 +8,7 @@ touches: []
 tags: ["template-maintenance", "approval-gate", "human"]
 verify:
   - type: assert
-    check: "main declares merge_gate approval and has the approval and tag creation rulesets with exactly the expected bypass lists; with the token of mLuca-Agents, a merge without approval, a merge after a push that followed the approval, and creating a v* and a base-image/v* tag were all refused; an approved agent PR and a PR by mLuca were merged"
+    check: "main declares merge_gate approval and has the approval and tag creation rulesets with exactly the expected bypass lists; with the token of mLuca-Agents, a merge without approval, a merge after a push that followed the approval, and creating a v* and a base-image/v* tag were all refused; an approved agent PR and a PR by mLuca were merged; setup-github deleted the approval ruleset only with --yes and created it again"
 ---
 
 # Human Gate: The Approval Gate, Live
@@ -33,6 +33,10 @@ On the host, use your own `gh` login except where a step names the agents' token
 4. **Your own PR,** for example the one that completes this task: it can't be merged while a required check is red or running, and merges through the bypass once all are green.
 5. **Tags,** with the agents' token: creating `v0.0.0-gate-test` and `base-image/v0.0.0-gate-test` is refused. Do this only after step 2 reported the `Tag creation` ruleset as active: a tag that does get created can't be deleted without switching a ruleset off first.
 6. Exercise the operations that `tpl-059` listed as not exercised. A commit that fails a check gives the log of a failed run. GitHub deletes merged branches itself, so for the remote deletion restore a merged `fix/*` branch on its PR page and run `just cleanup-merged` while the local branch still exists.
+7. **Switching back,** the one deletion that `setup-github` can do. Only while no agent works and no agent PR is open, because `main` has no approval rule for a moment:
+   * in the host checkout, change `merge_gate` to `human` in `.agenticwork.json`, without committing it;
+   * `bash scripts/setup-github.sh` names the approval ruleset and keeps it; with `--yes` it deletes that ruleset and no other;
+   * `git restore .agenticwork.json`, then `bash scripts/setup-github.sh` creates it again. Check on the Rules page that it is active before any agent goes on.
 
 Pass the agents' token only to the one command that needs it, and keep it out of the shell history and out of agents' panes.
 
