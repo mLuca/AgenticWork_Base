@@ -1,6 +1,6 @@
 # ADR-0006: Single-Dispatcher Task Assignment and Completion on Branch Merge
 
-* **Status:** Accepted (amended by ADR-0012: Worker lifecycle after approval, task pick-up, post-merge cleanup)
+* **Status:** Accepted (amended by ADR-0012: Worker lifecycle after approval, task pick-up, post-merge cleanup; amended by ADR-0015: in Captain mode a host assistant approves the task list)
 * **Date:** 2026-12-02
 * **Supersedes (in part):** ADR-0003 §4 (marking `completed` on `main` after merge)
 

@@ -4,6 +4,7 @@
 * **Date:** 2026-12-27
 * **Related Spec:** `docs/specs/0003-project-configuration.md` (exists only in the template repository; `just init-project` removes it in derived projects)
 * **Amends:** ADR-0005 (the tier is declared and capped; Tier 1 becomes a supported read-only mode), ADR-0012 Decision 8 (one exception to "agents never merge"), ADR-0013 Decision 2 (the required approval is chosen per project)
+* **Amended by:** ADR-0015 (policy key `captain.allowed`; Decision 5's "a host assistant never merges" gets one exception)
 
 ---
 

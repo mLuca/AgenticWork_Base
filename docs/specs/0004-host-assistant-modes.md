@@ -1,8 +1,8 @@
 # Spec 0004: Host Assistant Modes (Buddy and Captain)
 
-* **Status:** Draft
+* **Status:** Approved (2026-12-29, after two reviews by a second agent); not implemented yet
 * **Date:** 2026-12-29
-* **Related ADRs:** `docs/adr/0015-host-assistant-modes.md` (Proposed; amends ADR-0006, ADR-0012 Decision 8, ADR-0013 Decision 2 and ADR-0014 Decisions 4 and 5), ADR-0005, ADR-0008, spec 0002 (Phase 2 is a precondition), spec 0003
+* **Related ADRs:** `docs/adr/0015-host-assistant-modes.md` (Accepted; amends ADR-0006, ADR-0012 Decision 8, ADR-0013 Decision 2 and ADR-0014 Decisions 4 and 5), ADR-0005, ADR-0008, spec 0002 (Phase 2 is a precondition), spec 0003
 
 ---
 
@@ -177,7 +177,7 @@ It needs bash 3.2, `git`, `gh` and `docker` on the host, like the other host scr
 | M1 | How Captain mode starts | The project allows it, and the human asks in the chat for a named scope | The human runs `captain.sh start` themselves (firmer, one more manual step); the request alone, without a project setting |
 | M2 | How long it lasts | Until the scope is done or a blocker comes up; a time limit only if the human names one (the human's decision, 2026-12-29) | 24 hours at most (first draft); per merge |
 | M3 | Is the `approval` gate required? | Yes | Also allow `human`, where agents in the container could merge as well |
-| M4 | PRs with **gate changes** (`scripts/`, `tests/`, CI, skills) | The Captain merges them after its own close review; only the protected files of §4.5 stay with the human | The human merges every PR with gate changes (safer, but in this template that is nearly every PR) |
+| M4 | PRs with **gate changes** (`scripts/`, `tests/`, CI, skills) | The Captain merges them after its own close review; only the protected files of §4.5 stay with the human (accepted 2026-12-29 with `AGENTS.md`, the guards, the CI workflows and the completion of `human` tasks on that list) | The human merges every PR with gate changes (safer, but in this template that is nearly every PR) |
 | M5 | How it merges | Only through `captain.sh merge`; the deny rule for raw `gh pr merge` stays | Lift the deny rule on the host and rely on instructions |
 | M6 | Release tags | The human's: a pushed tag is permanent and other projects build on it | The Captain may release when the scope names it |
 | M7 | Who reviews what the Captain wrote | Always another agent | The Captain's own check is enough for `plan/*` and `fix/*` |
@@ -212,7 +212,7 @@ It needs bash 3.2, `git`, `gh` and `docker` on the host, like the other host scr
 
 ## 6. Architecture & ADR Impact
 
-* **New ADR-0015 (Proposed).** It amends:
+* **New ADR-0015.** It amends:
   * ADR-0006: in Captain mode the task list's human gate passes to the Captain;
   * ADR-0012 Decision 8 and ADR-0013 Decision 2: "the human approves and merges" becomes "the human, or a Captain on the host";
   * ADR-0014 Decisions 4 and 5: a new policy key, and an exception to "a host assistant never merges".

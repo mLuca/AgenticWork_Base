@@ -4,7 +4,7 @@
 * **Date:** 2026-12-27
 * **Related Spec:** `docs/specs/0002-agent-agnostic-guards.md` (exists only in the template repository; `just init-project` removes it in derived projects)
 * **Amends:** ADR-0005 and ADR-0012 Decision 2 (whose token Tier 2 uses), ADR-0012 Decision 8 and spec 0001 Decision D1 (the merge gate becomes hard)
-* **Amended by:** ADR-0014 (Decision 2 applies to projects that declare the `approval` merge gate)
+* **Amended by:** ADR-0014 (Decision 2 applies to projects that declare the `approval` merge gate), ADR-0015 (a Captain on the host may give the approval)
 
 ---
 
