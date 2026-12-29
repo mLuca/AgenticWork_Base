@@ -1,7 +1,8 @@
 name: Base Image Smoke Build
 
-# Builds base-image/Dockerfile end to end so drift in the unpinned vendor installers
-# (herdr, agy, claude) or an upstream release change is caught here instead of on a developer machine.
+# Builds base-image/Dockerfile end to end, on changes and once a week. The agent CLIs and Herdr have fixed
+# versions, but the build still depends on others: a download that disappears, a changed Ubuntu or Node.js
+# package or a changed Claude Code installer is caught here instead of on a developer machine.
 on:
   schedule:
     - cron: "17 4 * * 1"
