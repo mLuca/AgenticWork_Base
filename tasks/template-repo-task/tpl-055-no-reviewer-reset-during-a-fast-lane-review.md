@@ -1,7 +1,7 @@
 ---
 id: "tpl-055"
 title: "just handoff doesn't reset the Reviewer while a Fast Lane branch is open"
-status: pending
+status: in-progress
 priority: low
 dependencies: ["tpl-051"]
 touches:
