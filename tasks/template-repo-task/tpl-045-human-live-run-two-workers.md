@@ -30,5 +30,5 @@ In the container, after `tpl-044` merges. Use the next two real tasks that `just
 
 * [x] `worker-2` starts below `worker`, and its environment has its own `WORKER_PANE_ID`.
 * [x] The Reviewer answers each handoff in the pane that sent it, without an extra instruction in its prompt.
-* [ ] After `just herdr-stop` and a restart that restores the workspace, `just herdr-add-worker` refuses and says what to do. **Not met:** see the `FOLLOW-UP:` in the worklog.
+* [x] After `just herdr-stop` and a restart that restores the workspace, `just herdr-add-worker` refuses and says what to do. Not met in the first run; met after `tpl-050`, see the worklog.
 * [x] The result, including which CLIs ran, is in this task's worklog; anything that went wrong is a `FOLLOW-UP:`.
