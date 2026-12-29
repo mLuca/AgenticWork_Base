@@ -1,7 +1,7 @@
 ---
 id: "tpl-059"
 title: "Human gate: give the agents their own GitHub account and try its token with the recipes"
-status: pending
+status: completed
 priority: high
 dependencies: []
 touches: []
@@ -9,6 +9,7 @@ tags: ["template-maintenance", "approval-gate", "human"]
 verify:
   - type: assert
     check: "mLuca-Agents is a collaborator with write access; the main checkout's .env holds its classic token (public_repo only, at most 90 days); a PR that an agent published with just publish and watched with just pr-status shows mLuca-Agents as its author; the old fine-grained token is revoked"
+completed_at: 2026-12-29
 ---
 
 # Human Gate: The Agents' Own Account
