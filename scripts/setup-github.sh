@@ -1,34 +1,46 @@
 #!/usr/bin/env bash
 # Per-project GitHub setup (spec 0001 §4.9; ADR-0012 Decision 3): applies the tracked rulesets of
 # .github/rulesets/, enables automatic deletion of merged branches, and explains the agents' token
-# for the github.tier that .agenticwork.json declares (spec 0003 §4.2, §4.3; ADR-0014).
+# for the github.tier and github.merge_gate that .agenticwork.json declares (spec 0002 §4.4; spec 0003
+# §4.2 to §4.4; ADR-0013, ADR-0014).
 #
-#   bash scripts/setup-github.sh [--dry-run]     (or: just setup-github [--dry-run])
+#   bash scripts/setup-github.sh [--dry-run] [--yes]     (or: just setup-github [--dry-run] [--yes])
+#
+# --yes confirms deleting the ruleset "Human approval for main" when the merge gate is `human` again.
+# Without it the ruleset is only named. No other ruleset is ever deleted.
 #
 # The human runs it on the host with their own `gh` login, which needs admin rights. It uses only bash
 # (3.2 is enough), git and gh, so Git Bash on Windows works, and it never reads or stores a token.
 # Running it again converges. Exit codes: 0 done, 1 error, 3 this plan has no rulesets (no Tier 2).
 set -euo pipefail
 
-# <file>|<ruleset name>|<target>. tests/setup-github.bats checks it against the files. The template-*
-# ones apply only while .agentic-template exists, and `just init-project` deletes them.
+# <file>|<ruleset name>|<target>|<bypass>. tests/setup-github.bats checks it against the files. The
+# bypass is `none`, or the mode in which the repository admin role may bypass the ruleset. It covers a
+# whole ruleset, so creating tags is separate from the rules that make published tags permanent.
+# approval-* applies only with the merge gate `approval`. The template-* ones apply only while
+# .agentic-template exists, and `just init-project` deletes them.
+APPROVAL_RULESET="Human approval for main"
 RULESETS='
-.github/rulesets/main.json|PRs for main|branch
-.github/rulesets/template-main.json|Template checks for main|branch
-.github/rulesets/template-base-image-tags.json|Base image tags|tag
-.github/rulesets/template-release-tags.json|Release tags|tag
+.github/rulesets/main.json|PRs for main|branch|none
+.github/rulesets/approval-main.json|Human approval for main|branch|pull_request
+.github/rulesets/template-main.json|Template checks for main|branch|none
+.github/rulesets/template-base-image-tags.json|Base image tags|tag|none
+.github/rulesets/template-release-tags.json|Release tags|tag|none
+.github/rulesets/template-tag-creation.json|Tag creation|tag|always
 '
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 info() { printf '==> %s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 
-DRY_RUN=0
-case "$#:${1:-}" in
-    0:) ;;
-    1:--dry-run) DRY_RUN=1 ;;
-    *) die "usage: setup-github.sh [--dry-run]" ;;
-esac
+DRY_RUN=0 YES=0
+for arg in "$@"; do
+    case "${arg}" in
+        --dry-run) DRY_RUN=1 ;;
+        --yes) YES=1 ;;
+        *) die "usage: setup-github.sh [--dry-run] [--yes]" ;;
+    esac
+done
 
 [ "${AGENTIC_WORK_CONTAINER:-}" != 1 ] || die "run this on the host, with your own gh login (it needs admin rights). Your admin login must not enter the container, and the agents' token has no Administration permission."
 command -v gh >/dev/null 2>&1 || die "gh not found. Install the GitHub CLI: https://cli.github.com"
@@ -69,7 +81,8 @@ case "${TIER}" in
 esac
 case "${MERGE_GATE}" in
     '"human"') MERGE_GATE=human ;;
-    *) die "${CONFIG_FILE}: github.merge_gate must be \"human\", not '${MERGE_GATE}'. Nothing was changed." ;;
+    '"approval"') MERGE_GATE=approval ;;
+    *) die "${CONFIG_FILE}: github.merge_gate must be \"human\" or \"approval\", not '${MERGE_GATE}'. Nothing was changed." ;;
 esac
 
 # --- GitHub API ------------------------------------------------------------------
@@ -122,13 +135,14 @@ info "Applying github.tier ${TIER}, github.merge_gate ${MERGE_GATE} (from ${CONF
 
 # The rulesets that apply here. All files must exist before anything is written.
 selected=""
-while IFS='|' read -r file name target; do
+while IFS='|' read -r file name target bypass; do
     [ -n "${file}" ] || continue
     case "${file}" in
         */template-*) [ -f .agentic-template ] || continue ;;
+        */approval-*) [ "${MERGE_GATE}" = approval ] || continue ;;
     esac
     [ -f "${file}" ] || die "${file} is missing. Nothing was changed."
-    selected="${selected}${file}|${name}|${target}
+    selected="${selected}${file}|${name}|${target}|${bypass}
 "
 done <<<"${RULESETS}"
 
@@ -170,10 +184,15 @@ plan_ruleset() {
     printf -- '--- %s:\n%s\n' "$1" "$(cat "$1")"
 }
 
-# apply_ruleset <file> <name> <id or empty>: create or replace it, then verify what GitHub stored.
-# Returns 1 if the plan has no rulesets.
+# apply_ruleset <file> <name> <id or empty> <bypass>: create or replace it, then verify what GitHub
+# stored: it must be active and have exactly the expected bypass actors. Returns 1 if the plan has no
+# rulesets.
 apply_ruleset() {
-    local id="$3" done_word=applied
+    local id="$3" done_word=applied actors="[]" bypass="no bypass actors"
+    if [ "$4" != none ]; then
+        actors='[{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "'"$4"'"}]' # 5 is admin
+        bypass="bypass actors: only the admin role, mode $4"
+    fi
     if [ -n "${id}" ]; then
         api --method PUT "repos/${REPO}/rulesets/${id}" --input "$1" --jq .id
     else
@@ -184,26 +203,46 @@ apply_ruleset() {
         api_failed "could not write ruleset '$2'"
     }
     id="${OUT}"
-    api "repos/${REPO}/rulesets/${id}" --jq '.enforcement == "active" and .bypass_actors == []' || api_failed "could not read back ruleset '$2'"
-    [ "${OUT}" = true ] || die "ruleset '$2' is not active, or it has bypass actors. Check https://github.com/${REPO}/rules/${id}"
-    info "${done_word} '$2' (ruleset ${id}, active, no bypass actors)"
+    # GitHub may add fields to an actor. It leaves out the whole list for a login without write access.
+    api "repos/${REPO}/rulesets/${id}" --jq '.enforcement == "active" and (.bypass_actors
+        | type == "array" and map({actor_id, actor_type, bypass_mode}) == '"${actors}"')' \
+        || api_failed "could not read back ruleset '$2'"
+    [ "${OUT}" = true ] || die "ruleset '$2' is not as expected (active, ${bypass}). Check https://github.com/${REPO}/rules/${id}"
+    info "${done_word} '$2' (ruleset ${id}, active, ${bypass})"
     collect_required_checks "${id}"
+}
+
+# After a change back to `human`: name the approval ruleset <id>, and delete it only with --yes.
+retire_approval_ruleset() {
+    local found="'${APPROVAL_RULESET}' (ruleset $1)"
+    if [ "${YES}" -eq 0 ]; then
+        warn "${found} exists, but github.merge_gate is human. It stays, so GitHub still requires an approval on main. To delete it, run this again with --yes."
+    elif [ "${DRY_RUN}" -eq 1 ]; then
+        info "would delete ${found}, because github.merge_gate is human"
+    else
+        api --method DELETE "repos/${REPO}/rulesets/$1" || api_failed "could not delete ${found}"
+        info "deleted ${found}, because github.merge_gate is human"
+    fi
 }
 
 HAS_RULESETS=1
 # Without includes_parents=false the list has the organization's rulesets too.
 if api --paginate "repos/${REPO}/rulesets?includes_parents=false&per_page=100" --jq '.[] | "\(.id) \(.target) \(.name)"'; then
     existing="${OUT}"
-    while IFS='|' read -r file name target; do
+    while IFS='|' read -r file name target bypass; do
         [ -n "${file}" ] || continue
         id="$(find_ruleset "${existing}" "${name}" "${target}")"
         if [ "${DRY_RUN}" -eq 1 ]; then
             plan_ruleset "${file}" "${name}" "${id}"
-        elif ! apply_ruleset "${file}" "${name}" "${id}"; then
+        elif ! apply_ruleset "${file}" "${name}" "${id}" "${bypass}"; then
             HAS_RULESETS=0
             break
         fi
     done <<<"${selected}"
+    if [ "${MERGE_GATE}" = human ] && [ "${HAS_RULESETS}" -eq 1 ]; then
+        id="$(find_ruleset "${existing}" "${APPROVAL_RULESET}" branch)"
+        [ -z "${id}" ] || retire_approval_ruleset "${id}"
+    fi
 elif plan_has_no_rulesets; then
     HAS_RULESETS=0
 else
@@ -226,14 +265,17 @@ fi
 # --- token instructions ----------------------------------------------------------
 
 # Only those of the declared tier. Tiers 0 and 1 never describe a token that can write.
+# In tier 2 the merge gate decides whose token it is.
 token_instructions() {
-    case "${TIER}" in
-        0) cat <<EOF2 ;;
+    local scope=public_repo
+    [ "${PRIVATE}" != true ] || scope=repo
+    case "${TIER}:${MERGE_GATE}" in
+        0:*) cat <<EOF2 ;;
 
 Next: nothing. This project declares github.tier 0, so put no token into .env, and remove one that is there.
 The agents commit locally; you push, open PRs and merge from the host (see .env.example).
 EOF2
-        1) cat <<EOF2 ;;
+        1:*) cat <<EOF2 ;;
 
 Next: the agents' read-only token. This project declares github.tier 1: the agents may look at PRs and CI,
 and you push, open PRs and merge from the host. GitHub creates fine-grained tokens only in the browser, so
@@ -252,7 +294,27 @@ this step is yours. Skip it if .env already has a valid one.
        GH_TOKEN=<the token>
      Leave the --env-file line in .devcontainer/devcontainer.json commented out: only the just recipes read it.
 EOF2
-        2) cat <<EOF2 ;;
+        2:approval) cat <<EOF2 ;;
+
+Next: the agents' token. This project declares github.merge_gate approval, so the token belongs to a machine
+user: a second GitHub account that you control and only the agents use. Skip what is already done.
+
+  1. Give the machine user write access to ${REPO}, never admin, at
+     https://github.com/${REPO}/settings/access and accept the invitation as that account.
+     Invite it only to projects run with agents: its token reaches every repository that it can write to.
+  2. Signed in as the machine user, open https://github.com/settings/tokens/new (a classic token, because
+     fine-grained ones don't cover the repositories of another personal account)
+  3. Expiration: at most 90 days. GitHub also offers no expiration: don't choose that.
+  4. Scopes: only ${scope}. Never workflow, admin:* or delete_repo.
+  5. Put it into .env in the main checkout (gitignored, never commit it) as the line
+       GH_TOKEN=<the token>
+     Leave the --env-file line in .devcontainer/devcontainer.json commented out: only the just recipes read it.
+
+Merging to main with this gate:
+  - an agent's PR: approve it, then merge it. A push after your approval needs a new one.
+  - your own PR: merge it through the bypass for admins. The required checks still apply.
+EOF2
+        2:human) cat <<EOF2 ;;
 
 Next: the agents' token. GitHub creates fine-grained tokens only in the browser, so this step is yours.
 Skip it if .env already has a valid one.
