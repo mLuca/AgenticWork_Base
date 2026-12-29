@@ -208,9 +208,43 @@ cmd_active() {
     done
 }
 
+# open_review <id> <branch>: print why the Reviewer may be in the middle of another review, or nothing if
+# it isn't. Reads the working trees of all other task/* branches, because a verdict changes the file there
+# before it is committed. Never fails: what can't be read counts as an open review.
+open_review() {
+    local id="$1" own="$2" list line tree="" files f content status other
+    list="$(git worktree list --porcelain)" || { echo "the worktrees can't be listed"; return 0; }
+    while IFS= read -r line; do
+        case "${line}" in
+            "worktree "*) tree="${line#worktree }"; continue ;;
+            "branch refs/heads/${own}") continue ;;
+            "branch refs/heads/task/"*) ;;
+            *) continue ;;
+        esac
+        files="$(list_task_files "${tree}/tasks" 2>/dev/null)" || { echo "the task files in ${tree} can't be read"; return 0; }
+        while IFS= read -r f; do
+            [ -n "${f}" ] || continue
+            content="$(cat "${f}" 2>/dev/null)" || { echo "${f} can't be read"; return 0; }
+            status="$(fm_scalar status <<<"${content}")"
+            if [ -z "${status}" ]; then
+                # Without frontmatter it is no task; empty or half of one is a file that is being written.
+                [ -z "${content}" ] || [ "${content:0:3}" = "---" ] || continue
+                echo "${f} has no status"
+                return 0
+            fi
+            [ "${status}" = in-review ] || continue
+            other="$(fm_scalar id <<<"${content}")"
+            if [ "${other}" != "${id}" ] && ! has_tag approved <<<"${content}"; then
+                echo "task ${other} is under review (${tree})"
+                return 0
+            fi
+        done <<<"${files}"
+    done <<<"${list}"
+}
+
 cmd_handoff() {
     [ "$#" -ge 2 ] || die "usage: handoff <id> <round> [note]"
-    local id="$1" round="$2" note="${3:-}" loc root branch file status gate code wl msg sha
+    local id="$1" round="$2" note="${3:-}" loc root branch file status gate code wl msg sha keep
     check_round "${round}"
     loc="$(task_branch_root)" || exit 1 # not a process substitution: its failure must stop us
     root="${loc%%$'\n'*}"
@@ -244,6 +278,17 @@ cmd_handoff() {
     commit_tasks "chore(tasks): hand off task ${id} for review (round ${round}/3)"
     sha="$(git rev-parse HEAD)"
     info "Committed handoff ${sha}. Send the envelope below to the Reviewer (herdr agent prompt \"\$REVIEWER_PANE_ID\" ...)."
+    # After the commit: of two Workers that hand off at the same time, at least one sees the other's review.
+    if [ "${round}" -gt 1 ]; then
+        keep="Round ${round}/3 continues the review of ${id}"
+    else
+        keep="$(open_review "${id}" "${branch}")"
+    fi
+    if [ -n "${keep}" ]; then
+        info "Do not send /clear to the Reviewer: ${keep}."
+    else
+        info "Send /clear to the Reviewer first, wait until it is idle again, then send the envelope: no other review is open."
+    fi
     printf "[HANDOFF:REVIEW] task=%s branch=%s commit=%s round=%s/3 worktree=%s — Please activate the review-task skill: read task state via \`taskmd -d %s/tasks\`, review commit %s in your clone, verify \`just %s\` passes, record the verdict with \`WORKER_TREE=%s just verdict %s <approve|changes|block> %s \"<summary>\"\`, and reply to pane %s with the envelope it prints.\n" \
         "${id}" "${branch}" "${sha}" "${round}" "${root}" "${root}" "${sha}" "${gate}" "${root}" "${id}" "${round}" "${HERDR_PANE_ID:-<worker_pane_id>}"
 }
