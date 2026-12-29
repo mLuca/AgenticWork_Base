@@ -1,7 +1,7 @@
 ---
 id: "tpl-047"
 title: "herdr-start: order of the checks, missing workspace ID and tests for the credential self-test; review-task finds every task"
-status: in-review
+status: completed
 priority: low
 dependencies: ["tpl-044"]
 touches:
@@ -10,7 +10,7 @@ touches:
   - ".agents/skills/review-task/SKILL.md"
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "herdr"]
+tags: ["template-maintenance", "herdr", "approved"]
 verify:
   - type: bash
     run: "just check-template"
@@ -18,6 +18,7 @@ verify:
     run: "bats tests/herdr-start.bats"
   - type: bash
     run: "grep -q 'git clone --no-local' .agents/skills/review-task/SKILL.md"
+completed_at: 2026-12-29
 ---
 
 # Duplicate-Workspace Check and the Reviewer's Clone
