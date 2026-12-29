@@ -1,7 +1,7 @@
 ---
 id: "tpl-058"
 title: "Human gate: build, tag, and adopt base image 0.2.8, and try just update-cli"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-057"]
 touches: []
@@ -9,6 +9,7 @@ tags: ["template-maintenance", "base-image", "human"]
 verify:
   - type: assert
     check: "base-image/v0.2.8 on origin and the revision label of agentic-work-base:0.2.8 name the same commit; in the rebuilt devcontainer, the four CLIs have the versions in /etc/agentic-work/cli-versions, also after agy and claude ran for a while; just update-cli changes a version and back; codex 0.180.0 refuses git push and gh, forgets its context after /clear, and starts no app-server daemon"
+completed_at: 2026-12-29
 ---
 
 # Human Gate: Adopt Base Image `0.2.8`
@@ -29,6 +30,6 @@ On the host, after `tpl-057` is merged and with no task in flight:
 
 ## Acceptance Criteria
 
-* [ ] The `verify` block holds.
-* [ ] The comment in `base-image.yml` is right.
-* [ ] The result is in this task's worklog; anything that went wrong is a `FOLLOW-UP:`.
+* [x] The `verify` block holds.
+* [x] The comment in `base-image.yml` is right.
+* [x] The result is in this task's worklog; anything that went wrong is a `FOLLOW-UP:`.
