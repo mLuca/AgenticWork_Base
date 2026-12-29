@@ -24,6 +24,7 @@ Do NOT create `tasks/` files or write implementation code until the human has ex
    * Ask concise, targeted questions to clarify goals, non-goals, constraints, failure modes, and edge cases.
    * Surface at least two viable design options when non-obvious tradeoffs exist, with a clear recommendation.
 3. **Write the spec:**
+   * First make sure you are on a `plan/<slug>` branch, never on `main` (`git branch --show-current`). If not, run from the main checkout: `just sync-main`, then `git worktree add .worktrees/plan-<slug> -b plan/<slug> main`, and write the spec and any ADR in that worktree.
    * Copy `docs/specs/0000-template.md` to `docs/specs/NNNN-<slug>.md` (next sequential 4-digit number).
    * Fill in every section cleanly: Problem, Goals, Non-Goals, Proposed Design, Edge Cases, Architecture/ADR Impact, Acceptance Criteria, and Verification Plan.
 4. **Check ADR impact:**

@@ -115,6 +115,12 @@ task_file() {
 
 worklog_file() { printf '%s/.worklogs/%s.md\n' "$(dirname "$1")" "$2"; }
 
+# has_round <Worker|Reviewer> <round> <worklog>: does the worklog hold this round's entry? Only a line
+# that starts like a real entry counts, so notes may mention other rounds.
+has_round() {
+    [ -f "$3" ] && grep -q "^$1 (Round $2/3):" "$3"
+}
+
 # Pathspecs such as `-- tasks` are relative to the current directory, so work from the repo root.
 cd_repo_root() {
     local top
@@ -218,7 +224,7 @@ cmd_handoff() {
         *) die "task ${id} is '${status}'; a handoff needs in-progress (or in-review for a re-handoff)." ;;
     esac
     wl="$(worklog_file "${file}" "${id}")"
-    if [ -f "${wl}" ] && grep -Fq "Worker (Round ${round}/3)" "${wl}"; then
+    if has_round Worker "${round}" "${wl}"; then
         die "Round ${round}/3 was already handed off for ${id}; use the next round."
     fi
     dirty_outside_tasks && die "uncommitted changes outside tasks/: commit your code before handing off."
@@ -261,10 +267,10 @@ cmd_verdict() {
     status="$(fm_scalar status < "${file}")"
     [ "${status}" = in-review ] || die "task ${id} is '${status}' in ${tree}; expected in-review (did the Worker commit its handoff?)."
     wl="$(worklog_file "${file}" "${id}")"
-    if [ ! -f "${wl}" ] || ! grep -Fq "Worker (Round ${round}/3)" "${wl}"; then
+    if ! has_round Worker "${round}" "${wl}"; then
         die "no 'Worker (Round ${round}/3)' handoff in ${wl}: check the round number."
     fi
-    if grep -Fq "Reviewer (Round ${round}/3)" "${wl}"; then
+    if has_round Reviewer "${round}" "${wl}"; then
         die "a Round ${round}/3 verdict is already recorded for ${id}."
     fi
     branch="$(git -C "${tree}" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '?')"
@@ -400,7 +406,7 @@ cmd_reopen() {
     status="$(fm_scalar status < "${file}")"
     [ "${status}" = completed ] || die "task ${id} is '${status}'; only a completed (published) task can be reopened."
     wl="$(worklog_file "${file}" "${id}")"
-    round="$({ grep -oE '^Worker \(Round [1-3]/3\)' "${wl}" 2>/dev/null || true; } | grep -oE '[1-3]/' | sort | tail -n 1)" || round=""
+    round="$({ grep -oE '^Worker \(Round [1-3]/3\):' "${wl}" 2>/dev/null || true; } | grep -oE '[1-3]/' | sort | tail -n 1)" || round=""
     round="${round%/}"
     [ -n "${round}" ] || die "no handoff of ${id} in ${wl}, so there is no round to continue from."
     # A commit limited to tasks/ is impossible during a merge, and it would pick up edits made by hand.
