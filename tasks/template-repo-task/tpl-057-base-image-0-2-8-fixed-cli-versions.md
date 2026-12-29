@@ -1,7 +1,7 @@
 ---
 id: "tpl-057"
 title: "Base image 0.2.8: fixed versions of claude, codex, agy and herdr, no updates on their own, no Codex daemon"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-054", "tpl-056"]
 touches:
