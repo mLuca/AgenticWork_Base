@@ -1,7 +1,7 @@
 ---
 id: "tpl-056"
 title: "just update-cli tries another version of an agent CLI or Herdr in the running container"
-status: in-progress
+status: in-review
 priority: medium
 dependencies: []
 touches:
