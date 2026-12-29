@@ -1,17 +1,18 @@
 ---
 id: "tpl-055"
 title: "just handoff doesn't reset the Reviewer while a Fast Lane branch is open"
-status: pending
+status: completed
 priority: low
 dependencies: ["tpl-051"]
 touches:
   - "scripts/task-workflow.sh"
   - "tests/task-workflow.bats"
   - ".agents/skills/work-task/SKILL.md"
-tags: ["template-maintenance", "herdr"]
+tags: ["template-maintenance", "herdr", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-29
 ---
 
 # No Reviewer Reset During a Fast Lane Review

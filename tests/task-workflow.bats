@@ -495,6 +495,26 @@ assert_no_reset() {
     assert_no_reset "${O}"
 }
 
+@test "handoff: a worktree on a fix/* branch counts as an open review (Fast Lane, no task file)" {
+    claim
+    git worktree add -q "${BATS_TEST_TMPDIR}/fast lane" -b fix/typo main
+    hand_off t-1 1
+    assert_no_reset "fix/typo"
+    assert_output_contains "${BATS_TEST_TMPDIR}/fast lane"
+    [ "$(wc -l < "${BATS_TEST_TMPDIR}/envelope")" -eq 1 ]
+    grep -q '^\[HANDOFF:REVIEW\] task=t-1 .* with the envelope it prints\.$' "${BATS_TEST_TMPDIR}/envelope"
+    run cat "${BATS_TEST_TMPDIR}/envelope"
+    assert_output_lacks "fix/typo"
+}
+
+@test "handoff: a fix/* branch without a worktree and a plan/* worktree don't prevent the reset" {
+    claim
+    git branch -q fix/typo main
+    git worktree add -q "${BATS_TEST_TMPDIR}/plan" -b plan/next main
+    hand_off t-1 1
+    assert_reset
+}
+
 @test "handoff: notes without frontmatter and the README under tasks/ are no unreadable tasks" {
     other_worker
     claim

@@ -73,7 +73,7 @@ envelope="$(just handoff <id> <round> "<what you tested, what you did not run>")
 
 On stderr it also says whether the Reviewer gets a new context. Follow that line; don't decide by the pane's state, because the Reviewer is shown as `idle` while its gate runs in the background:
 * **`Send /clear to the Reviewer first`** (round 1, no other review open): wait, send `/clear`, wait, then send the envelope.
-* **`Do not send /clear`** (rounds 2 and 3, another task under review, or a task file that can't be read): wait, then send only the envelope.
+* **`Do not send /clear`** (rounds 2 and 3, another task under review, a worktree on a Fast Lane `fix/*` branch, or a task file that can't be read): wait, then send only the envelope.
 
 Send both with the `herdr-orchestrate` skill, which shows the commands, to `$REVIEWER_PANE_ID` (falling back to the pane labeled `reviewer` in `herdr pane list`).
 
