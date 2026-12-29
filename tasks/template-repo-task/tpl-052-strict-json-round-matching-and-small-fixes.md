@@ -1,7 +1,7 @@
 ---
 id: "tpl-052"
 title: "Strict JSON for .json files, exact round matching in the worklog, and small corrections"
-status: in-review
+status: completed
 priority: low
 dependencies: []
 touches:
@@ -15,10 +15,11 @@ touches:
   - "scripts/build-base-image.sh"
   - "tests/build-base-image.bats"
   - "explainer/index.html"
-tags: ["template-maintenance"]
+tags: ["template-maintenance", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-29
 ---
 
 # Strict JSON, Round Matching and Small Corrections
