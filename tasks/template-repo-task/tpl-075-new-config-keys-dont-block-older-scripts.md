@@ -9,16 +9,19 @@ touches:
   - "scripts/agent-github.sh"
   - "scripts/agent-flow.sh"
   - "scripts/agent-pr.sh"
+  - "scripts/task-workflow.sh"
   - "tests/agent-config.bats"
   - "tests/agent-github.bats"
   - "tests/agent-flow.bats"
   - "tests/agent-pr.bats"
+  - "tests/task-workflow.bats"
+  - "tests/herdr-start.bats"
 tags: ["template-maintenance", "project-config", "agent-prs"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
-    run: "bats tests/agent-config.bats tests/agent-github.bats tests/agent-flow.bats tests/agent-pr.bats"
+    run: "bats tests/agent-config.bats tests/agent-github.bats tests/agent-flow.bats tests/agent-pr.bats tests/task-workflow.bats tests/herdr-start.bats"
 ---
 
 # New Settings and Older Scripts
@@ -35,12 +38,12 @@ The recipes read `.agenticwork.json` from `origin/main`, but with the scripts of
 * **`just pick`** syncs `main` after loading the old reader, and fails once.
 * **`just cleanup-merged`** in a main checkout that isn't synced yet fails until `just sync-main` ran.
 * **`just sync-main` in a private repository** fails as soon as `origin/main` was fetched by something else, such as an editor: it needs the token, for that the tier, and for that the settings. No recipe gets out of this.
-* **A task branch from before the merge** can't run `just pr-status`, nor any other recipe that reads the settings.
+* **A task branch from before the merge** can't run `just pr-status`, `just publish`, `just reopen` or `just verify`. In an outdated main checkout, `just herdr-start` and `just herdr-add-worker` fail as well.
 
 In scope:
-* **Fetching for a sync** takes the tier from local `main`, whose settings match the scripts of the main checkout. Tier 0 still never loads the token.
-* **`pick`** continues with the new scripts if its sync changed them, once, with the same arguments.
-* **Everywhere else** the error stays an error. If the reader on `origin/main` differs from the one that runs, the message adds the cause and the way out: `just sync-main` in the main checkout; on a branch, the same script of the synced main checkout, as a command to copy.
+* **Fetching for a sync** reads the tier from `origin/main`, as today. Only if those settings are rejected, the reader on `origin/main` differs from the one that runs, and local `main` exists, it takes the tier from local `main`, whose settings match the scripts of the main checkout. If the rejected settings say `github.tier: 0`, that still counts: the fallback never loads a token that `main` has just forbidden. A missing local `main` never means the default tier.
+* **`pick`** continues with the new scripts if its sync changed them, once, with the same arguments. It starts the script of the main checkout, not its own copy, because it also runs from other worktrees, and only if `main` is checked out there; otherwise it stops with the hint below.
+* **Everywhere else** the error stays an error. If the reader on `origin/main` differs from the one that runs, the message adds the cause and the way out: `just sync-main` in the main checkout; on a branch, the synced main checkout's copy of the scripts. This check sits in `scripts/agent-config.sh`, so every caller gets it, `just verify` and `herdr-start` included. `agent-pr.sh` and `task-workflow.sh` add their exact command to copy.
 
 The reader stays strict: an unknown key is never ignored, and no default replaces a value that can't be read (ADR-0014). A typo on `main` with up-to-date scripts gives the same error as today, without the hint.
 
@@ -51,8 +54,8 @@ Out of scope:
 
 * [ ] With an unknown key on an already fetched `origin/main`, `sync-main` succeeds in a public and in a private repository.
 * [ ] `pick` succeeds in the run that brings the new key and a reader that knows it, and restarts at most once.
-* [ ] With tier 0 on local `main`, a sync loads no token.
-* [ ] `cleanup-merged` in an outdated main checkout, and `pr-status` on an older branch, exit 1, change nothing, and print the matching way out. Following it works.
+* [ ] A sync loads no token if `origin/main` says tier 0, whatever local `main` says, also without a local `main` and also if the same commit adds an unknown key.
+* [ ] `cleanup-merged` in an outdated main checkout, and `pr-status`, `reopen` and `verify` on an older branch, exit 1, change nothing, and print the matching way out. Following it works.
 * [ ] An unknown key with up-to-date scripts gives today's error without the hint.
 * [ ] `just check-template` passes.
 
