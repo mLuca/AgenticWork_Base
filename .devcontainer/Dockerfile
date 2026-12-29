@@ -10,12 +10,8 @@
 
 # BASE_IMAGE names the image; switching to a published registry image later (ADR-0007) only changes it.
 ARG BASE_IMAGE=agentic-work-base
-ARG BASE_IMAGE_TAG=0.2.6
+ARG BASE_IMAGE_TAG=0.2.7
 FROM ${BASE_IMAGE}:${BASE_IMAGE_TAG}
-
-# Mount point of the per-project git identity volume (devcontainer.json, ADR-0011). Created as
-# `dev` so the new named volume inherits dev ownership; keep it before any `USER root` below.
-RUN mkdir -p /home/dev/.config/git
 
 # ==============================================================================
 # Add your project's language toolchain below (keep agent tooling in base-image)

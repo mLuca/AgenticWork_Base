@@ -226,5 +226,5 @@ Skip it if .env already has a valid one.
      Leave everything else at "No access", above all Workflows and Administration.
   5. Put it into .env in the main checkout (gitignored, never commit it) as the line
        GH_TOKEN=<the token>
-     Leave the runArgs line in .devcontainer/devcontainer.json commented out: only the just recipes read it.
+     Leave the --env-file line in .devcontainer/devcontainer.json commented out: only the just recipes read it.
 EOF2

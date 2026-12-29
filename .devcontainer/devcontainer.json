@@ -13,10 +13,15 @@
     // /etc/gitconfig (repos under /workspaces/ and /tmp/herdr-review/ only; see ADR-0009), so the
     // bind-mounted host .git/config stays untouched and host pushes are unaffected.
   },
-  // Leave this line commented out (ADR-0012). The agents' GitHub token (`GH_TOKEN`) goes into `.env` in the
-  // main checkout (see `.env.example`), and only the `just` recipes read it there, each time they run. With
-  // --env-file, every agent pane would have the token in its environment.
-  // "runArgs": ["--env-file", "${localWorkspaceFolder}/.env"],
+  // The only list of `docker run` options: add yours here, because a second one would replace it.
+  "runArgs": [
+    // Setuid programs can't raise privileges. Nothing here needs them: there is no sudo (ADR-0003).
+    "--security-opt=no-new-privileges:true"
+    // Leave the next line commented out (ADR-0012). The agents' GitHub token (`GH_TOKEN`) goes into `.env`
+    // in the main checkout (see `.env.example`), and only the `just` recipes read it there, each time they
+    // run. With --env-file, every agent pane would have the token in its environment.
+    // , "--env-file", "${localWorkspaceFolder}/.env"
+  ],
   "mounts": [
     // Per-project auth/state volumes (${devcontainerId}): logins survive rebuilds
     // of THIS project without sharing tokens, session history, or hooks across projects.

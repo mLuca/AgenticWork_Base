@@ -40,3 +40,7 @@ An independent review of the initial `AgenticWork_Base` template surfaced severa
 
 * **Positive:** True cross-project isolation for both code and CLI state; reproducible, rate-limit-free Docker builds; fail-loud verification gates backed by CI; conflict-free Worker/Reviewer checkouts; accurate task dependency gating on `main`.
 * **Negative / Tradeoffs:** You authenticate `agy`/`claude`/`codex` once per *new* project (rather than once globally across all projects), and upgrading pinned tools requires bumping versions/checksums in `base-image/Dockerfile`.
+
+## Update (2026-12-29, tpl-053): `no-new-privileges`
+
+`.devcontainer/devcontainer.json` starts the container with `--security-opt=no-new-privileges:true`. Without `sudo` (Decision 1), setuid programs of the base system could still raise privileges, and nothing in the container needs them to. A derived project that does need one at run time has to remove the option.

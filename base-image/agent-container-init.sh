@@ -75,12 +75,14 @@ else
   jq . <<<"${AGY_MANAGED}" > "${AGY_SETTINGS}"
 fi
 
-# 2. OpenAI Codex CLI: disable nested sandbox inside Docker; avoid interactive stalls.
+# 2. OpenAI Codex CLI: disable nested sandbox inside Docker; avoid interactive stalls. The update dialog
+#    is one: the image pins the version, and Herdr shows a pane that waits in the dialog as `blocked`.
 #    TOML has no jq equivalent here, so each managed key is prepended (top-level keys must precede
 #    any [table]) only when the top-level section of config.toml does not already set it.
 CODEX_CONFIG="${HOME}/.codex/config.toml"
 CODEX_MANAGED='approval_policy = "never"
-sandbox_mode = "danger-full-access"'
+sandbox_mode = "danger-full-access"
+check_for_update_on_startup = false'
 touch "${CODEX_CONFIG}"
 codex_top="$(awk '/^[[:space:]]*\[/{exit} {print}' "${CODEX_CONFIG}")"
 codex_missing=""

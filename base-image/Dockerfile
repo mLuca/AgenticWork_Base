@@ -282,6 +282,7 @@ RUN mkdir -p \
     "/home/${USERNAME}/.claude/skills" \
     "/home/${USERNAME}/.codex" \
     "/home/${USERNAME}/.agents/skills" \
+    "/home/${USERNAME}/.config/git" \
     "/home/${USERNAME}/.local/share/bash-history"
 
 CMD ["bash"]
