@@ -206,6 +206,14 @@ herdr-add-worker worker="":
 herdr-stop:
     bash ./scripts/herdr-stop.sh
 
+# Only the human decides about updates: no other recipe or skill calls this. Without arguments it lists the
+# installed, the image's and the latest versions. The next rebuild brings back the image's versions.
+# Example: just update-cli agy          (latest)
+#          just update-cli agy 1.6.4
+# Human: try another version of claude, codex, agy or herdr in the running container (container-only)
+update-cli cli="" version="":
+    @bash ./scripts/update-cli.sh {{quote(cli)}} {{quote(version)}}
+
 # Inspect Herdr panes and integration status
 herdr-status:
     herdr integration status

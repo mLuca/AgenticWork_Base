@@ -186,6 +186,24 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
 
 ---
 
+## Trying Another CLI Version
+
+`just update-cli` (`scripts/update-cli.sh`) puts another version of `claude`, `codex`, `agy` or `herdr` into the running container, without a new image. **You decide about updates:** no other recipe or skill calls it.
+
+```bash
+just update-cli                  # list the installed, the image's and the latest versions; changes nothing
+just update-cli agy              # install the latest version
+just update-cli agy 1.6.4        # install this version; an older one is the way back
+```
+
+* **How long it lasts:** the change survives a restart of the container. The next rebuild brings back the image's versions, so a rebuild undoes every experiment.
+* **If it fails:** the working version stays in place. A new program replaces it only after it has started and reported the expected version; for `claude`, whose installer switches by itself, the recipe checks afterwards and switches back. Downloads of `agy` and `herdr` are compared with the SHA-256 that GitHub publishes.
+* **Afterwards:** a running agent keeps its old version until you restart its CLI in the pane. `herdr` can only be changed while no server runs, so run `just herdr-stop` first (it ends the agents' conversations) and `just herdr-start` afterwards. The recipe prints what applies, also when a CLI may update itself again.
+* **`unknown` in the list:** the vendor's server can't be reached, or, in the column `IMAGE`, the image doesn't list its versions in `/etc/agentic-work/cli-versions`.
+* **Adopting a version:** change the image in the template, so that every rebuild and every project gets it: edit `base-image/Dockerfile`, raise `base-image/VERSION`, release the image, and raise `BASE_IMAGE_TAG` in the project.
+
+---
+
 ## Skills Split: Superpowers vs. Repo Skills
 
 | Location | Skills Included | Purpose |
