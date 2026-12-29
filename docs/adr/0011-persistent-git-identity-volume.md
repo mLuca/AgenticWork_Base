@@ -35,3 +35,7 @@ The mechanism must carry **no credentials** (ADR-0010), must not modify the bind
 * **Negative / Tradeoffs:** One more per-project volume, plus a one-time `git config` per project when VS Code does not seed it. Any other git preference written to `~/.config/git/config` is deliberately dropped at the next container creation; keep such preferences in `~/.gitconfig` (lost on rebuild) or in the project.
 * **Residual:** Between rebuilds, an agent can still change the identity or add keys to the volume file, which then apply inside the container until the next creation rewrites it. This adds no host path: the host never reads this file. The identity itself is not a secret.
 * **Follow-up / Doc Impact:** `README.md` Quick Start documents the setup next to the ADR-0010 host settings; the explainer counts five per-project volumes.
+
+## Update (2026-12-29, tpl-053): the base image creates the mount point
+
+From base image `0.2.7` on, `base-image/Dockerfile` creates `/home/dev/.config/git` with the other mount points, instead of `.devcontainer/Dockerfile` (Decision 1). In a derived project that put `USER root` above the old line, the folder, and so the new volume, belonged to root. The old line does no harm in projects that still have it.

@@ -84,11 +84,19 @@ identity() {
     [ ! -e "${HOME}/.config/git" ]
 }
 
-@test "devcontainer wiring: volume mounted at ~/.config/git, mount point created as dev, script run" {
+@test "devcontainer wiring: volume mounted at ~/.config/git, mount point in the base image, script run" {
     grep -Eq '"source=agenticwork-git-identity-\$\{devcontainerId\},target=/home/dev/\.config/git,type=volume"' \
         "${REPO_ROOT}/.devcontainer/devcontainer.json" || fail "mount missing in devcontainer.json"
-    # The mount point must be created before any `USER root` line, so the volume inherits dev ownership.
-    awk '/^USER root/ {exit 1} /^RUN mkdir -p \/home\/dev\/\.config\/git$/ {found=1; exit 0} END {exit !found}' \
-        "${REPO_ROOT}/.devcontainer/Dockerfile" || fail "mount point not created as dev in .devcontainer/Dockerfile"
+    # Next to the other mount points, which the base image creates as its last USER: dev.
+    [ "$(grep '^USER ' "${REPO_ROOT}/base-image/Dockerfile")" = 'USER "${USERNAME}"' ] || fail "base-image/Dockerfile switches the user again"
+    awk '/^USER / {user=1} user && /^ *"\/home\/\$\{USERNAME\}\/\.config\/git"( \\)?$/ {found=1} END {exit !found}' \
+        "${REPO_ROOT}/base-image/Dockerfile" || fail "mount point not created as dev in base-image/Dockerfile"
+    ! grep -v '^#' "${REPO_ROOT}/.devcontainer/Dockerfile" | grep -F .config/git || fail ".devcontainer/Dockerfile still creates it"
     grep -q 'git-identity.sh' "${REPO_ROOT}/.devcontainer/post-create.sh" || fail "post-create.sh does not run git-identity.sh"
+}
+
+# base-image.yml runs the suite in the image it has just built, where nothing is mounted yet.
+@test "in the image, the mount point exists and belongs to dev" {
+    [ "${AGENTIC_WORK_CONTAINER:-}" = 1 ] || skip "not in an AgenticWork container"
+    [ "$(stat -c %U:%G /home/dev/.config/git)" = dev:dev ] || fail "$(ls -ld /home/dev/.config/git)"
 }

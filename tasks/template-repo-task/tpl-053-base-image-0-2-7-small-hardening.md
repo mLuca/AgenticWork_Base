@@ -8,6 +8,11 @@ touches:
   - "base-image/"
   - ".devcontainer/"
   - "tests/container-init.bats"
+  - "tests/git-identity.bats"
+  - "docs/adr/0003-strict-isolation-and-hardening.md"
+  - "docs/adr/0011-persistent-git-identity-volume.md"
+  - ".env.example"
+  - "scripts/setup-github.sh"
   - "README.md"
   - "explainer/index.html"
 tags: ["template-maintenance", "base-image"]

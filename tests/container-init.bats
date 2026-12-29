@@ -232,6 +232,35 @@ EOF
     grep -qx 'sandbox_mode = "read-only"' "${CODEX}"
 }
 
+# codex_top: the top-level lines of the codex config, without comments and blank lines.
+codex_top() { awk '/^\[/ {exit} /^[^#]/' "${CODEX}"; }
+
+@test "turns off codex's update dialog in a new and in an existing config, but keeps the user's value" {
+    init
+    [ "$(codex_top)" = 'approval_policy = "never"
+sandbox_mode = "danger-full-access"
+check_for_update_on_startup = false' ] || fail "$(cat "${CODEX}")"
+    # As image 0.2.6 left it, with a table that codex added.
+    printf 'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n\n[projects."/x"]\ntrust_level = "trusted"\n' > "${CODEX}"
+    init
+    init
+    [ "$(codex_top | grep -c '^check_for_update_on_startup = false$')" -eq 1 ] || fail "$(cat "${CODEX}")"
+    [ "$(codex_top | wc -l)" -eq 3 ] || fail "$(cat "${CODEX}")"
+    grep -qx 'trust_level = "trusted"' "${CODEX}"
+    printf 'check_for_update_on_startup = true\n' > "${CODEX}"
+    init
+    [ "$(grep '^check_for_update_on_startup' "${CODEX}")" = "check_for_update_on_startup = true" ] || fail "$(cat "${CODEX}")"
+}
+
+@test "devcontainer.json: one runArgs, with no-new-privileges and without --env-file" {
+    local json="${REPO_ROOT}/.devcontainer/devcontainer.json" active
+    # All its comments are whole lines.
+    active="$(sed '/^[[:space:]]*\/\//d' "${json}")"
+    [ "$(jq -c .runArgs <<<"${active}")" = '["--security-opt=no-new-privileges:true"]' ] || fail "$(jq -c .runArgs <<<"${active}")"
+    # jq would only see the last of several. A commented-out one invites a second when it is uncommented.
+    [ "$(grep -c '"runArgs"' "${json}")" -eq 1 ] || fail "$(grep -n '"runArgs"' "${json}")"
+}
+
 @test "creates the workspace .claude/skills symlink and replaces a plain-file artifact" {
     mkdir -p "${WS}/.agents/skills" "${WS}/.claude"
     printf '../.agents/skills' > "${WS}/.claude/skills"   # what a Windows checkout leaves behind
