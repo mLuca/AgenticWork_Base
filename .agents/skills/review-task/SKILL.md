@@ -31,10 +31,14 @@ Two locations, two purposes:
 WORKER_TREE="<worktree path from the handoff>"   # e.g. "$WORKER_REPO_ROOT/.worktrees/task-<id>"
 TASKS="$WORKER_TREE/tasks"
 taskmd -d "$TASKS" worklog <id>                  # confirm the current review round 1..3 (count prior "Reviewer (Round N/3)" entries)
-cat "$TASKS"/<id>-*.md                           # task file with acceptance criteria
+find "$TASKS" -name '<id>-*.md' -exec cat {} +   # task file with acceptance criteria
 
 # If the clone is missing (e.g. after a container rebuild), recreate it:
-[ -d "$REVIEW_CLONE/.git" ] || git clone "$WORKER_REPO_ROOT" "$REVIEW_CLONE"
+if [ ! -d "$REVIEW_CLONE/.git" ]; then
+  git clone --no-local "$WORKER_REPO_ROOT" "$REVIEW_CLONE"
+  mkdir -p "$REVIEW_CLONE/.claude"
+  ln -sfn ../.agents/skills "$REVIEW_CLONE/.claude/skills"   # gitignored, so not in the clone
+fi
 
 cd "$REVIEW_CLONE"
 git fetch --prune origin

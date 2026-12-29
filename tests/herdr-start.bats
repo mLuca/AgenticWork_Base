@@ -4,6 +4,7 @@
 # Which CLI runs in which pane: argument, environment, .agenticwork.json, built-in default (spec 0003 §4.1).
 # `just herdr-add-worker` (--add-worker): another Worker pane in the running workspace (tpl-044).
 # scripts/herdr-stop.sh, and workspaces that Herdr restored with resumed agents (tpl-050).
+# The Reviewer's clone, the credential self-test, and the commands of the review-task skill (tpl-047).
 # `herdr` is a stub that records the server's environment (names only) and each pane command; the tests
 # at the end use the real one on a server of their own.
 
@@ -760,6 +761,172 @@ server_with() { forget; touch "${HERDR_STUB_DIR}/server-up"; workspaces "$@"; }
     run start
     [ "${status}" -eq 0 ] || fail "${output}"
     grep -q "^workspace create --cwd ${BATS_TEST_TMPDIR}/proj --label proj " "${HERDR_STUB_DIR}/calls" || fail "$(cat "${HERDR_STUB_DIR}/calls")"
+}
+
+# --- the Reviewer's clone and the workspace lookup (tpl-047) -----------------------
+
+@test "herdr-start: a first start creates the clone, and the Reviewer's pane starts in it" {
+    run start
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(git -C "${REVIEW_CLONE}" rev-parse HEAD)" = "$(git -C proj rev-parse HEAD)" ] || fail "no clone of the project"
+    [ "$(calls 'pane split' | head -1)" = "p1 --direction right --cwd ${REVIEW_CLONE} --no-focus" ] || fail "split:" "$(calls 'pane split')"
+}
+
+@test "herdr-start: a refused start creates no Reviewer clone and leaves an existing one unchanged" {
+    workspace_up
+    export REVIEW_CLONE="${CLONE}" REVIEWER_AGENT=shell
+    run start
+    assert_refused "already exists (w1)"
+    [ ! -e "${CLONE}" ] || fail "created a clone"
+    git clone -q proj "${CLONE}"
+    local before
+    before="$(git -C "${CLONE}" rev-parse origin/main)"
+    (cd proj && git commit -q --allow-empty -m "later")
+    run start
+    assert_refused "already exists (w1)"
+    [ "$(git -C "${CLONE}" rev-parse origin/main)" = "${before}" ] || fail "fetched into the clone"
+    [ ! -e "${CLONE}/.claude" ] || fail "changed the clone"
+}
+
+# without_id <label>: the listed workspace with this label loses its workspace_id.
+without_id() {
+    local file="${HERDR_STUB_DIR}/workspaces.json"
+    jq -c --arg l "$1" '.result.workspaces |= map(if .label == $l then del(.workspace_id) else . end)' "${file}" > ws.json
+    mv ws.json "${file}"
+}
+
+@test "herdr-start: a workspace of the project without workspace_id stops the start" {
+    workspace_up
+    export REVIEW_CLONE="${CLONE}" REVIEWER_AGENT=shell
+    without_id proj
+    run start
+    assert_refused "Could not parse 'herdr workspace list'"
+    run add_worker shell
+    assert_refused "Could not parse 'herdr workspace list'"
+    # Nor does a second one with an ID hide it.
+    workspaces proj=w1 other=w2
+    jq -c '.result.workspaces += [{label: "proj"}]' "${HERDR_STUB_DIR}/workspaces.json" > ws.json
+    mv ws.json "${HERDR_STUB_DIR}/workspaces.json"
+    run start
+    assert_refused "Could not parse 'herdr workspace list'"
+}
+
+@test "herdr-start: a workspace of another project without workspace_id doesn't stop the start" {
+    workspaces other=w2
+    without_id other
+    run start
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(wc -l < "${HERDR_STUB_DIR}/pane-runs")" -eq 3 ]
+}
+
+# --- the credential self-test (ADR-0010, tpl-047) ----------------------------------
+
+# credential_helper <shell code>: git's only credential helper, run for every request.
+credential_helper() {
+    printf '#!/usr/bin/env bash\ncat > /dev/null\necho "$1" >> "%s/helper-calls"\n%s\n' "${BATS_TEST_TMPDIR}" "$1" > bin/helper
+    chmod +x bin/helper
+    export GIT_CONFIG_GLOBAL="${BATS_TEST_TMPDIR}/gitconfig"
+    git config --global credential.helper "${BATS_TEST_TMPDIR}/bin/helper"
+}
+
+# short_timeout <code>: a `timeout` that waits 1 second instead of the script's 20, and then exits with this
+# code. Which one the real one gives for a killed command depends on its version.
+short_timeout() {
+    printf '#!/usr/bin/env bash\necho "$1" > "%s/timeout-arg"\nshift\n"%s" 1 "$@"\nrc=$?\n[ "${rc}" -ne 124 ] || exit %s\nexit "${rc}"\n' \
+        "${BATS_TEST_TMPDIR}" "$(PATH="${PATH#*:}" command -v timeout)" "$1" > bin/timeout
+    chmod +x bin/timeout
+    hash -r
+}
+
+# The start stopped in the self-test: herdr was not called at all, and there is no clone.
+assert_selftest_stopped() {
+    [ "${status}" -ne 0 ] || fail "did not stop:" "${output}"
+    assert_output_contains "$1"
+    grep -qx get helper-calls || fail "the helper was not asked"
+    [ ! -e "${HERDR_STUB_DIR}/calls" ] || fail "herdr was called:" "$(cat "${HERDR_STUB_DIR}/calls")"
+    [ ! -e "${REVIEW_CLONE}" ] || fail "created the Reviewer's clone"
+}
+
+@test "self-test: a helper that returns a password stops the start and never shows it" {
+    # shellcheck disable=SC2016 # expanded in the helper
+    credential_helper '[ "$1" != get ] || printf "username=someone\npassword=hunter2\n"'
+    run start
+    assert_selftest_stopped "git can still obtain a GitHub credential"
+    assert_output_lacks hunter2
+    run add_worker shell
+    assert_selftest_stopped "git can still obtain a GitHub credential"
+    assert_output_lacks hunter2
+}
+
+@test "self-test: a helper that hangs stops the start (timeout's exit codes 124 and 137)" {
+    credential_helper 'exec sleep 30'
+    short_timeout 124
+    local before="${SECONDS}"
+    run start
+    assert_selftest_stopped "Self-test inconclusive"
+    [ "$(cat timeout-arg)" = 20 ] || fail "the script's limit is $(cat timeout-arg)"
+    short_timeout 137
+    run start
+    assert_selftest_stopped "Self-test inconclusive"
+    [ $(( SECONDS - before )) -lt 15 ] || fail "waited $(( SECONDS - before )) s"
+}
+
+@test "self-test: a legitimate GH_TOKEN alone doesn't stop the start" {
+    # Like gh's helper: it answers with the token from the environment.
+    # shellcheck disable=SC2016 # expanded in the helper
+    credential_helper 't="${GH_TOKEN:-${GITHUB_TOKEN:-}}"; [ "$1" != get ] || [ -z "$t" ] || printf "username=x\npassword=%s\n" "$t"'
+    export GH_TOKEN=hunter2 GITHUB_TOKEN=hunter3
+    run git credential fill <<<$'protocol=https\nhost=github.com\n'
+    assert_output_contains "password=hunter2"   # the helper does work with the token
+    rm helper-calls
+    run start
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "Self-test: credential forwarding blocked."
+    grep -qx get helper-calls || fail "the helper was not asked"
+    assert_output_lacks hunter
+    [ "$(wc -l < "${HERDR_STUB_DIR}/pane-runs")" -eq 3 ]
+}
+
+# --- the commands of the review-task skill (tpl-047) -------------------------------
+
+# skill_lines <first> [<last>]: the line of review-task with this pattern, or all up to <last>, for the task tpl-007.
+skill_lines() {
+    local code
+    code="$(sed -n "/$1/${2:+,/$2/}p" "${REPO_ROOT}/.agents/skills/review-task/SKILL.md" | sed 's/<id>/tpl-007/g')"
+    [ -n "${code}" ] || fail "review-task has no line '$1'" || return 1
+    printf '%s\n' "${code}"
+}
+
+@test "review-task: the command for the task file finds a task in a subfolder of the given tree" {
+    local code
+    mkdir -p tree/tasks/template-repo-task/.worklogs proj/tasks
+    printf -- '---\nid: "tpl-007"\ntouches: ["a"]\n---\n\n# Seven\n' > tree/tasks/template-repo-task/tpl-007-seven.md
+    echo "a worklog" > tree/tasks/template-repo-task/.worklogs/tpl-007.md
+    echo "another task" > tree/tasks/007-other.md
+    echo "another tree" > proj/tasks/tpl-007-seven.md
+    code="$(skill_lines '# task file with acceptance criteria')"
+    cd proj
+    TASKS="${BATS_TEST_TMPDIR}/tree/tasks" run bash -c "${code}"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "${output}" = "$(cat ../tree/tasks/template-repo-task/tpl-007-seven.md)" ] || fail "${output}"
+}
+
+@test "review-task: the fallback recreates a missing clone with the skills link" {
+    local code
+    mkdir -p proj/.agents/skills/demo
+    echo demo > proj/.agents/skills/demo/SKILL.md
+    (cd proj && commit_all "skills")
+    code="$(skill_lines '^# If the clone is missing' '^fi$')"
+    [[ "${code}" == *"git clone --no-local "* ]] || fail "no --no-local:" "${code}"
+    WORKER_REPO_ROOT="${PWD}/proj" run bash -c "${code}"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(readlink "${REVIEW_CLONE}/.claude/skills")" = ../.agents/skills ] || fail "no skills link"
+    [ -f "${REVIEW_CLONE}/.claude/skills/demo/SKILL.md" ]
+    # An existing clone stays as it is.
+    rm -r "${REVIEW_CLONE}/.claude"
+    WORKER_REPO_ROOT="${PWD}/proj" run bash -c "${code}"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ ! -e "${REVIEW_CLONE}/.claude" ] || fail "touched an existing clone"
 }
 
 # --- the real herdr ----------------------------------------------------------------
