@@ -387,6 +387,122 @@ tw_no_ident() {
     assert_output_lacks "approved"
 }
 
+# --- handoff: does the Reviewer get a new context? (tpl-051) ---
+
+# other_worker: a second Worker in its own worktree, with task t-2 in progress. T2 is its task file.
+other_worker() {
+    git switch -q main 2>/dev/null || true
+    task_md t-2 pending '"x"' > tasks/grp/t-2-two.md
+    commit_all "second task"
+    O="${BATS_TEST_TMPDIR}/other"
+    git worktree add -q "${O}" -b task/t-2-two
+    T2="${O}/tasks/grp/t-2-two.md"
+    sed -i 's/^status: .*/status: in-progress/' "${T2}"
+    (cd "${O}" && commit_all "claim t-2")
+}
+
+# hand_off <id> <round>: stdout goes to the file `envelope`, and stderr to $output.
+hand_off() { run --separate-stderr tw handoff "$@"; printf '%s\n' "${output}" > "${BATS_TEST_TMPDIR}/envelope"; output="${stderr}"; }
+
+assert_reset() {
+    [ "${status}" -eq 0 ] || fail "exit ${status}: ${output}"
+    assert_output_contains "Send /clear to the Reviewer first"
+    assert_output_lacks "Do not send /clear"
+}
+
+# assert_no_reset <text of the reason>
+assert_no_reset() {
+    [ "${status}" -eq 0 ] || fail "exit ${status}: ${output}"
+    assert_output_contains "Do not send /clear"
+    assert_output_contains "$1"
+    assert_output_lacks "Send /clear"
+}
+
+@test "handoff: round 1 asks for a new Reviewer context, on stderr only" {
+    other_worker
+    claim
+    hand_off t-1 1
+    assert_reset
+    [ "$(wc -l < "${BATS_TEST_TMPDIR}/envelope")" -eq 1 ]
+    grep -q '^\[HANDOFF:REVIEW\] task=t-1 .* with the envelope it prints\.$' "${BATS_TEST_TMPDIR}/envelope"
+    run cat "${BATS_TEST_TMPDIR}/envelope"
+    assert_output_lacks "/clear"
+}
+
+@test "handoff: round 1 keeps the context while another task is under review" {
+    other_worker
+    claim
+    (cd "${O}" && tw handoff t-2 1 >/dev/null 2>&1)
+    hand_off t-1 1
+    assert_no_reset "t-2"
+}
+
+@test "handoff: an open review counts if only the other working tree's file says so" {
+    other_worker
+    claim
+    sed -i 's/^status: .*/status: in-review/' "${T2}"
+    [ "$(fm <(git show task/t-2-two:tasks/grp/t-2-two.md) status)" = in-progress ]
+    hand_off t-1 1
+    assert_no_reset "t-2"
+}
+
+@test "handoff: a review with a verdict is closed, also while the verdict is uncommitted" {
+    other_worker
+    claim
+    git branch -q start
+    (cd "${O}" && tw handoff t-2 1 >/dev/null 2>&1)
+    local kind
+    for kind in approve changes block; do
+        (cd "${REPO_ROOT}" && WORKER_TREE="${O}" tw verdict t-2 "${kind}" 1 "done" >/dev/null 2>&1)
+        [ -n "$(git -C "${O}" status --porcelain)" ] || fail "${kind}: the verdict is committed"
+        hand_off t-1 1
+        assert_reset
+        git -C "${O}" checkout -q -- . && git -C "${O}" clean -qfd
+        git reset -q --hard start
+    done
+    hand_off t-1 1
+    assert_no_reset "t-2"   # without a verdict it is still open
+}
+
+@test "handoff: rounds 2 and 3 keep the Reviewer's context" {
+    advance_to_round 1
+    local n
+    for n in 2 3; do
+        verdict t-1 changes "$((n - 1))" "items" >/dev/null 2>&1
+        tw record-verdict t-1 2>/dev/null
+        hand_off t-1 "${n}"
+        assert_no_reset "Round ${n}/3"
+    done
+}
+
+@test "handoff: task files that can't be read mean no reset, and the handoff still succeeds" {
+    other_worker
+    claim
+    git branch -q start
+    : > "${T2}"                                   # caught in the middle of a write
+    hand_off t-1 1
+    assert_no_reset "${T2}"
+    git reset -q --hard start
+    if [ "$(id -u)" -ne 0 ]; then                 # root can read everything
+        git -C "${O}" checkout -q -- .
+        chmod 000 "${T2}"
+        hand_off t-1 1
+        assert_no_reset "${T2}"
+        git reset -q --hard start
+    fi
+    rm -rf "${O}"                                 # git still lists the worktree
+    hand_off t-1 1
+    assert_no_reset "${O}"
+}
+
+@test "handoff: notes without frontmatter and the README under tasks/ are no unreadable tasks" {
+    other_worker
+    claim
+    echo "just a note" > "${O}/tasks/notes.md"
+    hand_off t-1 1
+    assert_reset
+}
+
 # ---------------------------------------------------------------------------------------------
 # verdict
 # ---------------------------------------------------------------------------------------------

@@ -11,6 +11,8 @@ description: >-
 
 Use this skill when reviewing a completed task branch handed off by a Worker agent. Operate with **fresh, skeptical eyes**—never assume the Worker's summary is accurate without checking the actual diff and running verification yourself.
 
+Your context may be new: the Worker usually sends `/clear` before round 1. Everything you need is in the `[HANDOFF:REVIEW]` message, the task file and the worklog, which also holds the verdicts of earlier rounds. Don't rely on what you remember of other tasks.
+
 <HARD-GATE>
 1. Maximum **3 review rounds** per task. If blocking issues remain after Round 3, record a `block` verdict with the deadlock summary (`just verdict <id> block 3 "..."`) and escalate to the human.
 2. Only block on **real defects** (spec violations, bugs, security issues, missing/weak tests, ADR contradictions, a failing gate, or doc drift). Never block on formatting or subjective style nits.

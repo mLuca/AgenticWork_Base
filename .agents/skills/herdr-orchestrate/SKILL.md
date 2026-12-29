@@ -73,14 +73,20 @@ herdr pane wait-output <pane_id> --match "[REVIEW:" --timeout 300000
 
 Always send concise, single-paragraph structured messages (avoid massive code dumps—put details in the task's worklog and point the sibling agent to the file, branch, and commit!). Do not hand-write them: `just handoff` and `just verdict` print the exact envelope on stdout after recording and (for handoffs) committing the state, so capture and send it:
 ```bash
-envelope="$(just handoff <id> <round> "<note>")"                       # Worker
+envelope="$(just handoff <id> <round> "<note>")"                       # Worker; read what it says about /clear
 herdr agent wait "${REVIEWER_PANE_ID}" --until idle --until done --timeout 300000
+# Only if just handoff said "Send /clear to the Reviewer first":
+herdr agent prompt "${REVIEWER_PANE_ID}" "/clear"
+herdr agent wait "${REVIEWER_PANE_ID}" --until idle --until done --timeout 300000
+# Always:
 herdr agent prompt "${REVIEWER_PANE_ID}" "${envelope}"
 
 reply="$(WORKER_TREE=<worktree> just verdict <id> <kind> <round> "<summary>")"   # Reviewer
 herdr agent wait <worker_pane_id> --until idle --until done --timeout 300000   # the pane ID named in the handoff
 herdr agent prompt <worker_pane_id> "${reply}"
 ```
+`/clear` gives the Reviewer a fresh context for each task, and works in `agy`, `claude` and `codex`. Never send it when `just handoff` says not to: several Workers share the Reviewer, and it would wipe a review that is under way, even while the pane is `idle`.
+
 The Reviewer always replies to the pane ID at the end of the `[HANDOFF:REVIEW]` envelope: several Workers can share one Reviewer, and `$WORKER_PANE_ID` means only the first. Use `$WORKER_PANE_ID` only for a handoff that names no pane.
 
 The formats below are what the recipes print.
@@ -132,5 +138,5 @@ One **Captain** (the human or a dedicated captain pane) is the single dispatcher
 ## Panes for Several Workers
 
 1. Add each further Worker with **`just herdr-add-worker [<cli>]`**, from any terminal in the container. It splits a pane `worker-2`, `worker-3`, … off the `worker` pane, starts the CLI in the main checkout with the right peer variables, and prints a prompt to send with a task ID from the Captain. It stops without creating a pane if the workspace, the `worker` or `reviewer` pane, or the Reviewer's agent is missing. The Worker changes to its worktree after `just start-task`.
-2. Keep **one dedicated Reviewer pane** (ideally using a different CLI/model than the Workers) processing `in-review` tasks sequentially in fresh context; it reads each Worker's tree path from the handoff.
+2. Keep **one dedicated Reviewer pane** (ideally using a different CLI/model than the Workers) processing `in-review` tasks sequentially, each in a fresh context (`/clear` before round 1, see above); it reads each Worker's tree path from the handoff.
 3. Check `herdr pane list` to monitor `working` / `idle` / `blocked` states before sending new messages to a pane—do not interrupt a pane while its state is `working`.

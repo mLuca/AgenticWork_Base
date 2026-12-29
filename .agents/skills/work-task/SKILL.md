@@ -71,7 +71,11 @@ envelope="$(just handoff <id> <round> "<what you tested, what you did not run>")
 ```
 `just handoff` re-runs the gate, removes a stale `approved` tag on rounds 2–3, sets `in-review`, logs `Worker (Round N/3): ...`, commits `tasks/` (worklogs included), and prints the `[HANDOFF:REVIEW]` envelope with the task ID, branch, commit SHA, round, and your **absolute working-tree path** (`worktree=`). It refuses a round that was already handed off.
 
-Send the envelope with the `herdr-orchestrate` skill to `$REVIEWER_PANE_ID` (falling back to the pane labeled `reviewer` in `herdr pane list`).
+On stderr it also says whether the Reviewer gets a new context. Follow that line; don't decide by the pane's state, because the Reviewer is shown as `idle` while its gate runs in the background:
+* **`Send /clear to the Reviewer first`** (round 1, no other review open): wait, send `/clear`, wait, then send the envelope.
+* **`Do not send /clear`** (rounds 2 and 3, another task under review, or a task file that can't be read): wait, then send only the envelope.
+
+Send both with the `herdr-orchestrate` skill, which shows the commands, to `$REVIEWER_PANE_ID` (falling back to the pane labeled `reviewer` in `herdr pane list`).
 
 ### 6. Respond to Review Feedback
 The Reviewer writes its verdict (worklog entry, tag or status) into **your** working tree with `just verdict` and never commits there. Commit it as soon as it arrives:
