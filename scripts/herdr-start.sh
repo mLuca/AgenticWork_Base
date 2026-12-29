@@ -6,8 +6,8 @@
 #                                    via `taskmd -d`)
 #   - Bottom-right pane (`monitor`): Shell monitor (shows pane IDs and taskmd status)
 #
-# The Reviewer clone is created (or `git fetch`ed) only when this script starts; it is not kept
-# in sync afterwards. `review-task` fetches and checks out the handed-off commit SHA on every
+# The Reviewer clone is created (or `git fetch`ed) only when this script creates the workspace; it is
+# not kept in sync afterwards. `review-task` fetches and checks out the handed-off commit SHA on every
 # review round, so the Reviewer always reviews exactly what the Worker committed.
 #
 # Idempotency: refuses to start if a Herdr workspace labeled with the project name already
@@ -181,39 +181,6 @@ started_by_herdr_start() {
 
 credential_forwarding_selftest
 
-# Prepare a container-local clone for the Reviewer. Unlike a git worktree, it writes nothing
-# into the bind-mounted .git (no container-absolute paths leaking to host Git), lives outside
-# the repo (no nested copy for test/lint tools to scan), and only ever sees committed state.
-# `--no-local` copies objects through the regular Git transport instead of hardlinking/copying
-# the bind-mounted object store directly, which fails with "dubious ownership" on Docker
-# Desktop bind mounts.
-prepare_reviewer_clone() {
-  REVIEW_CLONE="${REVIEW_CLONE:-/tmp/herdr-review/${PROJECT_NAME}}"
-  REVIEWER_CWD="${REPO_ROOT}"
-  if [ -e "${REPO_ROOT}/.git" ] && git -C "${REPO_ROOT}" rev-parse --verify HEAD >/dev/null 2>&1; then
-    if [ -d "${REVIEW_CLONE}/.git" ]; then
-      git -C "${REVIEW_CLONE}" fetch --prune -q origin
-    else
-      echo "==> Creating container-local Reviewer clone at ${REVIEW_CLONE}..."
-      mkdir -p "$(dirname "${REVIEW_CLONE}")"
-      git clone -q --no-local "${REPO_ROOT}" "${REVIEW_CLONE}"
-    fi
-    # .claude/skills is gitignored, so a fresh clone needs its own link
-    if [ -d "${REVIEW_CLONE}/.agents/skills" ]; then
-      mkdir -p "${REVIEW_CLONE}/.claude"
-      ln -sfn "../.agents/skills" "${REVIEW_CLONE}/.claude/skills"
-    fi
-    REVIEWER_CWD="${REVIEW_CLONE}"
-  else
-    echo "WARNING: ${REPO_ROOT} has no commits yet; the Reviewer will share the Worker's working tree." >&2
-    echo "         Commit once and re-run to get an isolated Reviewer clone." >&2
-  fi
-}
-
-if [ "${ADD_WORKER}" -eq 0 ]; then
-  prepare_reviewer_clone
-fi
-
 # Ensure the persistent Herdr server is running before issuing socket API calls.
 # Herdr writes its own server logs to ~/.config/herdr/herdr-server.log.
 # An already-running server keeps leaking whatever environment it was started with into every
@@ -269,10 +236,10 @@ else
 fi
 
 # Look up this project's workspace.
-# Fail closed: an unreadable workspace list must not be mistaken for "no such workspace".
+# Fail closed: an unreadable workspace list, or a workspace without its ID, must not be mistaken for "no such workspace".
 WORKSPACES_JSON="$(herdr workspace list)"
 if ! EXISTING_WS="$(printf '%s\n' "${WORKSPACES_JSON}" | jq -er --arg label "${PROJECT_NAME}" \
-  '[.result.workspaces[] | select(.label == $label) | .workspace_id] | join(" ")')"; then
+  '[.result.workspaces[] | select(.label == $label) | (.workspace_id // error("missing workspace_id"))] | join(" ")')"; then
   echo "ERROR: Could not parse 'herdr workspace list' output; refusing to continue." >&2
   exit 1
 fi
@@ -416,6 +383,38 @@ if [ -n "${EXISTING_WS}" ]; then
   echo "       'herdr workspace close <id>' (or 'just herdr-stop', which also stops the server)." >&2
   exit 1
 fi
+
+# Prepare a container-local clone for the Reviewer. Unlike a git worktree, it writes nothing
+# into the bind-mounted .git (no container-absolute paths leaking to host Git), lives outside
+# the repo (no nested copy for test/lint tools to scan), and only ever sees committed state.
+# `--no-local` copies objects through the regular Git transport instead of hardlinking/copying
+# the bind-mounted object store directly, which fails with "dubious ownership" on Docker
+# Desktop bind mounts.
+prepare_reviewer_clone() {
+  REVIEW_CLONE="${REVIEW_CLONE:-/tmp/herdr-review/${PROJECT_NAME}}"
+  REVIEWER_CWD="${REPO_ROOT}"
+  if [ -e "${REPO_ROOT}/.git" ] && git -C "${REPO_ROOT}" rev-parse --verify HEAD >/dev/null 2>&1; then
+    if [ -d "${REVIEW_CLONE}/.git" ]; then
+      git -C "${REVIEW_CLONE}" fetch --prune -q origin
+    else
+      echo "==> Creating container-local Reviewer clone at ${REVIEW_CLONE}..."
+      mkdir -p "$(dirname "${REVIEW_CLONE}")"
+      git clone -q --no-local "${REPO_ROOT}" "${REVIEW_CLONE}"
+    fi
+    # .claude/skills is gitignored, so a fresh clone needs its own link
+    if [ -d "${REVIEW_CLONE}/.agents/skills" ]; then
+      mkdir -p "${REVIEW_CLONE}/.claude"
+      ln -sfn "../.agents/skills" "${REVIEW_CLONE}/.claude/skills"
+    fi
+    REVIEWER_CWD="${REVIEW_CLONE}"
+  else
+    echo "WARNING: ${REPO_ROOT} has no commits yet; the Reviewer will share the Worker's working tree." >&2
+    echo "         Commit once and re-run to get an isolated Reviewer clone." >&2
+  fi
+}
+
+# Only now: a start that is refused must not touch a clone that the Reviewer may be using.
+prepare_reviewer_clone
 
 echo "==> Creating Herdr workspace '${PROJECT_NAME}' (Worker=${WORKER_AGENT}, Reviewer=${REVIEWER_AGENT})..."
 
