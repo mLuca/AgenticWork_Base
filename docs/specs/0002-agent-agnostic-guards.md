@@ -1,6 +1,6 @@
 # Spec 0002: Agent-Agnostic Guards (Shared Deny List, Agent Identity, Token Broker)
 
-* **Status:** Approved (2026-12-27); Phase 1 implemented (2026-12-28, `tpl-032` to `tpl-034`); Phases 2 and 3 not implemented yet; amended 2026-12-28 while planning Phase 1 (§4.3: Claude Code's `.env` patterns, where the rendered files live)
+* **Status:** Approved (2026-12-27); Phase 1 implemented (2026-12-28, `tpl-032` to `tpl-034`); Phases 2 and 3 not implemented yet; amended 2026-12-28 while planning Phase 1 (§4.3: Claude Code's `.env` patterns, where the rendered files live) and 2026-12-29 while planning Phase 2 (§4.4, §4.8 D8: tag creation gets its own ruleset; §5: a branch the human pushed)
 * **Date:** 2026-12-27
 * **Related ADRs:** `docs/adr/0013-agent-agnostic-guards.md` (Accepted; amends ADR-0005, ADR-0012 Decision 8 and spec 0001 Decision D1), ADR-0002, ADR-0003, ADR-0008, ADR-0010, ADR-0012, ADR-0014 (spec 0003: Phase 2 is chosen per project)
 
@@ -142,7 +142,7 @@ So the deny list doesn't chase spellings. Inside the container it denies **whole
 **Rulesets** (`setup-github`):
 * **A new ruleset, "Human approval for main",** created only when the declared gate is `approval`, requires 1 approving review, with **dismiss stale approvals on push** and **require approval of the most recent push**. Without those two settings, an agent could push again after the human's approval and merge with its own token.
 * **Its only bypass actor is the repository admin role, in "pull requests only" mode,** so the human's own PRs (plan PRs, host fixes) still merge. The existing rulesets keep no bypass actors, so the required checks still apply to every PR, the human's included.
-* **The template's tag rulesets (`Base image tags` and `Release tags`) get a `creation` rule** with an admin bypass in `always` mode, since tag rulesets have no pull requests and GitHub rejects `pull_request` mode there. The machine user isn't an admin, so only the human can create, move or delete `base-image/v*` and `v*` tags. That closes spec 0001's tag-squatting risk. Derived projects have no tag ruleset and no base-image tags.
+* **The template gets a separate ruleset, `Tag creation`,** with only a `creation` rule for `refs/tags/base-image/v*` and `refs/tags/v*`, and an admin bypass in `always` mode, since tag rulesets have no pull requests and GitHub rejects `pull_request` mode there. The machine user isn't an admin, so only the human can create `base-image/v*` and `v*` tags. `Base image tags` and `Release tags` stay as they are, without a bypass: a bypass covers a whole ruleset, so adding one there would let an admin login, and an agents' token of the human's account under the `human` gate, move or delete a published tag. The release scripts rely on pushed tags being permanent. `setup-github` applies `Tag creation` in the template whatever the gate is. That closes spec 0001's tag-squatting risk. Derived projects have no tag ruleset and no base-image tags.
 * The agent account can't approve its own PRs (GitHub refuses that), and as a collaborator with write access it can't change rulesets or settings.
 
 **Recipes and docs.**
@@ -156,8 +156,9 @@ So the deny list doesn't chase spellings. Inside the container it denies **whole
   | `PRs for main` | empty |
   | `Template checks for main` | empty |
   | `Human approval for main` | admin role, `pull_request` mode |
-  | `Base image tags` | admin role, `always` mode |
-  | `Release tags` | admin role, `always` mode |
+  | `Base image tags` | empty |
+  | `Release tags` | empty |
+  | `Tag creation` | admin role, `always` mode |
 * The Tier 2 token in `.env` becomes the machine user's token. `pr-status`, `reopen` and `cleanup-merged` don't change.
 * `AGENTS.md` §6, `README.md`, `explainer/index.html` and `setup-github`'s output describe the new routine: the human approves, then merges.
 * Agents still never merge, even though after the human's approval GitHub would let them.
@@ -251,7 +252,7 @@ Copilot CLI follows this checklist when it's added. §4.3 already records its ru
 | D5 | Where container rules live | Root-owned system files where a CLI supports them (Claude Code, Codex, Copilot), seeded user files elsewhere (`agy`) | Seeded user files for all (agents can edit them) |
 | D6 | Agent identity type (§4.4) | Machine user with a classic token, invited only to agent-run projects | GitHub App (its key needs the broker); move the projects to an organization for fine-grained tokens |
 | D7 | The human's own PRs under the approval rule | Admin bypass, "pull requests only", on the approval ruleset alone | No bypass, which needs a second human reviewer |
-| D8 | Tag creation (template only) | `creation` rule on `Base image tags` and `Release tags`, admin bypass in `always` mode | Leave it to Phase 3's broker |
+| D8 | Tag creation (template only) | Own ruleset `Tag creation` with a `creation` rule for both tag patterns, admin bypass in `always` mode; the existing tag rulesets keep no bypass (amended 2026-12-29) | Leave it to Phase 3's broker |
 | D9 | (Phase 3) How the broker gets the commits | Own bare mirror; `dev` pushes to it over the Compose network | Read the workspace `.git` read-only (rejected: a tampered `.git/config` would run next to the token) |
 | D10 | (Phase 3) Where the broker's code comes from | Baked into the base image, built through the same `build:` section as `dev` (one pin) | A separate small image |
 | D11 | (Phase 3) Where the token and `owner/repo` live | A named volume mounted only into `broker`, filled by `broker-setup` through `docker exec` | A host directory mounted read-only (not portable to Windows, must exist before start-up) |
@@ -277,7 +278,9 @@ Copilot CLI follows this checklist when it's added. §4.3 already records its ru
 | Agent tries `bash -c 'gh pr merge 1'` or `env gh …` | No CLI rule catches it. After Phase 2, GitHub refuses the merge without the human's approval; after Phase 3 the container has no token at all |
 | Agent pushes to its branch after the human approved, then tries to merge | The push dismisses the approval and the last push needs a new one; GitHub refuses the merge |
 | Agent tries to approve its own PR | GitHub refuses: an author can't approve their own PR |
-| Agent creates a `base-image/v*` or `v*` tag in the template | The tag rulesets' `creation` rule refuses it (Phase 2) |
+| Agent creates a `base-image/v*` or `v*` tag in the template | The `Tag creation` ruleset refuses it (Phase 2) |
+| The human's login moves or deletes a published `base-image/v*` or `v*` tag | Refused as today: `Base image tags` and `Release tags` have no bypass |
+| The human pushes an agent's branch, for example because it changes a workflow file | The human's approval doesn't count for their own last push, so they merge through the bypass; the required checks still apply |
 | A project declares `human` (spec 0003) | No approval ruleset, no machine user; `publish` checks today's rules only. The merge gate stays soft, as before Phase 2 |
 | A bypass actor is added or removed on a ruleset by hand | `setup-github`'s read-back reports the difference from the expected list; `publish` only notices if the approval rule itself is gone |
 | The human merges their own plan PR | The admin bypass on the approval ruleset lets it through; the required checks still apply |
@@ -309,7 +312,7 @@ Phase 1, shared deny list:
 * [x] `codex execpolicy check` reports `forbidden` for each rendered Codex rule.
 
 Phase 2, agent identity:
-* [ ] With `merge_gate: "approval"`, `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass in `pull_request` mode) and, in the template, the `creation` rule on both tag rulesets (admin bypass in `always` mode). Its read-back checks the exact bypass list of every ruleset.
+* [ ] With `merge_gate: "approval"`, `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass in `pull_request` mode) and, in the template, the `Tag creation` ruleset (admin bypass in `always` mode). Its read-back checks the exact bypass list of every ruleset.
 * [ ] With `approval`, `publish` refuses to push unless at least one `pull_request` rule on `main` requires an approval with both push settings. With `human`, it checks today's rules only.
 * [ ] `setup-github`'s token instructions name the classic scopes and the 90-day expiry.
 * [ ] A PR opened by the machine user can't be merged until the human approves it, and an agent push after the approval dismisses it.
