@@ -286,6 +286,7 @@ init-project:
         docs/specs/0001-agent-published-prs.md \
         docs/specs/0002-agent-agnostic-guards.md \
         docs/specs/0003-project-configuration.md \
+        docs/specs/0004-host-assistant-modes.md \
         tasks/template-repo-task \
         tasks/.worklogs \
         tests; do

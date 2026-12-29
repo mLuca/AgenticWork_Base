@@ -31,7 +31,7 @@ A reusable, agent-agnostic project template and DevContainer base for structured
 * **Exit codes:** 0 success, 1 error, 2 idle (nothing to do, or waiting for you), 3 needs host (run the printed commands yourself).
 * **The merge is a rule, not a wall:** the token could merge a PR whose checks pass. ADR-0012 records this risk and the upgrade path, a separate agent identity with a required approval.
 
-See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0014`) for the full design rationale and security boundaries.
+See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0015`) for the full design rationale and security boundaries.
 
 > **New here?** Open [explainer/index.html](./explainer/index.html) in a browser for an interactive, self-contained tour: every part and how they connect, how to create a project, the Worker ↔ Reviewer workflow as an animation, and how to maintain and upgrade it. It needs no server or internet connection, and can be deleted from projects created from the template.
 
