@@ -29,12 +29,12 @@ verify:
 ## Context & Scope
 
 In scope:
-* **`.github/rulesets/approval-main.json`,** named `Human approval for main`: one `pull_request` rule on `refs/heads/main` with 1 approval, `dismiss_stale_reviews_on_push` and `require_last_push_approval`, and the merge methods of `main.json`. Its only bypass actor is the repository admin role (`RepositoryRole`, id 5; confirm the id in GitHub's documentation) in `pull_request` mode. It is applied only when the gate is `approval`, and `just init-project` keeps it.
+* **`.github/rulesets/approval-main.json`,** named `Human approval for main`: one `pull_request` rule on `refs/heads/main` with 1 approval, `dismiss_stale_reviews_on_push` and `require_last_push_approval`, and the merge methods of `main.json`. Its only bypass actor is the repository admin role (`RepositoryRole`, id 5; GitHub's REST documentation doesn't list the ids, so `tpl-065` confirms it live) in `pull_request` mode. It is applied only when the gate is `approval`, and `just init-project` keeps it.
 * **`.github/rulesets/template-tag-creation.json`,** named `Tag creation`: only a `creation` rule, for `refs/tags/v*` and `refs/tags/base-image/v*`, with the admin role in `always` mode. It is applied in the template whatever the gate is, and `just init-project` deletes it.
 * **`Base image tags` and `Release tags` don't change** and keep no bypass actors. A bypass covers a whole ruleset, so adding one there would let an admin login move or delete a published tag.
 * **`approval` becomes a supported gate,** with its own tier 2 instructions: a machine user with write access, invited only to projects run with agents; a classic token with `public_repo` (public) or `repo` (private), never `workflow`, `admin:*` or `delete_repo`; at most 90 days, although GitHub offers no expiry. They also say that the human approves an agent's PR before merging it, and merges their own PRs through the bypass.
-* **Read-back:** each ruleset must have exactly its expected bypass list, instead of an empty one for all. A mismatch exits 1 and shows the ruleset's page.
-* **Back to `human`:** if `Human approval for main` exists although the gate is `human`, the script names it and leaves it. With `--yes` it deletes it. No other ruleset is ever deleted, and `--dry-run` never writes, not even with `--yes`.
+* **Read-back:** each ruleset must have exactly its expected bypass list, instead of an empty one for all. It compares `actor_id`, `actor_type` and `bypass_mode` and ignores other fields GitHub may add. A mismatch exits 1 and shows the ruleset's page.
+* **Back to `human`:** if `Human approval for main` exists although the gate is `human`, the script names it and leaves it. With `--yes` it deletes it, but only if the rulesets could be listed (`HAS_RULESETS`). No other ruleset is ever deleted, and `--dry-run` never writes, not even with `--yes`.
 
 Out of scope:
 * What `publish` requires, and allowing `merge_gate` in the schema: `tpl-063`.
@@ -43,7 +43,9 @@ Out of scope:
 ## Acceptance Criteria
 
 * [ ] With `approval`, the approval ruleset is created or replaced; with `human` it is never created.
-* [ ] The tag creation ruleset is applied only while `.agentic-template` exists.
+* [ ] The tag creation ruleset is applied with either gate, but only while `.agentic-template` exists.
+* [ ] Tests pin `conditions.ref_name`, the rules and the bypass actors of both new files. A wrong tag pattern would let `tpl-065` create a tag that can't be deleted.
+* [ ] With `approval` and tier 0 or 1, only that tier's instructions are printed, never the classic write token.
 * [ ] For every ruleset, an extra, missing or different bypass actor or mode fails the read-back.
 * [ ] With `human` and an existing approval ruleset: without `--yes` it is named and kept, with `--yes` only that one is deleted.
 * [ ] In a private repository the instructions name `repo`, in a public one `public_repo`; both state the 90 days.

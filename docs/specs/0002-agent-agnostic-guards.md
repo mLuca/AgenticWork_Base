@@ -312,7 +312,7 @@ Phase 1, shared deny list:
 * [x] `codex execpolicy check` reports `forbidden` for each rendered Codex rule.
 
 Phase 2, agent identity:
-* [ ] With `merge_gate: "approval"`, `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass in `pull_request` mode) and, in the template, the `Tag creation` ruleset (admin bypass in `always` mode). Its read-back checks the exact bypass list of every ruleset.
+* [ ] With `merge_gate: "approval"`, `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass in `pull_request` mode). In the template it creates the `Tag creation` ruleset (admin bypass in `always` mode) whatever the gate is. Its read-back checks the exact bypass list of every ruleset.
 * [ ] With `approval`, `publish` refuses to push unless at least one `pull_request` rule on `main` requires an approval with both push settings. With `human`, it checks today's rules only.
 * [ ] `setup-github`'s token instructions name the classic scopes and the 90-day expiry.
 * [ ] A PR opened by the machine user can't be merged until the human approves it, and an agent push after the approval dismisses it.

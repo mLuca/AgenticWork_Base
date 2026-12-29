@@ -45,7 +45,7 @@ Out of scope:
 ## Acceptance Criteria
 
 * [ ] The reader accepts `approval` and `human`, and rejects `agent` and anything else naming `github.merge_gate`.
-* [ ] With `approval` and the two `pull_request` rules of `PRs for main` and `Human approval for main`, `publish` pushes.
+* [ ] With `approval` and the two `pull_request` rules of `PRs for main` and `Human approval for main`, `publish` pushes. One test feeds the rules of the tracked `main.json` and `approval-main.json` to the check, so the files and the check can't drift apart.
 * [ ] With `approval` and no qualifying rule, `publish`, `reopen` and the remote deletion exit 3 and push nothing. Tests cover a missing rule, 0 approvals, each push setting off, and the settings spread over two rules.
 * [ ] With `human`, or without the key, the calls and results are the same as before.
 * [ ] A branch that declares `human` in its own copy doesn't change the check.

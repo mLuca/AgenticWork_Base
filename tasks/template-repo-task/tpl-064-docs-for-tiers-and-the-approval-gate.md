@@ -38,9 +38,10 @@ In scope, for `github.tier` and the gates `human` and `approval`:
   * an agent's PR: approve, then merge; a push after the approval voids it, and it has to be approved again;
   * your own PR: merge it through the bypass; every required check still applies;
   * an agent's branch that you pushed yourself, for example because it changes a workflow file: your own approval doesn't count for your own push, so it goes through the bypass too.
+* **Choose first, then run `setup-github`:** `just init-project` keeps the template's `.agenticwork.json`, and after `tpl-065` that file declares `approval`. The setup steps in `README.md`, `explainer/index.html` and `tasks/001` therefore have the human set `github.tier` and `github.merge_gate` before `just setup-github`. Otherwise a new project gets the approval ruleset without having asked for it.
 * **`.env.example`:** the token per tier and gate.
 * **`explainer/index.html`:** the safety table, the token and ruleset cards, the setup steps, the glossary, the "Only you merge" callout, and the lists of files that `init-project` keeps and removes.
-* **`tasks/001`:** choose the tier and the gate before running `just setup-github`, and the machine user's steps for `approval`.
+* **`tasks/001`:** also the machine user's steps for `approval`.
 * **Skills, `tasks/README.md` and `justfile` comments,** where they say who merges, what the token can do, or which options `setup-github` has.
 
 Out of scope:
@@ -50,6 +51,7 @@ Out of scope:
 ## Acceptance Criteria
 
 * [ ] No document in the touches says that every token can merge, or that Tier 2 always uses a fine-grained token.
+* [ ] All three setup guides name both settings before the step that runs `just setup-github`.
 * [ ] The three cases of the human's routine are in `README.md` and in the explainer.
 * [ ] The documented values, defaults and token scopes match the reader and `setup-github`'s output.
 * [ ] Files that derived projects keep don't depend on specs 0002 and 0003, which `init-project` deletes; they cite the ADRs.

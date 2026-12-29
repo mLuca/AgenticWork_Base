@@ -24,17 +24,17 @@ The approval gate only works if the agents aren't you: GitHub refuses an author'
 
 Steps, on the host and in the browser:
 1. Turn on two-factor authentication for `mLuca-Agents`.
-2. As `mLuca`, invite `mLuca-Agents` to this repository with the role **Write**, not Maintain or Admin. Accept the invitation as `mLuca-Agents`.
+2. As `mLuca`, invite `mLuca-Agents` to this repository. A collaborator on a personal repository always gets write access without admin rights; in an organization, choose **Write**, not Maintain or Admin. Accept the invitation as `mLuca-Agents`.
 3. As `mLuca-Agents`, create a **classic** token: scope `public_repo` only, expiry at most 90 days. No `workflow`, `admin:*` or `delete_repo`. Fine-grained tokens don't work for a collaborator on a personal repository.
 4. Replace the value of `GH_TOKEN` in the main checkout's `.env`. No rebuild is needed.
-5. Let the agents publish their next PR as usual (`tpl-060` or `tpl-061`, or this task's own completion) and note in the worklog which of these worked with the new token:
+5. Let the agents publish their next PR as usual (`tpl-060`, `tpl-061` or a `fix/*` PR) and note in the worklog which of these worked with the new token:
    * `just publish`: branch rules read, push, draft PR created;
    * `just pr-status`: checks read, PR marked ready, your comments shown;
    * `just pick` and `just cleanup-merged`: PRs counted and judged;
    * if they come up: the log of a failed run, `just reopen` (back to draft, comment), deleting a remote branch.
 6. Revoke the old fine-grained token of `mLuca` once steps 1 to 5 work.
 
-If an operation fails, put the old token back and log a `FOLLOW-UP:` with the message. Never paste a token into a task, a worklog, a PR or an agent's pane.
+If an operation fails, put the old token back and log a `FOLLOW-UP:` with the message. Complete this task afterwards on a `plan/*` branch: `just publish` refuses a `task/*` branch without the `approved` tag, which a `human` task doesn't have. Never paste a token into a task, a worklog, a PR or an agent's pane.
 
 Out of scope:
 * The approval ruleset and the switch to `merge_gate: "approval"`: `tpl-065`.
