@@ -1,7 +1,7 @@
 ---
 id: "tpl-056"
 title: "just update-cli tries another version of an agent CLI or Herdr in the running container"
-status: in-review
+status: completed
 priority: medium
 dependencies: []
 touches:
@@ -11,10 +11,11 @@ touches:
   - "tests/init-project.bats"
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "base-image"]
+tags: ["template-maintenance", "base-image", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-29
 ---
 
 # Try CLI Versions in the Running Container
