@@ -1,18 +1,19 @@
 ---
 id: "tpl-061"
 title: "setup-github reads the declared tier and merge gate and prints the matching token instructions"
-status: pending
+status: completed
 priority: high
 dependencies: []
 touches:
   - "scripts/setup-github.sh"
   - "tests/setup-github.bats"
-tags: ["template-maintenance", "approval-gate", "project-config", "github"]
+tags: ["template-maintenance", "approval-gate", "project-config", "github", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/setup-github.bats"
+completed_at: 2026-12-29
 ---
 
 # `setup-github` Follows the Project's Settings

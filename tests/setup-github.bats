@@ -279,6 +279,149 @@ map_lines() { grep -E '^\.github/rulesets/[^|]+\|[^|]+\|(branch|tag)$' "${REPO_R
     assert_output_contains "'Typo check'"
 }
 
+# --- declared tier and merge gate -------------------------------------------------
+
+# config <github section> [<gate paths>]: write .agenticwork.json as a formatted file.
+config() {
+    printf '{\n  "version": 1,\n  "pr": { "gate_paths": [%s] },\n  "github": %s\n}\n' "${2:-}" "$1" > .agenticwork.json
+}
+# The instructions are everything from "Next:" on.
+instructions() { sed -n '/^Next:/,$p' <<<"${output}"; }
+
+@test "settings: without the file, the section or a key, it is tier 2 with the gate human" {
+    run run_setup
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "github.tier 2, github.merge_gate human"
+    want="$(instructions)"
+    calls="$(cat "${CALLS}")"
+    grep -q "Read and write" <<<"${want}" || fail "${output}"
+    for section in none '{}' '{ "tier": 2 }' '{ "merge_gate": "human" }' '{ "tier": 2, "merge_gate": "human" }'; do
+        if [ "${section}" = none ]; then printf '{ "version": 1 }\n' > .agenticwork.json; else config "${section}"; fi
+        rm -f "${HUB}"/rulesets/*.json
+        "${REAL_JQ}" '.deleteBranchOnMerge = false' "${HUB}/repo.json" > "${HUB}/repo.new" && mv "${HUB}/repo.new" "${HUB}/repo.json"
+        : > "${CALLS}"
+        run run_setup
+        [ "${status}" -eq 0 ] || fail "${section}: ${output}"
+        assert_output_contains "github.tier 2, github.merge_gate human"
+        [ "$(instructions)" = "${want}" ] || fail "${section}: ${output}"
+        [ "$(cat "${CALLS}")" = "${calls}" ] || fail "${section}: $(cat "${CALLS}")"
+    done
+}
+
+@test "settings: tier 0 says to put no token into .env" {
+    config '{ "tier": 0, "merge_gate": "human" }'
+    run run_setup
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(writes | grep -c '^POST ')" -eq 4 ]
+    assert_output_contains "github.tier 0"
+    assert_output_contains "no token into .env"
+    for text in "personal-access-tokens" "GH_TOKEN=" "Contents" "Read and write"; do
+        assert_output_lacks "${text}"
+    done
+}
+
+@test "settings: tier 1 describes the read-only token" {
+    config '{ "tier": 1 }'
+    run run_setup
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(writes | grep -c '^POST ')" -eq 4 ]
+    assert_output_contains "github.tier 1"
+    for text in "personal-access-tokens/new" "there only acme/widgets" "90 days" "GH_TOKEN="; do
+        assert_output_contains "${text}"
+    done
+    for permission in Contents "Pull requests" Actions; do
+        grep -Eq "^ +${permission} +Read$" <<<"${output}" || fail "${permission}: ${output}"
+    done
+    assert_output_lacks "Read and write"
+    assert_output_lacks "no token into .env"
+}
+
+@test "settings: a private repository without rulesets keeps the instructions of the declared tier" {
+    "${REAL_JQ}" '.isPrivate = true' "${HUB}/repo.json" > "${HUB}/repo.new" && mv "${HUB}/repo.new" "${HUB}/repo.json"
+    printf 'GET *rulesets[?]*|Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n' > "${HUB}/fail"
+    config '{ "tier": 1 }'
+    run run_setup
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "Upgrade to GitHub Pro"
+    assert_output_contains "GH_TOKEN="
+    assert_output_lacks "Read and write"
+    assert_output_lacks "stays on Tier 0"
+    config '{ "tier": 0 }'
+    run run_setup
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "no token into .env"
+    assert_output_lacks "GH_TOKEN="
+}
+
+@test "settings: the tier and the gate are printed before the first change, also in a dry run" {
+    config '{ "tier": 1, "merge_gate": "human" }'
+    printf 'POST *|Server Error (HTTP 502)\n' > "${HUB}/fail"
+    run run_setup
+    [ "${status}" -eq 1 ]
+    assert_output_contains "github.tier 1, github.merge_gate human"
+    assert_output_lacks "created"
+    : > "${CALLS}"
+    run run_setup --dry-run
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "github.tier 1, github.merge_gate human"
+    assert_no_writes
+}
+
+@test "settings: an unsupported value or a repeated key stops it before any write" {
+    while IFS='|' read -r key section; do
+        config "${section}"
+        run run_setup
+        [ "${status}" -eq 1 ] || fail "${section}: exit ${status}" "${output}"
+        grep -q "^ERROR: .*${key}" <<<"${output}" || fail "${section}: ${output}"
+        assert_no_writes
+    done <<'CASES'
+github.tier|{ "tier": 3 }
+github.tier|{ "tier": 10 }
+github.tier|{ "tier": -1 }
+github.tier|{ "tier": "2" }
+github.tier|{ "tier": null }
+github.tier|{ "tier": [2] }
+github.tier|{ "tier": }
+github.tier|{ "tier": 2, "tier": 2 }
+github.tier|{ "tier": 0, "merge_gate": "human", "tier" : 2 }
+github.merge_gate|{ "merge_gate": "agent" }
+github.merge_gate|{ "merge_gate": "approval" }
+github.merge_gate|{ "merge_gate": "Human" }
+github.merge_gate|{ "merge_gate": "human " }
+github.merge_gate|{ "merge_gate": human }
+github.merge_gate|{ "merge_gate": "" }
+github.merge_gate|{ "merge_gate": "human", "merge_gate": "human" }
+CASES
+}
+
+@test "settings: any JSON layout works, and gate paths with the names of the keys are not keys" {
+    paths='"tier", "merge_gate", "docs/tier"'
+    for section in '{"tier":0,"merge_gate":"human"}' $'{\n    "tier" : 0 ,\n    "merge_gate" : "human"\n  }' \
+        $'{\n    "merge_gate"\n:\n"human",\n    "tier"\n:\n0\n  }'; do
+        for eol in lf crlf; do
+            config "${section}" "${paths}"
+            [ "${eol}" = lf ] || sed -i 's/$/\r/' .agenticwork.json
+            run run_setup --dry-run
+            [ "${status}" -eq 0 ] || fail "${eol} ${section}: ${output}"
+            assert_output_contains "github.tier 0, github.merge_gate human"
+            assert_output_lacks "jq called"
+        done
+    done
+    # Only the paths, no keys: the defaults.
+    printf '{ "pr": { "gate_paths": ["tier", "merge_gate"] } }\n' > .agenticwork.json
+    run run_setup --dry-run
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "github.tier 2, github.merge_gate human"
+}
+
+@test "settings: a file that cannot be read is an error, not the defaults" {
+    mkdir .agenticwork.json
+    run run_setup
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains ".agenticwork.json"
+    assert_no_writes
+}
+
 # --- refusals --------------------------------------------------------------------
 
 @test "refuses inside the container, also as a dry run" {
