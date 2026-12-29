@@ -1,7 +1,7 @@
 ---
 id: "tpl-057"
 title: "Base image 0.2.8: fixed versions of claude, codex, agy and herdr, no updates on their own, no Codex daemon"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-054", "tpl-056"]
 touches:
@@ -14,10 +14,11 @@ touches:
   - "docs/adr/0010-vscode-credential-forwarding.md"
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "base-image"]
+tags: ["template-maintenance", "base-image", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-29
 ---
 
 # Base Image `0.2.8`: Fixed CLI Versions
