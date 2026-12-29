@@ -1,7 +1,7 @@
 ---
 id: "tpl-062"
 title: "setup-github creates the approval ruleset and the tag creation ruleset, with an exact bypass list for each"
-status: in-progress
+status: in-review
 priority: high
 dependencies: ["tpl-061"]
 touches:
