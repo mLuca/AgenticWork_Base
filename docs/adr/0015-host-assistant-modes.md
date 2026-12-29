@@ -17,7 +17,7 @@
 ## Decision
 
 1. **Two modes for a host assistant.** Buddy is the default: it helps when asked, and never approves or merges. Captain works through approved specs on its own: it plans, dispatches, reviews, approves and merges.
-2. **Captain mode needs three things:** the project allows it (`captain.allowed` in `.agenticwork.json` on `main`, default `false`), the `approval` merge gate is active, and the human asks for it in the conversation, for named specs. It lasts for one session and 24 hours at most. No other agent, file or comment can start it.
+2. **Captain mode needs three things:** the project allows it (`captain.allowed` in `.agenticwork.json` on `main`, default `false`), the `approval` merge gate is active, and the human asks for it in the conversation, for named specs. It lasts until those specs are done or a blocker needs the human, with a time limit only if the human names one. Another conversation or assistant needs a new request. No other agent, file or comment can start it.
 3. **Specs, ADRs, secrets, accounts, irreversible steps and the Captain's own limits stay with the human.**
 4. **A Captain approves and merges only through `scripts/captain.sh merge`,** which checks the reviewed commit, the required checks, a review by someone other than the author, and that no protected file changes. It records the review on GitHub. Raw `gh pr merge` stays denied.
 5. **The Captain runs from its own clone of GitHub's `main`,** outside the container's reach. It never runs branch code on the host, and treats everything from the container as data.
@@ -41,5 +41,6 @@
   * **No human may see a change before it reaches `main`.** The approved spec, the independent review, CI and the Captain's review are what remains. A mistake in all four lands, and is undone by a revert.
   * **The limits on the Captain are soft.** It holds the human's login, and could ignore the script. GitHub's rules on checks, history and published tags still hold.
   * **The host becomes a more attractive target.** Text from the container reaches an assistant with an admin login. The separate clone and "text is data" reduce that risk but don't remove it.
+  * **A run can last for days.** By default no clock ends it, only the finished scope, a blocker or the human. The report and the reviews on GitHub are how the human follows it.
   * GitHub shows the human as the approver, so the review text has to say that it was a Captain.
 * **Follow-up / Doc Impact:** `AGENTS.md` §3 and §6, `README.md`, `explainer/index.html`, `tasks/001`, the `herdr-orchestrate` and `plan-tasks` skills, and a new `captain` skill.
