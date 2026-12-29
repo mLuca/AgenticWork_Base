@@ -8,6 +8,8 @@ touches:
   - "scripts/herdr-start.sh"
   - "tests/herdr-start.bats"
   - ".agents/skills/review-task/SKILL.md"
+  - "README.md"
+  - "explainer/index.html"
 tags: ["template-maintenance", "herdr"]
 verify:
   - type: bash
