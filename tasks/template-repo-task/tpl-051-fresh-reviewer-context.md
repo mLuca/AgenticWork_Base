@@ -1,7 +1,7 @@
 ---
 id: "tpl-051"
 title: "The Reviewer starts each task with a fresh context"
-status: pending
+status: in-progress
 priority: medium
 dependencies: []
 touches:
