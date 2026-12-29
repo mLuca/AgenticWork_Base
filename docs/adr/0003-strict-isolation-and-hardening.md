@@ -44,3 +44,13 @@ An independent review of the initial `AgenticWork_Base` template surfaced severa
 ## Update (2026-12-29, tpl-053): `no-new-privileges`
 
 `.devcontainer/devcontainer.json` starts the container with `--security-opt=no-new-privileges:true`. Without `sudo` (Decision 1), setuid programs of the base system could still raise privileges, and nothing in the container needs them to. A derived project that does need one at run time has to remove the option.
+
+## Update (2026-12-29, tpl-057): fixed versions of the agent CLIs and Herdr
+
+Decision 3 recorded the unpinned vendor installers of `herdr`, `agy` and `claude` as a tradeoff. The same image version could then hold different programs, depending on the day it was built, and `agy`, Claude Code and a background part of Codex also updated themselves in running containers. From base image `0.2.8` on:
+
+* All four versions are `ARG`s in `base-image/Dockerfile`. `agy` and `herdr` are downloaded from their GitHub releases and compared with a SHA-256 per architecture, because their installers always take the latest version. `codex` comes from npm in an exact version. Claude Code's installer script itself is still not hash-pinned, but it gets the version and checks the download against Anthropic's manifest.
+* The build fails if a program reports another version than its `ARG`. The versions are in the root-owned `/etc/agentic-work/cli-versions`.
+* No CLI updates itself: `DISABLE_AUTOUPDATER=1` and `AGY_CLI_DISABLE_AUTO_UPDATE=true` are `ENV` in the image, and Codex's daemon is off (ADR-0010). `herdr` only reports new versions. Its `manifest_check` stays on: it loads new rules for recognizing the agents' state from herdr.dev, which keep up with new CLI versions, but no program.
+
+**Tradeoff:** updates, security fixes included, arrive only when someone raises a version and releases a new image. `just update-cli` shows what is new and tries a version in a running container until the next rebuild.

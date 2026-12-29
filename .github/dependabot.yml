@@ -1,8 +1,9 @@
 version: 2
 
 # Proposes SHA/digest bumps for the pinned GitHub Actions and the pinned Ubuntu base image.
-# Not covered (still manual): the ARG pins in base-image/Dockerfile for just, taskmd, hadolint, bats, codex,
-# and superpowers.
+# Not covered (still manual): the ARG pins in base-image/Dockerfile for just, taskmd, hadolint, bats, claude,
+# codex, agy, herdr, and superpowers. Nothing announces their new versions, security fixes included;
+# `just update-cli` lists those of claude, codex, agy, and herdr.
 # A Dependabot PR that changes anything under base-image/ must also bump base-image/VERSION and the
 # BASE_IMAGE_TAG in .devcontainer/Dockerfile; CI fails the PR until that is done.
 updates:
