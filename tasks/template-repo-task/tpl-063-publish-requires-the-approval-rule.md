@@ -1,7 +1,7 @@
 ---
 id: "tpl-063"
 title: "Add github.merge_gate: with approval, the recipes push only if main requires the human's approval"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-060", "tpl-062"]
 touches:
@@ -14,12 +14,13 @@ touches:
   - "tests/agent-flow.bats"
   - "tests/agent-pr.bats"
   - "tests/task-workflow.bats"
-tags: ["template-maintenance", "approval-gate", "project-config", "agent-prs"]
+tags: ["template-maintenance", "approval-gate", "project-config", "agent-prs", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/agent-config.bats tests/agent-github.bats tests/agent-flow.bats tests/agent-pr.bats tests/task-workflow.bats"
+completed_at: 2026-12-29
 ---
 
 # `publish` Checks the Declared Merge Gate

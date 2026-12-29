@@ -919,6 +919,27 @@ declare_config() {
     [ ! -s "${STUB_GIT_LOG}" ]
 }
 
+@test "reopen: with merge gate approval, round 3 pushes only if main requires an approval" {
+    published 3
+    declare_config '{"github": {"merge_gate": "approval"}}'
+    github false # main has a pull_request rule, but none that requires an approval
+    run --separate-stderr tw reopen t-1 "stuck"
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${stderr}"
+    [[ "${output}" == "[ESCALATE:BLOCKED]"* ]] || fail "${output}"
+    [[ "${stderr}" == *"just setup-github"*"    git push origin task/t-1-one"* ]] || fail "${stderr}"
+    assert_reopened blocked
+    [ ! -s "${STUB_GIT_LOG}" ]
+    [ "$(remote_tip)" = "${HEAD0}" ]
+
+    git reset -q --hard "${HEAD0}"
+    stub_gh_reset
+    stub_gh_respond 'api *rules/branches/main*' "$(jq -cs 'map(.rules) | add' "${REPO_ROOT}"/.github/rulesets/{main,approval-main}.json)"
+    github false
+    run --separate-stderr tw reopen t-1 "stuck"
+    [ "${status}" -eq 0 ] || fail "exit ${status}" "${stderr}"
+    [ "$(remote_tip)" = "$(git rev-parse HEAD)" ]
+}
+
 @test "reopen: an invalid config on main stops it before anything changes" {
     published 1
     github false

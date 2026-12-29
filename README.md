@@ -149,6 +149,7 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
 | `pr.gate_paths` | list of files and directories | `[]` | `just publish` lists changes to them under **Gate changes**, in addition to the built-in paths (`justfile`, `scripts`, `tests`, `.github`, `.agenticwork.json`, …). Plain paths, no patterns |
 | `verify.timeout_seconds` | 1 to 86400 | `600` | `just verify`: limit per command |
 | `github.tier` | 0 to 2 | `2` | Every recipe that uses GitHub, as an upper limit on what the token may do: `0` never loads it, `1` only reads (`just pick`, `just pr-status`, `just cleanup-merged`) and leaves every write to you, `2` also publishes |
+| `github.merge_gate` | `approval`, `human` | `human` | Who merges. With `approval`, `just setup-github` makes GitHub require your approval on `main`, and the recipes push only while that rule is active (`just publish`, `just reopen`, `just cleanup-merged`). With `human`, GitHub would let the agents' token merge a green PR; only the agents' own rules forbid it |
 
 * **Precedence:** a recipe argument (`just herdr-start agy claude`, `just pr-status <id> 20`, `just verify <id> 30`), then an environment variable (`WORKER_AGENT` and `REVIEWER_AGENT` only), then the file, then the default.
 * **A change takes effect once it is merged:** the recipes read the file from `main` as last synced, never from the working tree or a branch, so a branch can't change the rules it is checked against.

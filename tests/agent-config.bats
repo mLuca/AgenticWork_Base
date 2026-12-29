@@ -37,6 +37,7 @@ assert_defaults() {
     assert_get pr.gate_paths ""
     assert_get verify.timeout_seconds 600
     assert_get github.tier 2
+    assert_get github.merge_gate human
 }
 
 # assert_rejected <json> <text>: both commands exit 1 for the config, and the message contains the text.
@@ -102,7 +103,7 @@ assert_accepted() {
 
 @test "get refuses a key that does not exist, a section and a missing argument" {
     local key
-    for key in pr.max_opn pr github github.merge_gate ""; do
+    for key in pr.max_opn pr github github.merge_gates ""; do
         run get "${key}"
         [ "${status}" -eq 1 ] || fail "get '${key}' exited ${status}"
         assert_output_contains "unknown configuration key '${key}'"
@@ -122,8 +123,17 @@ assert_accepted() {
     assert_rejected '{"pr.max_open": 2}' '"pr.max_open": unknown key'
 }
 
-@test "rejects github.merge_gate until recipes act on it (spec 0003 §4.7)" {
-    assert_rejected '{"github": {"tier": 2, "merge_gate": "human"}}' '"github.merge_gate": unknown key'
+@test "github.merge_gate is approval or human and nothing else, agent included until just merge exists (spec 0003 §4.7)" {
+    local value
+    for value in approval human; do
+        assert_accepted "{\"github\": {\"merge_gate\": \"${value}\"}}"
+        commit_config "{\"github\": {\"merge_gate\": \"${value}\"}}"
+        assert_get github.merge_gate "${value}"
+        assert_get github.tier 2
+    done
+    for value in '"agent"' '"Approval"' '"human "' '""' true 1 null '["approval"]'; do
+        assert_rejected "{\"github\": {\"merge_gate\": ${value}}}" '"github.merge_gate": must be one of approval, human, not '
+    done
 }
 
 @test "github.tier is 0, 1 or 2 and nothing else" {
@@ -180,7 +190,7 @@ assert_accepted() {
 }
 
 @test "reports every problem, not only the first" {
-    printf '{"pr": {"max_open": 9, "max_opn": 1}, "github": {"merge_gate": "human"}}\n' > .agenticwork.json
+    printf '{"pr": {"max_open": 9, "max_opn": 1}, "github": {"merge_gate": "agent"}}\n' > .agenticwork.json
     run validate
     [ "${status}" -eq 1 ]
     assert_output_contains '"pr.max_open"'
@@ -393,4 +403,5 @@ assert_accepted() {
     assert_get pr.gate_paths base-image
     assert_get verify.timeout_seconds 600
     assert_get github.tier 2
+    assert_get github.merge_gate human
 }

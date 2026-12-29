@@ -1175,6 +1175,29 @@ declare_config() {
     [ ! -s "${STUB_GIT_LOG}" ]
 }
 
+@test "cleanup-merged: with merge gate approval, remote branches are deleted only if main requires an approval" {
+    cleanup_setup
+    declare_config '{"github": {"merge_gate": "approval"}}'
+    local ruleset="${REPO_ROOT}/.github/rulesets/approval-main.json" b
+    for b in task/t-1-one plan/p; do work "${b}"; github "${b}" "MERGED:${b}"; done
+    stub_gh_respond --once 'api *rules/branches/main*' "${RULES}"
+    stub_gh_respond 'api *rules/branches/main*' "$(jq -c --argjson rules "${RULES}" '$rules + .rules' "${ruleset}")"
+    github_api
+    run flow cleanup-merged
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "just setup-github"
+    for b in task/t-1-one plan/p; do
+        has_remote "${b}" || fail "${b} was deleted on origin"
+        [ "$(grep -c "^    git push origin --delete ${b}$" <<<"${output}")" -eq 1 ] || fail "${output}"
+    done
+    [ ! -s "${STUB_GIT_LOG}" ]
+    # The branches come back, and now main has the rule.
+    for b in task/t-1-one plan/p; do git worktree add -q -b "${b}" ".worktrees/${b##*/}" "refs/remotes/origin/${b}" 2>/dev/null; done
+    run flow cleanup-merged
+    [ "${status}" -eq 0 ] || fail "exit ${status}" "${output}"
+    for b in task/t-1-one plan/p; do assert_gone "${b}"; done
+}
+
 @test "cleanup-merged: at tier 0 only ancestry counts, although there is a token" {
     cleanup_setup
     declare_config '{"github": {"tier": 0}}'
