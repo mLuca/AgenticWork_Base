@@ -1,7 +1,7 @@
 ---
 id: "tpl-043"
 title: "release-check and a host script that tags a template release"
-status: pending
+status: in-progress
 priority: low
 dependencies: ["tpl-040", "tpl-041", "tpl-042"]
 touches:
