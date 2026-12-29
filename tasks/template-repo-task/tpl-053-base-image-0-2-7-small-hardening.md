@@ -1,7 +1,7 @@
 ---
 id: "tpl-053"
 title: "Base image 0.2.7: git identity mount point, no Codex update dialog, no-new-privileges"
-status: in-review
+status: completed
 priority: low
 dependencies: []
 touches:
@@ -15,10 +15,11 @@ touches:
   - "scripts/setup-github.sh"
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "base-image"]
+tags: ["template-maintenance", "base-image", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-29
 ---
 
 # Base Image `0.2.7`: Small Hardening
