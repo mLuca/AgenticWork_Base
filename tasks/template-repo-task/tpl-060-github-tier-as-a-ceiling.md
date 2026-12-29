@@ -1,7 +1,7 @@
 ---
 id: "tpl-060"
 title: "Add github.tier to .agenticwork.json as a ceiling for every recipe that uses GitHub"
-status: pending
+status: in-progress
 priority: high
 dependencies: []
 touches:
