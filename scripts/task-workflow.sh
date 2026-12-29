@@ -210,7 +210,8 @@ cmd_active() {
 
 # open_review <id> <branch>: print why the Reviewer may be in the middle of another review, or nothing if
 # it isn't. Reads the working trees of all other task/* branches, because a verdict changes the file there
-# before it is committed. Never fails: what can't be read counts as an open review.
+# before it is committed. A fix/* worktree always counts: a Fast Lane fix has no task file that would say
+# whether its review is over. Never fails: what can't be read counts as an open review.
 open_review() {
     local id="$1" own="$2" list line tree="" files f content status other
     list="$(git worktree list --porcelain)" || { echo "the worktrees can't be listed"; return 0; }
@@ -219,6 +220,10 @@ open_review() {
             "worktree "*) tree="${line#worktree }"; continue ;;
             "branch refs/heads/${own}") continue ;;
             "branch refs/heads/task/"*) ;;
+            "branch refs/heads/fix/"*)
+                echo "the Fast Lane branch ${line#branch refs/heads/} may be under review (${tree})"
+                return 0
+                ;;
             *) continue ;;
         esac
         files="$(list_task_files "${tree}/tasks" 2>/dev/null)" || { echo "the task files in ${tree} can't be read"; return 0; }
