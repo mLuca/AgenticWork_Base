@@ -1,6 +1,6 @@
 # Spec 0003: Project Configuration (`.agenticwork.json`)
 
-* **Status:** Approved (2026-12-27); amended 2026-12-28 while planning step 1 (§4.2: `setup-github`'s defaults, §4.7: when the `github` keys become valid) and after it (§8: no temporary settings on `main` for a live run); not implemented yet
+* **Status:** Approved (2026-12-27); step 1 implemented (2026-12-28, `tpl-035` to `tpl-039`); steps 2 and 3 not implemented yet; amended 2026-12-28 while planning step 1 (§4.2: `setup-github`'s defaults, §4.7: when the `github` keys become valid) and after it (§8: no temporary settings on `main` for a live run)
 * **Date:** 2026-12-27
 * **Related ADRs:** `docs/adr/0014-project-configuration.md` (Accepted; amends ADR-0005, ADR-0012 Decision 8 and ADR-0013 Decision 2), ADR-0006, ADR-0012, ADR-0013, spec 0002
 
@@ -219,13 +219,13 @@ It then merges through the library (`agh_gh pr merge` with `--match-head-commit`
 ## 7. Acceptance Criteria
 
 Step 1, config file and ergonomic keys:
-* [ ] `.agenticwork.json` exists with the template's values, and the gate validates it.
-* [ ] The reader returns built-in defaults for a missing file or key, rejects unknown keys, wrong types, out-of-range values and invalid gate paths with a message naming the key, and reads from `main` as last synced.
-* [ ] The gate validates the working tree's `.agenticwork.json`.
-* [ ] The `justfile` defaults of `herdr-start`'s CLIs and `verify`'s timeout are empty and resolve through the config.
-* [ ] `herdr-start`, `pick`, `pr-status`, `verify` and `publish` take their defaults from the config; arguments and the existing environment variables still override them.
-* [ ] `pr.gate_paths` adds to the built-in gate paths, which include `.agenticwork.json`.
-* [ ] A test fails when a required check in `.github/rulesets/main.json` isn't a job name in `.github/workflows/`.
+* [x] `.agenticwork.json` exists with the template's values, and the gate validates it.
+* [x] The reader returns built-in defaults for a missing file or key, rejects unknown keys, wrong types, out-of-range values and invalid gate paths with a message naming the key, and reads from `main` as last synced.
+* [x] The gate validates the working tree's `.agenticwork.json`.
+* [x] The `justfile` defaults of `herdr-start`'s CLIs and `verify`'s timeout are empty and resolve through the config.
+* [x] `herdr-start`, `pick`, `pr-status`, `verify` and `publish` take their defaults from the config; arguments and the existing environment variables still override them.
+* [x] `pr.gate_paths` adds to the built-in gate paths, which include `.agenticwork.json`.
+* [x] A test fails when a required check in `.github/rulesets/main.json` isn't a job name in `.github/workflows/`.
 
 Step 2, policy keys:
 * [ ] Declared tier 0 never loads a token; tier 1 makes every write exit 3 with host commands and keeps reads working.

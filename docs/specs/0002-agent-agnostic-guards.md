@@ -1,6 +1,6 @@
 # Spec 0002: Agent-Agnostic Guards (Shared Deny List, Agent Identity, Token Broker)
 
-* **Status:** Approved (2026-12-27); amended 2026-12-28 while planning Phase 1 (§4.3: Claude Code's `.env` patterns, where the rendered files live); not implemented yet
+* **Status:** Approved (2026-12-27); Phase 1 implemented (2026-12-28, `tpl-032` to `tpl-034`); Phases 2 and 3 not implemented yet; amended 2026-12-28 while planning Phase 1 (§4.3: Claude Code's `.env` patterns, where the rendered files live)
 * **Date:** 2026-12-27
 * **Related ADRs:** `docs/adr/0013-agent-agnostic-guards.md` (Accepted; amends ADR-0005, ADR-0012 Decision 8 and spec 0001 Decision D1), ADR-0002, ADR-0003, ADR-0008, ADR-0010, ADR-0012, ADR-0014 (spec 0003: Phase 2 is chosen per project)
 
@@ -300,13 +300,13 @@ Copilot CLI follows this checklist when it's added. §4.3 already records its ru
 ## 7. Acceptance Criteria
 
 Phase 1, shared deny list:
-* [ ] One CLI-agnostic source file lists every denied action. Claude Code's managed settings, Codex's requirements (or its fallback rules file) and the `agy` settings are generated from it.
-* [ ] Claude Code's rules deny the bare and the argument forms of each command family, and `Read` rules cover the main checkout's `.env` from inside a worktree too, while `.env.example` stays readable.
-* [ ] The `agy` rules carry the container's absolute workspace path, substituted at container start.
-* [ ] The system rule files are root-owned regular files in the image that `dev` can't change.
-* [ ] The repo's `.claude/settings.json` holds only rules that also suit a host session.
-* [ ] The drift test fails when any rendered file misses a rule its format can express, and passes when a rule is listed as not expressible for a CLI.
-* [ ] `codex execpolicy check` reports `forbidden` for each rendered Codex rule.
+* [x] One CLI-agnostic source file lists every denied action. Claude Code's managed settings, Codex's requirements (or its fallback rules file) and the `agy` settings are generated from it.
+* [x] Claude Code's rules deny the bare and the argument forms of each command family, and `Read` rules cover the main checkout's `.env` from inside a worktree too, while `.env.example` stays readable.
+* [x] The `agy` rules carry the container's absolute workspace path, substituted at container start.
+* [x] The system rule files are root-owned regular files in the image that `dev` can't change.
+* [x] The repo's `.claude/settings.json` holds only rules that also suit a host session.
+* [x] The drift test fails when any rendered file misses a rule its format can express, and passes when a rule is listed as not expressible for a CLI.
+* [x] `codex execpolicy check` reports `forbidden` for each rendered Codex rule.
 
 Phase 2, agent identity:
 * [ ] With `merge_gate: "approval"`, `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass in `pull_request` mode) and, in the template, the `creation` rule on both tag rulesets (admin bypass in `always` mode). Its read-back checks the exact bypass list of every ruleset.
