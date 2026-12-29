@@ -45,7 +45,7 @@ lint-shell:
     [ "${#bats_files[@]}" -eq 0 ] || shellcheck --exclude=SC2016,SC2030,SC2031 "${bats_files[@]}" || rc=1
     exit "${rc}"
 
-# Validate tracked JSON/JSONC files (comments and trailing commas allowed) with a zero-dependency Node script
+# Validate tracked JSON files; comments and trailing commas only where the tools allow them (devcontainer.json, .vscode/, ...)
 validate-json: validate-config
     #!/usr/bin/env bash
     set -euo pipefail

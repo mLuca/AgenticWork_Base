@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# scripts/validate-jsonc.js: JSONC (comments + trailing commas) validator used by `just validate-json`.
+# scripts/validate-jsonc.js: JSON validator used by `just validate-json`. Comments and trailing commas
+# are allowed only in the files whose tools read JSONC; every other file must be plain JSON.
 
 setup() {
     load test_helper
@@ -88,17 +89,17 @@ EOF
 }
 
 @test "rejects a lone comma ([,] and {,} are not trailing commas)" {
-    printf '[,]\n' > a.json
-    printf '{,}\n' > b.json
-    run validate a.json
+    printf '[,]\n' > a.jsonc
+    printf '{,}\n' > b.jsonc
+    run validate a.jsonc
     [ "${status}" -eq 1 ]
-    run validate b.json
+    run validate b.jsonc
     [ "${status}" -eq 1 ]
 }
 
 @test "rejects an unterminated block comment" {
-    printf '{"a": 1 /* never closed\n' > bad.json
-    run validate bad.json
+    printf '{"a": 1 /* never closed\n' > bad.jsonc
+    run validate bad.jsonc
     [ "${status}" -eq 1 ]
     assert_output_contains "Unterminated"
 }
@@ -118,4 +119,50 @@ EOF
     run validate
     [ "${status}" -eq 2 ]
     assert_output_contains "Usage"
+}
+
+# with_comment <file> / with_trailing_comma <file>: write a file that is valid JSONC but not plain JSON.
+with_comment() {
+    mkdir -p "$(dirname "$1")"
+    printf '{\n  // note\n  "a": [1, 2]\n}\n' > "$1"
+}
+with_trailing_comma() {
+    mkdir -p "$(dirname "$1")"
+    printf '{"a": [1, 2],}\n' > "$1"
+}
+
+@test "accepts comments and trailing commas in every JSONC name, also in subfolders" {
+    local name dir write
+    for name in f.jsonc devcontainer.json .devcontainer.json .vscode/settings.json .vscode/nested/x.json \
+        tsconfig.json tsconfig.build.json jsconfig.json jsconfig.base.json; do
+        for dir in "" ./ packages/app/; do
+            for write in with_comment with_trailing_comma; do
+                "${write}" "${dir}${name}"
+                run validate "${dir}${name}"
+                [ "${status}" -eq 0 ] || fail "${write} ${dir}${name}: ${output}"
+            done
+        done
+    done
+}
+
+@test "rejects comments and trailing commas in every other file and says why" {
+    local name write
+    for name in .claude/settings.json package.json packages/app/package.json \
+        .devcontainer/other.json my-devcontainer.json my.vscode/x.json .vscode.json tsconfig/x.json; do
+        for write in with_comment with_trailing_comma; do
+            "${write}" "${name}"
+            run validate "${name}"
+            [ "${status}" -eq 1 ] || fail "accepted: ${write} ${name}"
+            assert_output_contains "${name}: "
+            assert_output_contains "comments or trailing commas"
+        done
+    done
+}
+
+@test "does not blame comments for a file that is broken either way" {
+    printf '{"a": 1 "b": 2} // note\n' > bad.json
+    run validate bad.json
+    [ "${status}" -eq 1 ]
+    assert_output_contains "bad.json: "
+    assert_output_lacks "comments or trailing commas"
 }

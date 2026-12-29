@@ -6,19 +6,24 @@
 # The image is stamped with OCI labels org.opencontainers.image.{revision,version} (ADR-0007) so a
 # local tag can be traced back to the exact template commit it was built from.
 #
-# Usage: ./scripts/build-base-image.sh [VERSION] [--force]
+# Usage: ./scripts/build-base-image.sh [VERSION] [--force] [--no-cache]
 set -euo pipefail
 
 IMAGE_NAME="${IMAGE_NAME:-agentic-work-base}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 FORCE=0
+NO_CACHE=""
 VERSION=""
 for arg in "$@"; do
   case "${arg}" in
     --force) FORCE=1 ;;
+    --no-cache) NO_CACHE=1 ;;
     -*) echo "ERROR: unknown option '${arg}'" >&2; exit 2 ;;
-    *) VERSION="${arg}" ;;
+    *)
+      [ -z "${VERSION}" ] || { echo "ERROR: more than one version given: '${VERSION}' and '${arg}'" >&2; exit 2; }
+      VERSION="${arg}"
+      ;;
   esac
 done
 VERSION="${VERSION:-$(tr -d '[:space:]' < "${REPO_ROOT}/base-image/VERSION")}"
@@ -41,7 +46,7 @@ if [ "${FORCE}" != "1" ] && [ -n "$(docker images -q "${VERSION_TAG}")" ]; then
 fi
 
 echo "==> Building ${VERSION_TAG} (and ${LATEST_TAG}) from ${REPO_ROOT}/base-image ..."
-docker build \
+docker build ${NO_CACHE:+--no-cache} \
   --label "org.opencontainers.image.revision=${REVISION}" \
   --label "org.opencontainers.image.version=${VERSION}" \
   -t "${VERSION_TAG}" -t "${LATEST_TAG}" \

@@ -417,6 +417,35 @@ tw_no_ident() {
     assert_output_contains "already recorded"
 }
 
+@test "rounds: notes that mention other rounds block neither the verdict nor the next handoff" {
+    claim
+    tw handoff t-1 1 "see Worker (Round 2/3): later, and Reviewer (Round 1/3): too" >/dev/null 2>&1
+    run verdict t-1 changes 1 "fix it before Worker (Round 2/3): x and Reviewer (Round 2/3): y"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    tw record-verdict t-1 2>/dev/null
+    run tw handoff t-1 2
+    [ "${status}" -eq 0 ] || fail "${output}"
+    run verdict t-1 approve 2 "ok"
+    [ "${status}" -eq 0 ] || fail "${output}"
+}
+
+@test "rounds: a line that starts with a round but has no colon is not an entry" {
+    claim
+    tw handoff t-1 1 "$(printf 'plan:\nWorker (Round 2/3) starts later\nReviewer (Round 1/3) comes next')" >/dev/null 2>&1
+    run verdict t-1 changes 1 "fix it"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    run tw handoff t-1 2
+    [ "${status}" -eq 0 ] || fail "${output}"
+}
+
+@test "verdict: a mention of the round is no Worker handoff" {
+    claim
+    tw handoff t-1 1 "not yet Worker (Round 2/3): x" >/dev/null 2>&1
+    run verdict t-1 approve 2 "x"
+    [ "${status}" -eq 1 ]
+    assert_output_contains "no 'Worker (Round 2/3)' handoff"
+}
+
 @test "verdict: refuses a task that is not in-review" {
     claim
     run verdict t-1 approve 1 "x"
@@ -788,6 +817,15 @@ assert_reopened() {
     run tw reopen t-1 "x"
     [ "${status}" -eq 1 ]
     assert_output_contains "not a branch of task t-1"
+}
+
+@test "reopen: a note line without the colon does not count as a round" {
+    published 1
+    github true
+    taskmd worklog t-1 --add "$(printf 'plan:\nWorker (Round 3/3) is not needed')" >/dev/null
+    commit_all "note"
+    run tw reopen t-1 "again"
+    assert_output_contains "next_round=2"
 }
 
 @test "reopen: the reason cannot pass for a worklog entry of another round" {
