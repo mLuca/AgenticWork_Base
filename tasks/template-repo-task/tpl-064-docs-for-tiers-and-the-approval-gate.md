@@ -1,7 +1,7 @@
 ---
 id: "tpl-064"
 title: "Document github.tier and the approval gate, and let task 001 choose them"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-063"]
 touches:
@@ -14,12 +14,13 @@ touches:
   - ".agents/skills/work-task/SKILL.md"
   - ".agents/skills/herdr-orchestrate/SKILL.md"
   - "justfile"
-tags: ["template-maintenance", "approval-gate", "docs"]
+tags: ["template-maintenance", "approval-gate", "docs", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "for f in AGENTS.md README.md .env.example explainer/index.html tasks/001-configure-project-toolchain.md; do grep -q 'merge_gate' \"$f\" || { echo \"$f does not name merge_gate\"; exit 1; }; done"
+completed_at: 2026-12-29
 ---
 
 # Docs for Tiers and the Approval Gate
