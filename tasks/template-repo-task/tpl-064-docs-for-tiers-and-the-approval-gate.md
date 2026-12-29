@@ -1,7 +1,7 @@
 ---
 id: "tpl-064"
 title: "Document github.tier and the approval gate, and let task 001 choose them"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-063"]
 touches:
