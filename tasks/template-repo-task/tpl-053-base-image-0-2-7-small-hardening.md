@@ -1,7 +1,7 @@
 ---
 id: "tpl-053"
 title: "Base image 0.2.7: git identity mount point, no Codex update dialog, no-new-privileges"
-status: in-progress
+status: in-review
 priority: low
 dependencies: []
 touches:
