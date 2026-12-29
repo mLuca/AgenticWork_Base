@@ -1,7 +1,7 @@
 ---
 id: "tpl-051"
 title: "The Reviewer starts each task with a fresh context"
-status: in-review
+status: completed
 priority: medium
 dependencies: []
 touches:
@@ -12,10 +12,11 @@ touches:
   - ".agents/skills/review-task/SKILL.md"
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "herdr"]
+tags: ["template-maintenance", "herdr", "approved"]
 verify:
   - type: bash
     run: "just check-template"
+completed_at: 2026-12-29
 ---
 
 # Fresh Context for the Reviewer
