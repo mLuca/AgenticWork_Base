@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared GitHub helpers for the agent recipes (spec 0001 §4.1, §4.2, §4.6; ADR-0012 Decisions 1-2;
-# github.tier: spec 0003 §4.3, ADR-0014 Decision 3).
+# github.tier and github.merge_gate: spec 0003 §4.3 and §4.4, ADR-0014 Decision 3).
 # Source it from a script that runs under `set -euo pipefail`. It defines functions, and stops exporting
 # a GH_TOKEN or GITHUB_TOKEN from the environment, so that no other process inherits one:
 #
@@ -280,16 +280,25 @@ _agh_main_rules() {
 # Verify that main is protected as spec 0001 §4.2 requires. Anything else, including an API failure,
 # is "not verified": it prints the reason and the fallback and returns 3. agh_push does not call this.
 # Only a push needs it, so below tier 2 it returns 3 without looking at main.
+# With github.merge_gate `approval` on main, one pull_request rule must also require an approval that a later
+# push dismisses and that covers the last push (spec 0002 §4.4). Rules spread over several don't add up to
+# that. The endpoint shows neither bypass actors nor tag rulesets; setup-github.sh checks those.
 agh_verify_main_rules() {
-    local repo rules missing rc=0
+    local repo gate rules missing rc=0
     agh_require_write || return
+    gate="$(agc_get github.merge_gate)" || return "${AGH_ERROR}"
     repo="$(agh_origin_repo)" || return
     rules="$(_agh_main_rules "${repo}")" || rc=$?
     [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || return "${rc}" # already explained by agh_gh
-    if [ "${rc}" -ne 0 ] || ! missing="$(jq -r --arg check "${AGH_APPROVAL_CHECK}" '
+    if [ "${rc}" -ne 0 ] || ! missing="$(jq -r --arg check "${AGH_APPROVAL_CHECK}" --arg gate "${gate}" '
             (["pull_request", "non_fast_forward", "deletion"] - map(.type) | .[] | "rule \(.)"),
             (map(select(.type == "required_status_checks") | .parameters.required_status_checks[].context)
-                | if index([$check]) then empty else "required check \"\($check)\"" end)
+                | if index([$check]) then empty else "required check \"\($check)\"" end),
+            (if $gate == "approval" and (any(.[] | select(.type == "pull_request") | .parameters;
+                    (.required_approving_review_count | type == "number" and . >= 1)
+                    and .dismiss_stale_reviews_on_push == true and .require_last_push_approval == true) | not)
+                then "one pull_request rule with 1 or more approvals and both dismiss_stale_reviews_on_push and require_last_push_approval (github.merge_gate is approval; the human applies it with: just setup-github)"
+                else empty end)
         ' <<<"${rules}" 2>/dev/null)"; then
         _agh_needs_host "protection of main not verified: could not read its branch rules"
         return

@@ -1093,6 +1093,64 @@ host_commands() { sed -n '/^Run on the host/,$p' <<<"${stderr}"; }
     assert_nothing_published
 }
 
+# --- declared merge gate (spec 0002 §4.4) -------------------------------------------
+
+# with_pr_rules <rule parameters>...: $RULES with one pull_request rule per argument instead of its own.
+with_pr_rules() {
+    printf '%s\n' "$@" | jq -cs --argjson rules "${RULES}" \
+        'map({type: "pull_request", parameters: .}) + ($rules | map(select(.type != "pull_request")))'
+}
+NO_APPROVAL='{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":false,"require_last_push_approval":false}'
+APPROVAL='{"required_approving_review_count":1,"dismiss_stale_reviews_on_push":true,"require_last_push_approval":true}'
+
+@test "merge gate approval: publish pushes when main also requires the human's approval" {
+    main_config '{"github": {"merge_gate": "approval"}}'
+    completed_task
+    RULES="$(with_pr_rules "${NO_APPROVAL}" "${APPROVAL}")"
+    github_ready
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 0 ] || fail "exit ${status}" "${stderr}"
+    [ "${output}" = "[PR:OPENED] task=t-1 branch=${BRANCH} pr=${URL}" ] || fail "${output}"
+    [ "$(pushed "${BRANCH}")" = "$(git rev-parse HEAD)" ]
+}
+
+@test "merge gate approval: publish exits 3 without a qualifying rule, whatever the branch declares" {
+    main_config '{"github": {"merge_gate": "approval"}}'
+    completed_task
+    printf '{"github": {"merge_gate": "human"}}\n' > .agenticwork.json
+    commit_all "lower the gate"
+    local all="${RULES}" case
+    local -A cases=(
+        [missing]="$(with_pr_rules "${NO_APPROVAL}")"
+        [no approvals]="$(with_pr_rules "${APPROVAL/:1/:0}")"
+        [stale approvals stay]="$(with_pr_rules "${APPROVAL/push\":true/push\":false}")"
+        [last push not approved]="$(with_pr_rules "${APPROVAL/approval\":true/approval\":false}")"
+        [spread]="$(with_pr_rules "${APPROVAL/push\":true/push\":false}" "${APPROVAL/approval\":true/approval\":false}")"
+    )
+    for case in "${!cases[@]}"; do
+        RULES="${cases[${case}]}"
+        [ "${RULES}" != "${all}" ] || fail "${case}: the rules are unchanged"
+        stub_gh_reset
+        github_ready
+        run --separate-stderr pr publish t-1
+        [ "${status}" -eq 3 ] || fail "${case}: exit ${status}" "${stderr}"
+        [ -z "${output}" ] || fail "${output}"
+        [[ "${stderr}" == *"just setup-github"*"    git push -u origin ${BRANCH}"* ]] || fail "${case}: ${stderr}"
+    done
+    [ ! -s "${GATE_LOG}" ]
+    assert_nothing_published
+}
+
+@test "merge gate human: publish works as before, also when the approval ruleset exists" {
+    main_config '{"github": {"merge_gate": "human"}}'
+    completed_task
+    RULES="$(with_pr_rules "${NO_APPROVAL}" "${APPROVAL}")"
+    github_ready
+    run pr publish t-1
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(pushed "${BRANCH}")" = "$(git rev-parse HEAD)" ]
+}
+
 # --- recipes and usage -----------------------------------------------------------
 
 @test "just recipes: pass arguments, stdout and exit codes through" {

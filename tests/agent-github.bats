@@ -43,6 +43,11 @@ rules() {
     printf '%s]\n' "${out}"
 }
 
+# pull_request <approvals> <dismiss stale> <last push>: a pull_request rule with these settings.
+pull_request() {
+    printf '{"type":"pull_request","parameters":{"required_approving_review_count":%s,"dismiss_stale_reviews_on_push":%s,"require_last_push_approval":%s}}\n' "$@"
+}
+
 RULES_CALL='api *repos/acme/widgets/rules/branches/main*'
 
 # A bare remote behind the https origin, a token, and a task branch with one commit.
@@ -971,4 +976,105 @@ pr() { printf '{"url":"https://github.com/acme/widgets/pull/%s","isDraft":%s,"is
     for rule in 'Read(//**/.env*)' 'Read(//**/.env.*)' 'Bash(cat .env*)'; do
         ! grep -Fxq -- "${rule}" <<<"${output}" || fail "also denies .env.example: ${rule}"
     done
+}
+
+# --- declared merge gate (spec 0002 §4.4, spec 0003 §4.4) --------------------------
+
+# gate_rules <pull_request rule>...: today's rules, with these instead of a bare pull_request rule.
+gate_rules() { printf '%s\n' "$@" | jq -cs --argjson rest "$(rules non_fast_forward deletion checks)" '. + $rest'; }
+
+@test "merge gate approval: the rules of the tracked main.json and approval-main.json verify silently" {
+    main_config '{"github": {"merge_gate": "approval"}}'
+    printf 'GH_TOKEN=tok\n' > .env
+    # GitHub answers with the rules of all rulesets in one list, in any order.
+    for files in "main approval-main" "approval-main main"; do
+        tracked=()
+        for name in ${files}; do tracked+=("${REPO_ROOT}/.github/rulesets/${name}.json"); done
+        stub_gh_reset
+        stub_gh_respond "${RULES_CALL}" "$(jq -cs 'map(.rules) | add' "${tracked[@]}")"
+        run agh 'agh_verify_main_rules'
+        [ "${status}" -eq 0 ] || fail "${files}: exit ${status}" "${output}"
+        [ -z "${output}" ] || fail "${output}"
+    done
+    # Without the approval ruleset the same check fails, so main.json alone is not what passes.
+    stub_gh_reset
+    stub_gh_respond "${RULES_CALL}" "$(jq -c .rules "${REPO_ROOT}/.github/rulesets/main.json")"
+    run agh 'agh_verify_main_rules'
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${output}"
+}
+
+@test "merge gate approval: one rule must have the approval and both push settings, or the check exits 3 and names setup-github" {
+    main_config '{"github": {"merge_gate": "approval"}}'
+    printf 'GH_TOKEN=tok\n' > .env
+    while IFS='|' read -r want case answer; do
+        stub_gh_reset
+        stub_gh_respond "${RULES_CALL}" "${answer}"
+        run agh 'agh_set_host_fallback publish "git push -u origin task/x"; agh_verify_main_rules'
+        [ "${status}" -eq "${want}" ] || fail "${case}: exit ${status}" "${output}"
+        [ "${want}" -eq 3 ] || continue
+        for text in "not verified" "dismiss_stale_reviews_on_push" "require_last_push_approval" "just setup-github"; do
+            [[ "${output}" == *"${text}"* ]] || fail "${case}: no '${text}' in:" "${output}"
+        done
+        [ "$(grep -c '^    git push -u origin task/x$' <<<"${output}")" -eq 1 ] || fail "${case}: ${output}"
+    done <<CASES
+0|one approval|$(gate_rules "$(pull_request 1 true true)")
+0|two approvals next to a weaker rule|$(gate_rules "$(pull_request 0 false false)" "$(pull_request 2 true true)")
+3|no settings|$(rules pull_request non_fast_forward deletion checks)
+3|no approval rule|$(gate_rules "$(pull_request 0 false false)")
+3|0 approvals|$(gate_rules "$(pull_request 0 true true)")
+3|stale approvals stay|$(gate_rules "$(pull_request 1 false true)")
+3|last push not approved|$(gate_rules "$(pull_request 1 true false)")
+3|spread over two rules|$(gate_rules "$(pull_request 1 true false)" "$(pull_request 1 false true)")
+3|approvals and settings in different rules|$(gate_rules "$(pull_request 1 false false)" "$(pull_request 0 true true)")
+3|values of the wrong type|$(gate_rules "$(pull_request '"1"' true true)" "$(pull_request 1 '"true"' true)")
+CASES
+}
+
+@test "merge gate approval: today's rules are still required, and everything missing is named" {
+    main_config '{"github": {"merge_gate": "approval"}}'
+    printf 'GH_TOKEN=tok\n' > .env
+    stub_gh_respond --once "${RULES_CALL}" "[$(pull_request 1 true true)]"
+    stub_gh_respond "${RULES_CALL}" '[]'
+    run agh 'agh_verify_main_rules'
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "missing: rule non_fast_forward, rule deletion, required check"
+    assert_output_lacks "setup-github"
+    run agh 'agh_verify_main_rules'
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "missing: rule pull_request, rule non_fast_forward, rule deletion, required check"
+    assert_output_contains "just setup-github"
+}
+
+@test "merge gate human, or none: only today's rules count, with or without the approval ruleset" {
+    for config in '{}' '{"github": {"tier": 2}}' '{"github": {"merge_gate": "human"}}'; do
+        main_config "${config}"
+        printf 'GH_TOKEN=tok\n' > .env
+        for answer in "$(gate_rules "$(pull_request 0 false false)")" \
+            "$(gate_rules "$(pull_request 0 false false)" "$(pull_request 1 true true)")"; do
+            stub_gh_reset
+            stub_gh_respond "${RULES_CALL}" "${answer}"
+            : > "${STUB_GH_LOG}"
+            run agh 'agh_verify_main_rules'
+            [ "${status}" -eq 0 ] || fail "${config}: exit ${status}" "${output}"
+            [ -z "${output}" ] || fail "${output}"
+            [ "$(cat "${STUB_GH_LOG}")" = "token=set api --paginate repos/acme/widgets/rules/branches/main" ] || fail "$(cat "${STUB_GH_LOG}")"
+        done
+    done
+}
+
+@test "merge gate: comes from main, and an invalid value there is an error" {
+    main_config '{"github": {"merge_gate": "approval"}}'
+    push_setup
+    printf '{"github": {"merge_gate": "human"}}\n' > .agenticwork.json
+    commit_all "lower the gate"
+    stub_gh_respond "${RULES_CALL}" "$(rules pull_request non_fast_forward deletion checks)"
+    run agh 'agh_verify_main_rules'
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${output}"
+    git switch -q main
+    main_config '{"github": {"merge_gate": "agent"}}'
+    : > "${STUB_GH_LOG}"
+    run agh 'agh_verify_main_rules'
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains '"github.merge_gate"'
+    [ ! -s "${STUB_GH_LOG}" ]
 }
