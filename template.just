@@ -278,6 +278,7 @@ init-project:
         .github/rulesets/template-main.json \
         .github/rulesets/template-base-image-tags.json \
         .github/rulesets/template-release-tags.json \
+        .github/rulesets/template-tag-creation.json \
         scripts/build-base-image.sh \
         scripts/build-base-image.ps1 \
         scripts/template \

@@ -1,7 +1,7 @@
 ---
 id: "tpl-062"
 title: "setup-github creates the approval ruleset and the tag creation ruleset, with an exact bypass list for each"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-061"]
 touches:
@@ -10,12 +10,13 @@ touches:
   - "template.just"
   - "tests/setup-github.bats"
   - "tests/init-project.bats"
-tags: ["template-maintenance", "approval-gate", "github"]
+tags: ["template-maintenance", "approval-gate", "github", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/setup-github.bats tests/init-project.bats"
+completed_at: 2026-12-29
 ---
 
 # The Approval and Tag Creation Rulesets
