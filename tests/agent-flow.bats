@@ -733,6 +733,36 @@ upstream_config() {
     [[ "${stderr}" == *"max_opne"* ]] || fail "${stderr}"
 }
 
+@test "pick: at tier 0 no token is used, so it goes by the branches alone" {
+    seed_tasks 't-1 high' 't-2 low'
+    upstream_config '{"github": {"tier": 0}}'
+    in_flight task/t-1-x
+    printf 'GH_TOKEN=tok-good\n' > .env
+    stub_gh_respond "${PR_CALL}" "$(prs task/a-1-x task/a-2-y)"
+    GH_TOKEN=tok-good run --separate-stderr flow pick
+    assert_pick t-2
+    [[ "${stderr}" == *"declares tier 0"*"pen PRs could not be counted"* && "${stderr}" != *"GH_TOKEN"* ]] || fail "${stderr}"
+    [ ! -s "${STUB_GH_LOG}" ]
+    # A private origin then needs the host, although there is a token.
+    private_origin
+    GH_TOKEN=tok-good run --separate-stderr flow pick
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${stderr}"
+    [[ "${stderr}" == *"declares tier 0"*"    git pull --ff-only"* ]] || fail "${stderr}"
+    ! grep '^token=set' "${FETCH_LOG}" || fail "git got the token"
+}
+
+@test "pick: at tier 1 a private origin is fetched and open PRs are counted" {
+    seed_tasks 't-1 high' 't-2 low'
+    upstream_config '{"github": {"tier": 1}}'
+    with_token
+    stub_gh_respond --once "${PR_CALL}" "$(prs task/a-1-x task/a-2-y)"
+    stub_gh_respond "${PR_CALL}" "$(prs task/t-1-x)"
+    run --separate-stderr flow pick
+    assert_idle "2 agent PRs open"
+    run --separate-stderr flow pick
+    assert_pick t-2
+}
+
 @test "pick: plan, fix, Dependabot, human and fork PRs do not count, and forks claim nothing" {
     seed_tasks 't-1 high' 't-2 low'
     with_token
@@ -1112,6 +1142,69 @@ assert_line() { grep -E "^$1: +$2 " <<<"${output}" | grep -qF -- "$3" || fail "n
     run flow cleanup-merged
     [ "${status}" -eq 0 ] || fail "${output}"
     ! has_branch task/merged || fail "${output}"
+}
+
+# declare_config <json>: main, here and as last synced, gets this .agenticwork.json.
+declare_config() {
+    printf '%s\n' "$1" > .agenticwork.json
+    commit_all "config"
+    git update-ref refs/remotes/origin/main main
+}
+
+@test "cleanup-merged: at tier 1 GitHub judges, and the remote branches are left to the host" {
+    cleanup_setup
+    declare_config '{"github": {"tier": 1}}'
+    work task/t-1-one # squash-merged: only GitHub knows
+    work plan/p
+    work fix/open
+    for b in task/t-1-one plan/p; do github "${b}" "MERGED:${b}"; done
+    github fix/open OPEN:fix/open
+    stub_gh_respond --rc 1 --stderr "gh: Upgrade to GitHub Pro (HTTP 403)" 'api *rules/branches/main*'
+    github_api
+    run flow cleanup-merged
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "declares tier 1"
+    assert_output_lacks "not verified"
+    for b in task/t-1-one plan/p; do
+        ! has_branch "${b}" || fail "${b} still exists"
+        assert_line removed "${b}" "#11"
+        has_remote "${b}" || fail "${b} was deleted on origin"
+        [ "$(grep -c "^    git push origin --delete ${b}$" <<<"${output}")" -eq 1 ] || fail "${output}"
+    done
+    assert_kept fix/open
+    [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+@test "cleanup-merged: at tier 0 only ancestry counts, although there is a token" {
+    cleanup_setup
+    declare_config '{"github": {"tier": 0}}'
+    work task/merged
+    work task/squashed
+    git update-ref refs/remotes/origin/main "$(git commit-tree -p main -p task/merged -m merge 'task/merged^{tree}')"
+    # The merge commit's tree has to keep the declared tier.
+    git show refs/remotes/origin/main:.agenticwork.json | grep -q '"tier": 0'
+    stub_gh_respond '*' '[]'
+    GH_TOKEN=tok-good run flow cleanup-merged
+    [ "${status}" -eq 3 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "declares tier 0"
+    assert_output_lacks "GH_TOKEN"
+    assert_line removed task/merged "contained in origin/main"
+    assert_output_contains "    git push origin --delete task/merged"
+    assert_kept task/squashed
+    [ ! -s "${STUB_GH_LOG}" ]
+    [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+@test "cleanup-merged: an invalid config on main stops it before anything is removed" {
+    cleanup_setup
+    declare_config '{"github": {"tier": 9}}'
+    work task/t-1-one
+    github task/t-1-one MERGED:task/t-1-one
+    github_api
+    run flow cleanup-merged
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains '"github.tier"'
+    assert_kept task/t-1-one
 }
 
 @test "cleanup-merged: prunes the Reviewer clone, but not the branch it has checked out" {

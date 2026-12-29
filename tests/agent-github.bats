@@ -723,6 +723,182 @@ fatal: Authentication failed for 'https://github.com/acme/widgets.git/'"
     done
 }
 
+# --- declared tier (spec 0003 §4.3) ------------------------------------------------
+
+# main_config <json>: commit it as .agenticwork.json. Call it on main, before push_setup.
+main_config() {
+    printf '%s\n' "$1" > .agenticwork.json
+    commit_all "config"
+}
+
+# From here on every git process logs whether a token is in its environment, then runs as before.
+watch_git() {
+    GIT_ENV_LOG="${BATS_TEST_TMPDIR}/git-env.log"
+    GIT_WATCHED="$(command -v git)"
+    export GIT_ENV_LOG GIT_WATCHED
+    mkdir -p "${BATS_TEST_TMPDIR}/watch"
+    cat > "${BATS_TEST_TMPDIR}/watch/git" <<'STUB'
+#!/usr/bin/env bash
+printf 'token=%s %s\n' "$([ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] && echo set || echo unset)" "$*" >> "${GIT_ENV_LOG}"
+exec "${GIT_WATCHED}" "$@"
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/watch/git"
+    PATH="${BATS_TEST_TMPDIR}/watch:${PATH}"
+    hash -r
+}
+
+@test "tier 0: a token in .env and in the environment is never loaded nor passed on" {
+    main_config '{"github": {"tier": 0}}'
+    fetch_setup
+    printf 'GH_TOKEN=tok-good\n' > .env
+    watch_git
+    export GH_TOKEN=tok-good GITHUB_TOKEN=tok-good
+    run agh 'agh_load_token || echo "rc=$? token=${_AGH_TOKEN:-none}"'
+    [ "${output}" = "rc=3 token=none" ] || fail "${output}"
+    for call in 'agh_fetch origin' 'agh_gh pr list' 'agh_gh pr create' agh_verify_main_rules agh_required_checks \
+        'agh_push -u origin task/t-1-one'; do
+        run --separate-stderr agh "agh_set_host_fallback x 'host command'; ${call}"
+        [ "${status}" -eq 3 ] || fail "${call}: exit ${status}" "${stderr}"
+        [ -z "${output}" ]
+        [[ "${stderr}" == *"declares tier 0"* && "${stderr}" != *"no GH_TOKEN"* ]] || fail "${call}: ${stderr}"
+        [ "$(grep -c '^    host command$' <<<"${stderr}")" -eq 1 ] || fail "${call}: ${stderr}"
+    done
+    [ ! -s "${STUB_GH_LOG}" ]
+    grep -q ' fetch ' "${GIT_ENV_LOG}"
+    ! grep '^token=set' "${GIT_ENV_LOG}" || fail "git got the token"
+}
+
+@test "tier 0: a token loaded before main changed is dropped" {
+    printf 'GH_TOKEN=tok\n' > .env
+    run agh 'agh_load_token
+        printf "%s" "{\"github\": {\"tier\": 0}}" > .agenticwork.json; git add -A; git commit -qm tier
+        agh_gh pr create 2>/dev/null || echo "write=$?"
+        agh_load_token || echo "rc=$? token=${_AGH_TOKEN:-none}"'
+    [ "${output}" = "write=3"$'\n'"rc=3 token=none" ] || fail "${output}"
+    [ ! -s "${STUB_GH_LOG}" ]
+}
+
+@test "tier 1: the listed reads get the token" {
+    main_config '{"github": {"tier": 1}}'
+    printf 'GH_TOKEN=tok\n' > .env
+    stub_gh_respond '*' '[]'
+    for call in 'pr list -R a/b --state open' 'pr view 7 --json url' 'run view 5 -R a/b --log-failed' \
+        'api repos/a/b' 'api --paginate repos/a/b/rules/branches/main' 'api repos/a/b --jq .private'; do
+        run agh "agh_gh ${call}"
+        [ "${status}" -eq 0 ] || fail "${call}: exit ${status}" "${output}"
+    done
+    [ "$(grep -c '^token=set' "${STUB_GH_LOG}")" -eq 6 ]
+}
+
+@test "tier 1: every other gh call counts as a write, prints the host commands and exits 3" {
+    main_config '{"github": {"tier": 1}}'
+    printf 'GH_TOKEN=tok\n' > .env
+    stub_gh_respond '*' '[]'
+    for call in 'pr create' 'pr edit 7' 'pr ready 7' 'pr ready 7 --undo' 'pr close 7' 'pr comment 7 --body x' 'pr merge 7' \
+        'pr review 7 --approve' 'run rerun 5' 'run' 'pr' 'repo view' 'auth git-credential get' '-R a/b pr list' \
+        'api repos/a/b -XPOST' 'api -X POST repos/a/b' 'api -XPOST repos/a/b' 'api --method=POST repos/a/b' \
+        'api --method POST repos/a/b' 'api repos/a/b -fa=b' 'api repos/a/b -f a=b' 'api repos/a/b -Fa=b' \
+        'api repos/a/b --field a=b' 'api repos/a/b --raw-field=a=b' 'api repos/a/b --input body.json' \
+        'api repos/a/b --input=-' 'api graphql' 'api graphql -f query=x' 'api --paginate graphql' 'api user' 'api' \
+        'api --paginate' 'api repos/a/b --jq' 'api --jq repos/a/b' 'api repos/a/b graphql' 'api -- repos/a/b'; do
+        run agh "agh_set_host_fallback x 'host command'; agh_gh ${call}"
+        [ "${status}" -eq 3 ] || fail "${call}: exit ${status}" "${output}"
+        assert_output_contains "declares tier 1"
+        [ "$(grep -c '^    host command$' <<<"${output}")" -eq 1 ] || fail "${call}: ${output}"
+    done
+    [ ! -s "${STUB_GH_LOG}" ] || fail "called gh:" "$(cat "${STUB_GH_LOG}")"
+}
+
+@test "tier 1: pushes and the check before them stop at the tier, before origin, rules or token matter" {
+    main_config '{"github": {"tier": 1}}'
+    push_setup
+    git push -q origin task/t-1-one
+    : > "${STUB_GIT_LOG}"
+    stub_gh_respond "${RULES_CALL}" "$(rules pull_request non_fast_forward deletion checks)"
+    for case in https ssh no-token; do
+        [ "${case}" != ssh ] || git remote set-url origin git@github.com:acme/widgets.git
+        [ "${case}" != no-token ] || rm .env
+        for call in agh_verify_main_rules 'agh_push -u origin task/t-1-one' 'agh_push --delete origin task/t-1-one'; do
+            run agh "agh_set_host_fallback x 'host command'; ${call}"
+            [ "${status}" -eq 3 ] || fail "${case}, ${call}: exit ${status}" "${output}"
+            assert_output_contains "declares tier 1"
+            assert_output_lacks "not verified"
+            [ "$(grep -c '^    host command$' <<<"${output}")" -eq 1 ] || fail "${call}: ${output}"
+        done
+    done
+    [ ! -s "${STUB_GIT_LOG}" ]
+    [ ! -s "${STUB_GH_LOG}" ]
+    # What is never allowed stays an error.
+    run agh 'agh_push --force origin task/t-1-one'
+    [ "${status}" -eq 1 ]
+}
+
+@test "tier 1: a private origin is fetched with the token, and the required checks are read" {
+    main_config '{"github": {"tier": 1}}'
+    fetch_setup
+    printf 'GH_TOKEN=tok-good\n' > .env
+    run agh 'agh_fetch origin'
+    [ "${status}" -eq 0 ] || fail "${output}"
+    stub_gh_respond "${RULES_CALL}" "$(rules checks)"
+    run agh 'agh_required_checks'
+    [ "${status}" -eq 0 ] || fail "${output}"
+}
+
+PLAN_403="gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"
+
+@test "tier 1: required checks are unknown on a plan without rulesets, any other failure is an error" {
+    main_config '{"github": {"tier": 1}}'
+    printf 'GH_TOKEN=tok\n' > .env
+    while IFS='|' read -r want private message; do
+        stub_gh_reset
+        stub_gh_respond --rc 1 --stderr "${message}" "${RULES_CALL}"
+        stub_gh_respond 'api repos/acme/widgets --jq .private' "${private}"
+        run --separate-stderr agh "agh_set_host_fallback pr-status 'gh pr checks x --watch'; agh_required_checks"
+        [ "${status}" -eq "${want}" ] || fail "${private}, ${message}: exit ${status}" "${stderr}"
+        [ -z "${output}" ]
+        [ "$(grep -c '^    gh pr checks x --watch$' <<<"${stderr}")" -eq "$((want / 3))" ] || fail "${stderr}"
+    done <<CASES
+3|true|${PLAN_403}
+1|false|${PLAN_403}
+1|true|gh: Resource not accessible by personal access token (HTTP 403)
+1|true|gh: API rate limit exceeded for user ID 1. (HTTP 403)
+1|true|gh: Server Error (HTTP 502)
+CASES
+}
+
+@test "tier 2: a plan without rulesets stays an error for the required checks" {
+    printf 'GH_TOKEN=tok\n' > .env
+    stub_gh_respond --rc 1 --stderr "${PLAN_403}" "${RULES_CALL}"
+    stub_gh_respond 'api repos/acme/widgets --jq .private' true
+    run agh 'agh_required_checks'
+    [ "${status}" -eq 1 ]
+}
+
+@test "tier: an invalid config on main is an error, never tier 0 or 2" {
+    main_config '{"github": {"tier": 7}}'
+    push_setup
+    stub_gh_respond '*' '[]'
+    for call in agh_load_token 'agh_gh pr list' 'agh_gh pr create' agh_verify_main_rules agh_required_checks \
+        'agh_push -u origin task/t-1-one'; do
+        run agh "agh_set_host_fallback x 'host command'; ${call}"
+        [ "${status}" -eq 1 ] || fail "${call}: exit ${status}" "${output}"
+        assert_output_contains '"github.tier"'
+        assert_output_lacks "host command"
+    done
+    [ ! -s "${STUB_GH_LOG}" ]
+    [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+@test "tier: comes from main, not from the branch or the working tree" {
+    main_config '{"github": {"tier": 1}}'
+    push_setup
+    printf '{"github": {"tier": 2}}\n' > .agenticwork.json
+    commit_all "raise the tier"
+    run agh 'agh_push -u origin task/t-1-one'
+    [ "${status}" -eq 3 ] || fail "${output}"
+    [ ! -s "${STUB_GIT_LOG}" ]
+}
+
 # --- helpers for PR recipes -------------------------------------------------------
 
 @test "sh_quote: a quoted value survives a shell unchanged, with quotes, spaces, newlines or empty" {

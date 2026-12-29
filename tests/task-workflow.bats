@@ -870,6 +870,67 @@ assert_reopened() {
     [ ! -s "${STUB_GH_LOG}" ]
 }
 
+# declare_config <json>: main gets this .agenticwork.json; the task branch stays checked out.
+declare_config() {
+    git switch -q main
+    printf '%s\n' "$1" > .agenticwork.json
+    commit_all "config"
+    git switch -q task/t-1-one
+}
+
+@test "reopen: below tier 2 the state changes and every GitHub step is left to the host" {
+    published 1
+    github false
+    for tier in 0 1; do
+        declare_config "{\"github\": {\"tier\": ${tier}}}"
+        for origin in https://github.com/acme/widgets.git git@github.com:acme/widgets.git; do
+            git reset -q --hard "${HEAD0}"
+            git remote set-url origin "${origin}"
+            GH_TOKEN=tok-re run --separate-stderr tw reopen t-1 "conflict"
+            [ "${status}" -eq 3 ] || fail "tier ${tier}, ${origin}: exit ${status}" "${stderr}"
+            [ "${output}" = "[TASK:REOPENED] task=t-1 next_round=2" ]
+            [[ "${stderr}" == *"declares tier ${tier}"*"    gh pr ready task/t-1-one --undo"* && "${stderr}" != *"no GH_TOKEN"* ]] || fail "${stderr}"
+            assert_reopened in-progress
+        done
+    done
+    [ ! -s "${STUB_GH_LOG}" ]
+    [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+@test "reopen: below tier 2 nothing is pushed after round 3, and all commands are left to the host" {
+    published 3
+    github false
+    for tier in 0 1; do
+        declare_config "{\"github\": {\"tier\": ${tier}}}"
+        for origin in https://github.com/acme/widgets.git git@github.com:acme/widgets.git; do
+            git reset -q --hard "${HEAD0}"
+            git remote set-url origin "${origin}"
+            run --separate-stderr tw reopen t-1 "stuck"
+            [ "${status}" -eq 3 ] || fail "tier ${tier}, ${origin}: exit ${status}" "${stderr}"
+            [[ "${output}" == "[ESCALATE:BLOCKED]"* ]] || fail "${output}"
+            [[ "${stderr}" == *"declares tier ${tier}"* && "${stderr}" != *"push failed"* ]] || fail "${stderr}"
+            for command in "git push origin task/t-1-one" "gh pr ready task/t-1-one --undo" "gh pr comment task/t-1-one --body"; do
+                [ "$(grep -c "^    ${command}" <<<"${stderr}")" -eq 1 ] || fail "${command}: ${stderr}"
+            done
+            assert_reopened blocked
+        done
+    done
+    [ ! -s "${STUB_GH_LOG}" ]
+    [ ! -s "${STUB_GIT_LOG}" ]
+}
+
+@test "reopen: an invalid config on main stops it before anything changes" {
+    published 1
+    github false
+    declare_config '{"github": {"tier": "2"}}'
+    run tw reopen t-1 "conflict"
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains '"github.tier"'
+    [ "$(git rev-parse HEAD)" = "${HEAD0}" ]
+    [ -z "$(git status --porcelain)" ]
+    [ ! -s "${STUB_GH_LOG}" ]
+}
+
 @test "reopen: a GitHub error after the commit is reported with what is left to do" {
     published 1
     stub_gh_respond --rc 1 --stderr "HTTP 502" 'pr list *'

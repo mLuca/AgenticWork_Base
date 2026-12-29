@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Shared GitHub helpers for the agent recipes (spec 0001 §4.1, §4.2, §4.6; ADR-0012 Decisions 1-2).
-# Source it from a script that runs under `set -euo pipefail`; it defines functions and runs nothing:
+# Shared GitHub helpers for the agent recipes (spec 0001 §4.1, §4.2, §4.6; ADR-0012 Decisions 1-2;
+# github.tier: spec 0003 §4.3, ADR-0014 Decision 3).
+# Source it from a script that runs under `set -euo pipefail`. It defines functions, and stops exporting
+# a GH_TOKEN or GITHUB_TOKEN from the environment, so that no other process inherits one:
 #
 #   . "$(dirname "${BASH_SOURCE[0]}")/agent-github.sh"
 #   agh_set_host_fallback publish "git push -u origin ${branch}" "gh pr create --draft ..."
@@ -15,6 +17,13 @@
 #   * Results go to stdout; messages, host commands and git's output go to stderr.
 #   * The token stays in a non-exported variable and reaches only the `gh` and `git` processes started
 #     here. Functions that touch it switch xtrace off, so `bash -x` does not print it.
+#   * The declared github.tier is a ceiling: at 0 no token is loaded, at 1 every write returns 3 with the
+#     host commands. An invalid config on main is AGH_ERROR.
+
+# shellcheck source=scripts/agent-config.sh
+. "$(dirname "${BASH_SOURCE[0]}")/agent-config.sh"
+
+export -n GH_TOKEN GITHUB_TOKEN
 
 # Exit codes shared by all agent recipes (spec 0001 §4.3).
 # shellcheck disable=SC2034 # used by the scripts that source this file
@@ -69,6 +78,22 @@ _agh_needs_host() {
 
 _agh_token_rejected() { _agh_needs_host "token invalid or expired, see .env.example"; }
 
+# --- declared tier ----------------------------------------------------------------
+
+# Print github.tier of main as last synced. Not cached: a sync can change it while a recipe runs.
+agh_tier() { agc_get github.tier; }
+
+# Why there is no token to use, for messages.
+agh_no_token_reason() {
+    local tier
+    tier="$(agh_tier)" || return "${AGH_ERROR}"
+    if [ "${tier}" = 0 ]; then
+        printf 'the project declares tier 0 (github.tier in %s on main), so no token is used\n' "${AGC_FILE}"
+    else
+        printf "no GH_TOKEN in the main checkout's .env (Tier 0), see .env.example\n"
+    fi
+}
+
 # --- repository and token -------------------------------------------------------
 
 # Absolute path of the main worktree, from any directory of any linked worktree.
@@ -83,12 +108,16 @@ agh_main_root() {
 }
 
 # Load the token from the main worktree's .env (never sourced), else from GH_TOKEN in the environment.
-# Returns 3 without a message when there is none, so callers can choose a mode that needs no token.
+# Returns 3 without a message when there is none, or when the project declares tier 0, so callers can
+# choose a mode that needs no token.
 agh_load_token() {
     local -
     set +x
-    local root value=""
+    local root tier value=""
+    _AGH_TOKEN=""
     root="$(agh_main_root)" || return
+    tier="$(agh_tier)" || return "${AGH_ERROR}"
+    [ "${tier}" != 0 ] || return "${AGH_NEEDS_HOST}"
     if [ -f "${root}/.env" ]; then
         value="$({ grep -aE '^[[:space:]]*GH_TOKEN=' "${root}/.env" || true; } | tail -n 1 | cut -d= -f2-)"
         value="${value%$'\r'}"
@@ -107,11 +136,24 @@ agh_load_token() {
 _agh_require_token() {
     local -
     set +x
-    local rc=0
+    local rc=0 reason
     [ -z "${_AGH_TOKEN}" ] || return 0
     agh_load_token || rc=$?
-    [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || _agh_needs_host "no GH_TOKEN in the main checkout's .env (Tier 0), see .env.example" || return
-    return "${rc}"
+    [ "${rc}" -eq "${AGH_NEEDS_HOST}" ] || return "${rc}"
+    reason="$(agh_no_token_reason)" || return
+    _agh_needs_host "${reason}"
+}
+
+# agh_require_write: for anything that changes GitHub. Returns 3 with the fallback below tier 2 or without
+# a token, before anything else is looked at: such projects often have an SSH origin or no rulesets.
+agh_require_write() {
+    local tier
+    tier="$(agh_tier)" || return "${AGH_ERROR}"
+    case "${tier}" in
+        0) _agh_needs_host "$(agh_no_token_reason)" ;; # also when a token was loaded before main changed
+        1) _agh_needs_host "the project declares tier 1 (github.tier in ${AGC_FILE} on main), so recipes only read from GitHub" ;;
+        *) _agh_require_token ;;
+    esac
 }
 
 # Print captured output on stderr, with the token masked when one is loaded.
@@ -125,13 +167,45 @@ _agh_show_masked() {
 
 # --- gh -------------------------------------------------------------------------
 
-# agh_gh <gh arguments>: run gh with the token for this one call. A 401 returns 3 with the fallback;
-# every other failure returns 1, so gh's own exit codes never read as "idle" or "needs host".
+# _agh_only_reads <gh arguments>: whether the call is on the short list of reading calls. gh has many ways
+# to spell a write (-XPOST, -fa=b, --input, graphql), so anything unknown counts as one.
+_agh_only_reads() {
+    local path=""
+    case "${1:-} ${2:-}" in
+        "pr list" | "pr view" | "run view") return 0 ;;
+        "api "*) shift ;;
+        *) return 1 ;;
+    esac
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --paginate) ;;
+            --jq)
+                [ "$#" -ge 2 ] || return 1
+                shift
+                ;;
+            repos/*)
+                [ -z "${path}" ] || return 1
+                path="$1"
+                ;;
+            *) return 1 ;;
+        esac
+        shift
+    done
+    [ -n "${path}" ]
+}
+
+# agh_gh <gh arguments>: run gh with the token for this one call. A 401 returns 3 with the fallback, and so
+# does a write below tier 2; every other failure returns 1, so gh's own exit codes never read as "idle" or
+# "needs host".
 agh_gh() {
     local -
     set +x
     local err rc=0
-    _agh_require_token || return
+    if _agh_only_reads "$@"; then
+        _agh_require_token || return
+    else
+        agh_require_write || return
+    fi
     # stdout streams through; only stderr is captured.
     { err="$(GH_TOKEN="${_AGH_TOKEN}" gh "$@" 2>&1 >&3 3>&-)" || rc=$?; } 3>&1
     _agh_show_masked "${err}"
@@ -205,9 +279,10 @@ _agh_main_rules() {
 
 # Verify that main is protected as spec 0001 §4.2 requires. Anything else, including an API failure,
 # is "not verified": it prints the reason and the fallback and returns 3. agh_push does not call this.
+# Only a push needs it, so below tier 2 it returns 3 without looking at main.
 agh_verify_main_rules() {
     local repo rules missing rc=0
-    _agh_require_token || return # first: Tier 0 hosts often have an SSH origin (§4.6)
+    agh_require_write || return
     repo="$(agh_origin_repo)" || return
     rules="$(_agh_main_rules "${repo}")" || rc=$?
     [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || return "${rc}" # already explained by agh_gh
@@ -222,13 +297,35 @@ agh_verify_main_rules() {
     [ -z "${missing}" ] || _agh_needs_host "protection of main not verified, missing: $(paste -sd, - <<<"${missing}" | sed 's/,/, /g')"
 }
 
+# _agh_plan_has_no_rulesets <owner/repo>: whether GitHub refuses the branch rules only because a private
+# repository's plan has none. Same rule as plan_has_no_rulesets in setup-github.sh: a token without the
+# permission, or a rate limit, answers 403 as well.
+_agh_plan_has_no_rulesets() {
+    local private err
+    private="$(agh_gh api "repos/$1" --jq .private 2>/dev/null)" && [ "${private}" = true ] || return 1
+    err="$(agh_gh api "repos/$1/rules/branches/main" 2>&1 >/dev/null)" && return 1
+    case "${err}" in
+        *"not accessible"* | *"rate limit"*) return 1 ;;
+        *"HTTP 403"*) return 0 ;;
+    esac
+    return 1
+}
+
 # Print the names of main's required checks, one per line. None is an error: a caller waiting for
-# "all required checks" must not take an empty list for green.
+# "all required checks" must not take an empty list for green. At tier 1 a plan without rulesets returns 3
+# with the fallback; at tier 2 it can't publish anyway, so there it is an error.
 agh_required_checks() {
-    local repo rules names
+    local repo rules names tier rc=0
     _agh_require_token || return
     repo="$(agh_origin_repo)" || return
-    rules="$(_agh_main_rules "${repo}")" || return
+    rules="$(_agh_main_rules "${repo}")" || rc=$?
+    if [ "${rc}" -ne 0 ]; then
+        [ "${rc}" -eq "${AGH_ERROR}" ] || return "${rc}"
+        tier="$(agh_tier)" || return "${AGH_ERROR}"
+        [ "${tier}" = 1 ] && _agh_plan_has_no_rulesets "${repo}" || return "${rc}"
+        _agh_needs_host "this private repository's plan has no rulesets, so the required checks are unknown"
+        return
+    fi
     names="$(jq -r 'map(select(.type == "required_status_checks") | .parameters.required_status_checks[].context)
         | unique | .[]' <<<"${rules}" 2>/dev/null)" || names=""
     [ -n "${names}" ] || {
@@ -287,7 +384,8 @@ agh_fetch() {
 # agh_push [-u|--set-upstream] [-d|--delete] origin <branch>
 # Push (or delete) one task/*, plan/* or fix/* branch, fast-forward only. This is an allow list, so
 # force options, main/master, tags, HEAD and src:dst refspecs are all refused.
-# Returns 3 with the fallback for a rejected token or a workflow-file change, 1 for other failures.
+# Returns 3 with the fallback below tier 2, for a missing or rejected token and for a workflow-file
+# change, 1 for other failures.
 agh_push() {
     local -
     set +x
@@ -314,7 +412,7 @@ agh_push() {
         _agh_error "refusing to push '${branch}': agents push only task/*, plan/* and fix/* branches, never main."
         return
     fi
-    _agh_require_token || return
+    agh_require_write || return
     agh_origin_repo >/dev/null || return
 
     # A full refspec, because remote.origin.push could map a bare branch name to another target.
