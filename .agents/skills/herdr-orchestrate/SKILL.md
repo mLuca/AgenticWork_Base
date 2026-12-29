@@ -100,7 +100,7 @@ The formats below are what the recipes print.
 ```text
 [REVIEW:APPROVED] task=<id> branch=task/<id>-<slug> round=<N>/3 — Verdict recorded in your tree (worklog + tag approved). Run `just record-verdict <id> complete` to commit status completed as the branch's final commit; then it is ready for human merge.
 ```
-"Ready for human merge" means the Worker publishes it next: `just publish <id>`, then `just pr-status <id>` (`work-task` step 7).
+"Ready for human merge" means the Worker publishes it next: `just publish <id>`, then `just pr-status <id>` (`work-task` step 7). The human then merges it, with `github.merge_gate: approval` after approving it on GitHub. The Reviewer's verdict is not that approval.
 
 ### Reviewer → Worker (Changes Requested)
 ```text

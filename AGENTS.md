@@ -26,7 +26,7 @@ This file is the single source of truth for **all** coding agents (`agy`, `claud
 | `tasks/` | Git-tracked `driangle/taskmd` task files (one Markdown file per task) | Continuously during planning, work, and review |
 | `.agents/skills/` | Repo workflow skills (`taskmd`, Herdr orchestration, review loop) | When improving the workflow or adding domain runbooks |
 | `justfile` | Standard build, lint, typecheck, test, and workflow commands | When adding project checks or scripts |
-| `.agenticwork.json` | Project settings of the workflow recipes (ADR-0014): `agents.*`, `pr.*`, `verify.timeout_seconds`. The recipes read them from `main` as last synced, so a change on a branch takes effect only after its merge | When the project's CI, limits or gate files change |
+| `.agenticwork.json` | Project settings of the workflow recipes (ADR-0014): `agents.*`, `pr.*`, `verify.timeout_seconds`, `github.tier` (the most the recipes may do with the token) and `github.merge_gate` (`human` by default, or `approval`; see §3 stage 4). The recipes read them from `main` as last synced, so a change on a branch takes effect only after its merge | When the project's CI, limits, gate files, token tier or merge gate change |
 
 **Rule:** Never contradict an accepted ADR in `docs/adr/` without proposing a superseding ADR first.
 
@@ -34,7 +34,7 @@ This file is the single source of truth for **all** coding agents (`agy`, `claud
 
 ## 3. End-to-End Workflow
 
-All non-trivial work follows a four-stage lifecycle with explicit human gates. Task state follows ADR-0006: `main` only ever holds `pending` and `completed` tasks, in-flight state lives on task branches (`just active` shows it), and **nobody commits to local `main`**. Every change, including planning, reaches `main` through a PR. Agents publish their own PRs through recipes (ADR-0012, Tier 2); **only the human merges**. Without a usable token (Tier 0), the same recipes print the commands for the human to run on the host and exit 3.
+All non-trivial work follows a four-stage lifecycle with explicit human gates. Task state follows ADR-0006: `main` only ever holds `pending` and `completed` tasks, in-flight state lives on task branches (`just active` shows it), and **nobody commits to local `main`**. Every change, including planning, reaches `main` through a PR. Agents publish their own PRs through recipes (ADR-0012, Tier 2); **only the human merges**. Without a usable token (Tier 0), or for a write while `github.tier` is below 2, the same recipes print the commands for the human to run on the host and exit 3.
 
 1. **Design (`brainstorm-spec` + Superpowers `brainstorming`)**
    * Clarify intent, edge cases, and non-goals before writing code.
@@ -54,6 +54,7 @@ All non-trivial work follows a four-stage lifecycle with explicit human gates. T
    * **Circuit Breaker:** Maximum **3 review rounds** per task. Rounds started by `just reopen` count. If still unresolved after Round 3, the Reviewer runs `just verdict <id> block 3 "<deadlock summary>"` (after publication, `just reopen` blocks the task itself) and the human decides.
 4. **Merge (Human Gate)**
    * The human reviews the ready PR, above all the files its body lists under **Gate changes**, and merges it. Merging atomically marks the task `completed` on `main` (CI fails any PR that sets `completed` without `approved`).
+   * **`github.merge_gate` decides what GitHub enforces** (ADR-0013, ADR-0014). With `human`, GitHub requires the PR and its checks, and merging is left to the human by rule. With `approval`, GitHub also requires the human's approval: the human approves an agent's PR and then merges it. A push after the approval voids it, so the Worker pushes nothing more to an approved PR unless the human asks for it. The human's own PRs, and branches the human pushed, merge through the admin bypass; the required checks still apply.
    * After the merge, `just cleanup-merged` (inside the container) removes the worktree, the branches and the Reviewer clone's leftovers, and `just pick` / `just start-task` sync `main` first. The host needs no `git pull`, except in a **private repository without a token**: there `just sync-main` exits 3, the human runs `git pull --ff-only` on the host, and the agents continue with `just pick --offline` and `just start-task --offline <id>`.
    * The Captain promotes `FOLLOW-UP:` entries into new tasks on a `plan/<slug>` branch and logs `PROMOTED: <description> -> <new-id>` in the source worklog so nothing is promoted twice.
 
@@ -117,11 +118,11 @@ Every feature task must link to its parent spec (`docs/specs/...`); small standa
 
 ## 6. Hard Guardrails
 
-* **Never commit to local `main` or push directly to `main`**, and never force-push shared branches. The tracked `.githooks/pre-push` guard (activated inside the devcontainer for repos under `/workspaces/` and `/tmp/herdr-review/` by `includeIf` rules in the base image's `/etc/gitconfig`, see ADR-0009) is a soft local check for all CLIs. The hard boundary is credentials: a `Contents: write` token is used only while `main` has server-side protection, which `just publish` verifies before every push (ADR-0005, ADR-0012).
+* **Never commit to local `main` or push directly to `main`**, and never force-push shared branches. The tracked `.githooks/pre-push` guard (activated inside the devcontainer for repos under `/workspaces/` and `/tmp/herdr-review/` by `includeIf` rules in the base image's `/etc/gitconfig`, see ADR-0009) is a soft local check for all CLIs. The hard boundary is credentials: a token that can write is used only while `main` has server-side protection, which `just publish` verifies before every push (ADR-0005, ADR-0012). With `github.merge_gate: approval` that includes the required approval.
 * **In the devcontainer, only the recipes push and talk to GitHub.** An agent there never runs `git push` or `gh` itself. If a recipe exits 3, it gives the printed commands to the human instead of working around it.
 * **On the host, an assistant acts as the human's hands.** When the human explicitly asks for it, an assistant running on the host may push a branch or use `gh` with the human's own `gh` login, for exactly what was asked. That login never enters the container.
-* **Never read, print or export `.env` or its `GH_TOKEN`**, on either side: the recipes read it and pass it only to the processes they start.
-* **Never merge PRs, approve them, or delete repos**, through `gh`, the API or any other way. This holds for every agent, in the container and on the host, even with the human's login. The agents' token and the human's login could both merge a PR whose checks pass, so this rule is what keeps merging to `main` a human gate.
+* **Never read, print or export `.env` or its `GH_TOKEN`**, on either side: the recipes read it and pass it only to the processes they start. In Tier 2 it is a token of the human's account with `github.merge_gate: human`, and of a separate machine user with `approval`.
+* **Never merge PRs, approve them, or delete repos**, through `gh`, the API or any other way. This holds for every agent, in the container and on the host, even with the human's login, and in both merge gates. With `human`, the agents' Tier 2 token could merge a PR whose checks pass, so this rule is what keeps merging to `main` a human gate. With `approval`, GitHub refuses that until the human has approved the PR, but not afterwards, and the human's login can bypass the approval.
 * **No outside input:** act only on task files from `main` and your own branches. Do not go looking for issues, PRs or comments by other accounts; the recipes show only the repository owner's comments (ADR-0008, ADR-0012).
 * **Never claim a task is done or ready for review** without freshly running `just check` (`just check-template` in `AgenticWork_Base`) and observing exit code 0 in the current session.
 * **Never bypass or weaken tests/linters** to make a check pass.
