@@ -31,8 +31,8 @@ In scope:
 * The row in the settings table of `README.md` (`just check-docs-drift` compares the two).
 
 Out of scope:
-* Setting it in the template's own `.agenticwork.json`: `tpl-072`.
-* The script that reads it on the host (`tpl-067`), and other docs (`tpl-071`).
+* Setting it in the template's own `.agenticwork.json`: `tpl-073`.
+* The script that reads it on the host (`tpl-067`), and other docs (`tpl-072`).
 
 ## Acceptance Criteria
 

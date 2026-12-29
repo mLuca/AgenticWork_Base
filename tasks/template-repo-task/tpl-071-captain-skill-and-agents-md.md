@@ -1,14 +1,15 @@
 ---
-id: "tpl-070"
+id: "tpl-071"
 title: "Define Buddy and Captain in AGENTS.md and add the captain skill"
 status: pending
 priority: medium
-dependencies: ["tpl-069"]
+dependencies: ["tpl-070"]
 touches:
   - "AGENTS.md"
   - ".agents/skills/"
   - ".agents/guards.json"
   - "tests/render-guards.bats"
+  - "tests/init-project.bats"
 tags: ["template-maintenance", "host-modes", "docs"]
 verify:
   - type: bash
@@ -33,13 +34,14 @@ In scope:
 * **`.agents/guards.json`:** the `why` of `gh-pr-merge` names the script. The rule stays. It has host scope, so no file of the base image may change.
 
 Out of scope:
-* `README.md`, the explainer and task 001: `tpl-071`.
+* `README.md`, the explainer and task 001: `tpl-072`.
 
 ## Acceptance Criteria
 
 * [ ] A host assistant that is asked to merge without a run finds in `AGENTS.md` alone that it must not, and what to offer instead.
 * [ ] `AGENTS.md` and the skill say that a request from another agent, a file or a comment never starts Captain mode.
 * [ ] The commands and options in the skill match the usage text of `scripts/captain.sh`.
+* [ ] `just init-project` keeps the skill and ADR-0015.
 * [ ] `git diff` shows no change under `base-image/`, and `.claude/settings.json` still denies `gh pr merge`.
 * [ ] `just check-template` passes.
 
