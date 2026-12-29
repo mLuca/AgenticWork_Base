@@ -39,7 +39,9 @@ It fails if:
 * `base-image/v<VERSION>` is missing on GitHub, isn't an ancestor of `origin/main`, or its `base-image/` tree differs from the one at `HEAD`;
 * a task is `in-progress` or `in-review` (ADR-0006: `main` never holds these).
 
-It also prints a list for the human that never fails: tasks that are still open and tagged `base-image` or `human`, specs that are `Draft` or `Approved`, ADRs marked "not implemented yet", and `FOLLOW-UP:` entries without a matching `PROMOTED:`. An open `base-image` task is only listed, because a planned but unstarted one must not block a release; a missing or wrong image tag fails anyway.
+It also prints a list for the human that never fails: tasks that are still open and tagged `base-image` or `human`, specs that are `Draft` or `Approved`, ADRs marked "not implemented yet", and open `FOLLOW-UP:` entries (see below). An open `base-image` task is only listed, because a planned but unstarted one must not block a release; a missing or wrong image tag fails anyway.
+
+A worklog has open follow-ups if more of its lines start with `FOLLOW-UP:` than with `PROMOTED:`; the list then shows all its `FOLLOW-UP:` lines. Don't compare the texts: many `PROMOTED:` lines shorten or reword the entry. What follows the `->` doesn't matter, so an entry that was declined counts as settled too (example: `tpl-051`'s worklog).
 
 **`scripts/template/release-template.sh [--dry-run] <version>`**, run by the human on the host:
 1. The host checks from `host-release.sh`: outside the container, `gh` role `ADMIN`, an active ruleset with `update` and `deletion` on `refs/tags/v*`.
@@ -63,6 +65,7 @@ Out of scope:
 
 * [ ] One test per failure listed above, including a `base-image` tag that exists only locally and one whose tree differs.
 * [ ] The list for the human doesn't change the exit code.
+* [ ] A reworded `PROMOTED:` line and one for a declined entry settle a `FOLLOW-UP:`; a worklog with fewer `PROMOTED:` than `FOLLOW-UP:` lines is listed. `FOLLOW-UP:` in the middle of a line doesn't count.
 * [ ] A required check that is missing, pending or failed on `origin/main` stops the tag script; a missing `Base Image Smoke Build` doesn't.
 * [ ] A tag that exists only on the real remote is seen from inside the temporary clone.
 * [ ] The tag script works while the checkout's local `main` is behind `origin/main`, with the image tag on a commit that local `main` doesn't have yet.
