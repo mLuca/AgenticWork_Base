@@ -6,7 +6,8 @@
 #   agent-pr.sh publish [<id>]              verify, run the gate, push the branch, open or refresh its draft PR
 #   agent-pr.sh pr-status [<id>] [<minutes>]
 #                                           watch the CI of the pushed HEAD; mark the PR ready on green,
-#                                           unless pr.ready_on_green is false
+#                                           unless pr.ready_on_green is false. At tier 1 that step is
+#                                           left to the host (exit 3)
 #   agent-pr.sh close-superseded <id> <pr>  close a PR that the task file names, pointing at the task's PR
 #
 # Defaults and extra gate paths come from .agenticwork.json on main (spec 0003 §4.1), never from the branch.
@@ -240,7 +241,7 @@ judge_pr() {
 
 cmd_pr_status() {
     [ "$#" -le 2 ] || die "usage: agent-pr.sh pr-status [<id>] [<minutes>]"
-    local id="${1:-}" minutes="${2:-}" ready_on_green watch
+    local id="${1:-}" minutes="${2:-}" ready_on_green watch tier
     local repo required url about json judged="" verdict reason="" last="" waited=0 rc
     [[ "${minutes:-1}" =~ ^[1-9][0-9]{0,3}$ ]] || die "'${minutes}' is not a number of minutes."
     load_branch
@@ -293,14 +294,19 @@ cmd_pr_status() {
     case "${verdict}" in
         closed) die "${url} is $(jq -r .state <<<"${judged}"), so there is nothing to watch." ;;
         green)
+            show_comments "${repo}" "${url}" # first: marking the PR ready can end with exit 3
             if [ "$(jq -r .draft <<<"${judged}")" = true ]; then
                 if [ "${ready_on_green}" = true ]; then
+                    tier="$(agh_tier)" || exit "$?"
+                    if [ "${tier}" -lt 2 ]; then
+                        info "CI is green on ${url}. Only marking it ready is left."
+                        agh_set_host_fallback pr-status "gh pr ready ${BRANCH}"
+                    fi
                     agh_gh pr ready "${url}" -R "${repo}" >&2 || exit "$?"
                 else
                     info "pr.ready_on_green is false: ${url} stays a draft until the human marks it ready."
                 fi
             fi
-            show_comments "${repo}" "${url}"
             printf '[CI:GREEN] %s\n' "${about}"
             return
             ;;
@@ -406,7 +412,7 @@ task_names_pr() {
 
 cmd_close_superseded() {
     [ "$#" -eq 2 ] || die "usage: agent-pr.sh close-superseded <id> <pr>"
-    local id="$1" pr="${2#\#}" file repo url host_command rc=0
+    local id="$1" pr="${2#\#}" file repo url
     [[ "${pr}" =~ ^[1-9][0-9]*$ ]] || die "'$2' is not a PR number."
     load_branch
     load_task "${id}"
@@ -414,11 +420,9 @@ cmd_close_superseded() {
     repo="$(agh_origin_repo 2>/dev/null)" || repo=""
     task_names_pr "${file}" "${repo}" "${pr}" || die "${file} does not name PR #${pr}, so it is not closed."
 
-    host_command="gh pr close ${pr} --comment $(agh_sh_quote "Superseded by the PR of ${BRANCH} (task ${id}).")"
-    agh_set_host_fallback close-superseded "${host_command}"
-    agh_load_token || rc=$?
-    [ "${rc}" -ne "${AGH_NEEDS_HOST}" ] || agh_tier0 close-superseded "no GH_TOKEN in the main checkout's .env (Tier 0), see .env.example" "${host_command}"
-    [ "${rc}" -eq 0 ] || exit "${rc}"
+    agh_set_host_fallback close-superseded \
+        "gh pr close ${pr} --comment $(agh_sh_quote "Superseded by the PR of ${BRANCH} (task ${id}).")"
+    agh_require_write # before origin is looked at: below tier 2 it often uses SSH
     repo="$(agh_origin_repo)" || exit "$?"
     url="$(agh_open_pr "${repo}" "${BRANCH}")" || exit "$?"
     url="${url#* }" # without the draft state

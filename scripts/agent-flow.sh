@@ -215,6 +215,11 @@ cmd_start_task() {
     printf '%s\n' "${path}"
 }
 
+# without_github <reason>: why a recipe goes on without GitHub, for messages: the declared tier 0, else <reason>.
+without_github() {
+    if [ "$(agh_tier)" = 0 ]; then agh_no_token_reason; else printf '%s\n' "$1"; fi
+}
+
 # --- pick ------------------------------------------------------------------------
 
 # Set AGENT_PRS to the head branches of the open agent PRs: task/* from this repository, never from a
@@ -234,7 +239,7 @@ load_agent_prs() {
             || die "unexpected answer from gh pr list."
         [ -z "${heads}" ] || mapfile -t AGENT_PRS <<<"${heads}"
     elif [ "${rc}" -eq "${AGH_NEEDS_HOST}" ] || [ "${offline}" -eq 1 ]; then
-        info "No usable GH_TOKEN or no connection: open PRs could not be counted. Going by local and remote-tracking branches only."
+        info "$(without_github "No usable GH_TOKEN or no connection"): open PRs could not be counted. Going by local and remote-tracking branches only."
     else
         die "could not list the open PRs, so the limit of ${limit} cannot be checked."
     fi
@@ -520,7 +525,7 @@ cmd_cleanup_merged() {
         repo=""
         verdicts=()
         ref_exists refs/remotes/origin/main || die "origin/main is not known here. Run: just sync-main"
-        info "No usable GH_TOKEN: only branches contained in origin/main ($(git log -1 --format='%h, %cr' refs/remotes/origin/main)) are removed."
+        info "$(without_github "No usable GH_TOKEN"): only branches contained in origin/main ($(git log -1 --format='%h, %cr' refs/remotes/origin/main)) are removed."
         for judged in "${branches[@]}"; do
             read -r sha branch <<<"${judged}"
             verdicts+=("$(judge_by_ancestry "${branch}" "${sha}")")

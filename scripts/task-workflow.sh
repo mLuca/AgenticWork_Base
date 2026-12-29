@@ -409,20 +409,15 @@ reopen_step() {
     return "${AGH_ERROR}"
 }
 
-# load_open_pr <branch>: set REPO, and PR to "<isDraft> <url>" or nothing.
+# load_open_pr <branch>: set REPO, and PR to "<isDraft> <url>" or nothing. Call it through reopen_step.
 load_open_pr() {
-    local rc=0
-    agh_load_token || rc=$? # before origin is looked at: Tier 0 hosts often use SSH
-    if [ "${rc}" -eq "${AGH_NEEDS_HOST}" ]; then
-        (agh_tier0 reopen "no GH_TOKEN in the main checkout's .env (Tier 0), see .env.example" "${LEFT[@]}") || return
-    fi
-    [ "${rc}" -eq 0 ] || return "${rc}"
+    agh_require_write || return # before origin is looked at: below tier 2 it often uses SSH
     REPO="$(agh_origin_repo)" || return
     PR="$(agh_open_pr "${REPO}" "$1")" || return
 }
 
 # pr_to_draft <branch> [<comment>]: make the branch's open PR a draft again and comment on it.
-# Returns 3 (no or rejected token) or 1 after printing the commands that are left for the host.
+# Returns 3 (below tier 2, no or rejected token) or 1 after printing the commands that are left for the host.
 pr_to_draft() {
     local branch="$1" comment="${2:-}"
     LEFT=("gh pr ready ${branch} --undo")
@@ -463,6 +458,7 @@ cmd_reopen() {
     if [ -n "$(git status --porcelain --untracked-files=all -- tasks)" ] || git rev-parse --verify --quiet MERGE_HEAD >/dev/null; then
         die "tasks/ has uncommitted changes or a merge is in progress: finish that first."
     fi
+    agh_tier >/dev/null || exit "${AGH_ERROR}" # an invalid config must not stop it halfway
 
     if [ "${round}" -lt 3 ]; then
         taskmd set "${id}" --status in-progress --remove-tag approved >&2

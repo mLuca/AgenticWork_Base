@@ -7,5 +7,6 @@
     "ci_timeout_minutes": 50,
     "gate_paths": ["base-image"]
   },
-  "verify": { "timeout_seconds": 600 }
+  "verify": { "timeout_seconds": 600 },
+  "github": { "tier": 2 }
 }

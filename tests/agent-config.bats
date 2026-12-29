@@ -36,6 +36,7 @@ assert_defaults() {
     assert_get pr.ci_timeout_minutes 50
     assert_get pr.gate_paths ""
     assert_get verify.timeout_seconds 600
+    assert_get github.tier 2
 }
 
 # assert_rejected <json> <text>: both commands exit 1 for the config, and the message contains the text.
@@ -65,7 +66,7 @@ assert_accepted() {
 @test "missing keys and empty sections give the built-in defaults" {
     commit_config '{}'
     assert_defaults
-    commit_config '{"version": 1, "agents": {}, "pr": {}, "verify": {}}'
+    commit_config '{"version": 1, "agents": {}, "pr": {}, "verify": {}, "github": {}}'
     assert_defaults
 }
 
@@ -101,7 +102,7 @@ assert_accepted() {
 
 @test "get refuses a key that does not exist, a section and a missing argument" {
     local key
-    for key in pr.max_opn pr github.tier ""; do
+    for key in pr.max_opn pr github github.merge_gate ""; do
         run get "${key}"
         [ "${status}" -eq 1 ] || fail "get '${key}' exited ${status}"
         assert_output_contains "unknown configuration key '${key}'"
@@ -121,8 +122,20 @@ assert_accepted() {
     assert_rejected '{"pr.max_open": 2}' '"pr.max_open": unknown key'
 }
 
-@test "rejects the github section until recipes act on it (spec 0003 §4.7)" {
-    assert_rejected '{"github": {"tier": 2, "merge_gate": "human"}}' '"github": unknown key'
+@test "rejects github.merge_gate until recipes act on it (spec 0003 §4.7)" {
+    assert_rejected '{"github": {"tier": 2, "merge_gate": "human"}}' '"github.merge_gate": unknown key'
+}
+
+@test "github.tier is 0, 1 or 2 and nothing else" {
+    local value
+    for value in 0 1 2; do
+        assert_accepted "{\"github\": {\"tier\": ${value}}}"
+        commit_config "{\"github\": {\"tier\": ${value}}}"
+        assert_get github.tier "${value}"
+    done
+    for value in -1 3 1.5 '"2"' true null '[]'; do
+        assert_rejected "{\"github\": {\"tier\": ${value}}}" '"github.tier": must be an integer from 0 to 2'
+    done
 }
 
 @test "rejects wrong types and names the key" {
@@ -167,12 +180,12 @@ assert_accepted() {
 }
 
 @test "reports every problem, not only the first" {
-    printf '{"pr": {"max_open": 9, "max_opn": 1}, "github": {}}\n' > .agenticwork.json
+    printf '{"pr": {"max_open": 9, "max_opn": 1}, "github": {"merge_gate": "human"}}\n' > .agenticwork.json
     run validate
     [ "${status}" -eq 1 ]
     assert_output_contains '"pr.max_open"'
     assert_output_contains '"pr.max_opn"'
-    assert_output_contains '"github"'
+    assert_output_contains '"github.merge_gate"'
 }
 
 @test "rejects invalid JSON, comments, an empty file and more than one value" {
@@ -379,4 +392,5 @@ assert_accepted() {
     assert_get pr.ci_timeout_minutes 50
     assert_get pr.gate_paths base-image
     assert_get verify.timeout_seconds 600
+    assert_get github.tier 2
 }
