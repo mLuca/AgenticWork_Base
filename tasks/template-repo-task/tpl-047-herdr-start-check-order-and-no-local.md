@@ -1,7 +1,7 @@
 ---
 id: "tpl-047"
 title: "herdr-start: order of the checks, missing workspace ID and tests for the credential self-test; review-task finds every task"
-status: in-progress
+status: in-review
 priority: low
 dependencies: ["tpl-044"]
 touches:
