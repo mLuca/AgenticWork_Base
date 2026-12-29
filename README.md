@@ -64,6 +64,18 @@ It builds the image from the merge commit that raised the version, in a temporar
 
 Releases of the template itself are tagged `vX.Y.Z`, a separate namespace from `base-image/vX.Y.Z`: a release names the whole template (recipes, skills, docs, rulesets), and its `BASE_IMAGE_TAG` names the image it expects. Release tags mark tested snapshots of the template; GitHub's `--template` (step 2 below) always copies the current `main`. Both tag namespaces are protected against updates and deletion by template-only rulesets (`just setup-github`). **The PR that prepares a release raises `version=` in [.agentic-template](./.agentic-template)** to the new version: `just init-project` writes it into a new project's README ("Created from AgenticWork_Base `v1.0.0` or later, initialized on …"), because a copied project has neither the template's tags nor its history. "Or later", because `main` can be ahead of the last release.
 
+**Releasing the template (maintainers):**
+1. If `base-image/` changed since the last image release, release the image first (see above).
+2. Open the release PR, which raises `version=` in `.agentic-template` to the new version.
+3. On that branch, after committing: `just release-check 1.1.0`. It fails if the marker has another version, the version isn't higher than every `v*` tag on GitHub, the tag of the current `base-image/VERSION` is missing on GitHub, isn't on `main` or names another `base-image/`, or a task is `in-progress` or `in-review`. It also lists open work for you to judge: tasks tagged `base-image` or `human`, unfinished specs and ADRs, and `FOLLOW-UP:` entries without a `PROMOTED:` line. The list never blocks.
+4. Merge the PR and wait until every check on `main` is green.
+5. On the **host**, with your own `gh` login (on Windows in Git Bash), run the tag script. It tags the tip of `main` on GitHub, whatever your checkout holds. It repeats the release check on that commit, requires green checks there, asks you to type the tag name, pushes `vX.Y.Z`, and creates a draft GitHub Release with notes since the previous release tag:
+   ```bash
+   bash scripts/template/release-template.sh --dry-run 1.1.0   # runs every check and prints the plan
+   bash scripts/template/release-template.sh 1.1.0
+   ```
+6. Open the draft that the script links to, edit the notes and publish it. If only the draft failed, the tag stays, and the script prints the command to repeat.
+
 `.devcontainer/Dockerfile` pins `ARG BASE_IMAGE=agentic-work-base` and `ARG BASE_IMAGE_TAG=<version>`; fresh clones build on any day because the tag comes from `base-image/VERSION`, not from the build date.
 
 **Keeping pins current:** Dependabot (`.github/dependabot.yml`) opens weekly PRs for the SHA-pinned GitHub Actions and for the digest-pinned `ubuntu:26.04` base image. The `ARG` pins in `base-image/Dockerfile` (`just`, `taskmd`, `hadolint`, `bats`, `codex`, `superpowers`) are bumped by hand. Any PR that changes `base-image/` must also bump `base-image/VERSION` and `BASE_IMAGE_TAG` in `.devcontainer/Dockerfile`; CI (`just check-image-version-bump`, `just check-image-pin`) fails otherwise.

@@ -225,6 +225,12 @@ check-image-version-bump base="origin/main":
     fi
     echo "base-image/VERSION bumped ${old} -> ${new}."
 
+# Read-only; run it on the branch of the release PR. The human tags on the host after the merge, with
+# scripts/template/release-template.sh (see README.md).
+# Check whether the template can be released as <version>, and list open work for the human
+release-check version:
+    @bash scripts/template/release-check.sh {{quote(version)}}
+
 # ------------------------------------------------------------------------------
 # Template-scoped taskmd dispatch: tasks/001 stays pending in this repo forever (it exists for
 # derived projects), so plain `just next` / `just tracks` would always recommend it first.

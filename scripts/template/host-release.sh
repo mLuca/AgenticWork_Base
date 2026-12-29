@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Shared checks for the template's release scripts, which the human runs on the host (tpl-041).
+# release-check.sh also runs in the container; it calls only the functions that need nothing but git.
 # Source it from a script that runs under `set -euo pipefail`; it defines functions and runs nothing:
 #
 #   . "$(dirname "${BASH_SOURCE[0]}")/host-release.sh"
@@ -7,7 +8,7 @@
 #   hr_require_admin                              # sets HR_LOGIN and HR_REPO
 #   hr_fetch_origin
 #   hr_require_tag_ruleset "refs/tags/v*"
-#   hr_require_check "${commit}" "Some CI job"
+#   hr_require_check "${commit}" "Some CI job"    # or hr_require_main_checks "${commit}"
 #   hr_confirm_and_tag "v1.2.3" "${commit}"
 #
 # It uses only bash (3.2 is enough), git and gh, so Git Bash on Windows works. Every function ends the
@@ -104,6 +105,72 @@ hr_require_check() {
         pending) die "the check '$2' is still running on commit $1. Wait for it, then try again." ;;
         *) die "the check '$2' on commit $1 ended with: ${OUT}. See https://github.com/${HR_REPO}/commit/$1" ;;
     esac
+}
+
+# hr_require_main_checks <commit>: every check that the rulesets require on main succeeded on the commit,
+# and the latest run of every other check there is neither pending nor failed. A check that didn't run
+# at all is fine unless it is required.
+hr_require_main_checks() {
+    local names name runs app state key last="" last_state="" bad=""
+    _hr_api --paginate "repos/${HR_REPO}/rules/branches/main" --jq '.[] | select(.type == "required_status_checks")
+        | .parameters.required_status_checks[].context' || die "could not read the rules of main: ${ERR}"
+    names="$(sort -u <<<"${OUT}")"
+    # An empty list must not count as "all succeeded".
+    [ -n "${names}" ] || die "no required checks found in the rules of main. Run: bash scripts/setup-github.sh"
+    while IFS= read -r name; do
+        hr_require_check "$1" "${name}"
+    done <<<"${names}"
+
+    # gh applies the filter page by page, so the latest run per check is found here: sorted, it is the last
+    # line of its app and name. A queued run has no start time; it counts as the latest.
+    _hr_api --paginate "repos/${HR_REPO}/commits/$1/check-runs?per_page=100" --jq '.check_runs[]
+        | [.app.slug, .name, (.started_at // "9999"), (if .status != "completed" then "pending" else .conclusion // "unknown" end)]
+        | join("\t")' || die "could not read the checks of $1: ${ERR}"
+    runs="$(LC_ALL=C sort <<<"${OUT}")"
+    # The empty line at the end closes the last check.
+    while IFS=$'\t' read -r app name _ state; do
+        key="${app}: ${name}"
+        if [ "${key}" != "${last}" ]; then
+            case "${last_state}" in
+                "" | success | skipped | neutral) ;;
+                *) bad+="  ${last} (${last_state})"$'\n' ;;
+            esac
+        fi
+        last="${key}" last_state="${state}"
+    done <<<"${runs}"$'\n'
+    [ -z "${bad}" ] || die "other checks on commit $1 are pending or failed:
+${bad}See https://github.com/${HR_REPO}/commit/$1"
+    info "No other check on ${1:0:12} is pending or failed"
+}
+
+# --- versions --------------------------------------------------------------------
+
+# hr_is_version <text>: is it X.Y.Z, without leading zeros?
+hr_is_version() { [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; }
+
+# hr_version_is_higher <a> <b>: is version <a> higher than <b>? Each is X.Y.Z, or X.Y.Z-<suffix>, which
+# is lower than the same version without a suffix.
+hr_version_is_higher() {
+    local i
+    local -a a b
+    IFS=. read -r -a a <<<"${1%%-*}"
+    IFS=. read -r -a b <<<"${2%%-*}"
+    for i in 0 1 2; do
+        [ "${a[i]}" -eq "${b[i]}" ] || { [ "${a[i]}" -gt "${b[i]}" ]; return; }
+    done
+    [ "${1%%-*}" = "$1" ] && [ "${2%%-*}" != "$2" ]
+}
+
+# Print the highest vX.Y.Z or vX.Y.Z-<suffix> tag on origin; empty if there is none.
+hr_highest_release_tag() {
+    local refs ref highest=""
+    refs="$(git ls-remote --tags --refs origin "refs/tags/v*")" || die "could not read the tags of origin."
+    while read -r _ ref; do
+        ref="${ref#refs/tags/v}"
+        hr_is_version "${ref%%-*}" || continue
+        if [ -z "${highest}" ] || hr_version_is_higher "${ref}" "${highest}"; then highest="${ref}"; fi
+    done <<<"${refs}"
+    [ -z "${highest}" ] || printf 'v%s\n' "${highest}"
 }
 
 # --- git -------------------------------------------------------------------------

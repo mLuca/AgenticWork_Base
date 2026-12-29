@@ -1,7 +1,7 @@
 ---
 id: "tpl-043"
 title: "release-check and a host script that tags a template release"
-status: pending
+status: completed
 priority: low
 dependencies: ["tpl-040", "tpl-041", "tpl-042"]
 touches:
@@ -12,12 +12,13 @@ touches:
   - "tests/release-template.bats"
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "release"]
+tags: ["template-maintenance", "release", "approved"]
 verify:
   - type: bash
     run: "just check-template"
   - type: bash
     run: "bats tests/release-template.bats"
+completed_at: 2026-12-29
 ---
 
 # Release Check and Release Tag Script
