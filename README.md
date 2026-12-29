@@ -51,7 +51,7 @@ On WSL / Linux / macOS:
 ./scripts/build-base-image.sh
 ```
 
-This builds `agentic-work-base:<version>` (the version in [base-image/VERSION](./base-image/VERSION)) plus `agentic-work-base:latest`, containing pinned + SHA256-verified `just`, `taskmd`, `hadolint`, and `bats`, pinned `@openai/codex`, commit-pinned `obra/superpowers` skills, `gh`, `shellcheck`, `herdr`, `agy`, and `claude` (as the non-root user `dev`, UID/GID 1000, with no runtime `sudo`). The image is labeled `org.opencontainers.image.revision` (the template commit) and `org.opencontainers.image.version`. The build refuses to overwrite an existing version tag: bump `base-image/VERSION` when the Dockerfile changes, or pass `--force` (`-Force` on PowerShell) to rebuild the same version, for example to pick up newer vendor installers.
+This builds `agentic-work-base:<version>` (the version in [base-image/VERSION](./base-image/VERSION)) plus `agentic-work-base:latest`, containing pinned + SHA256-verified `just`, `taskmd`, `hadolint`, and `bats`, fixed versions of `claude`, `codex`, `agy`, and `herdr`, commit-pinned `obra/superpowers` skills, `gh`, and `shellcheck` (as the non-root user `dev`, UID/GID 1000, with no runtime `sudo`). The image is labeled `org.opencontainers.image.revision` (the template commit) and `org.opencontainers.image.version`. The build refuses to overwrite an existing version tag: bump `base-image/VERSION` when the Dockerfile changes, or pass `--force` (`-Force` on PowerShell) to rebuild the same version. A rebuild doesn't bring newer agent CLIs; only a changed version in the Dockerfile does.
 
 Each base-image release is tagged in this repository as `base-image/vX.Y.Z` (the `base-image/VERSION` it built, [ADR-0007](./docs/adr/0007-template-project-split-and-init.md)). On a new machine, check out the tag a project pins (`git checkout base-image/v<BASE_IMAGE_TAG>`) and run the build script once before opening that project's DevContainer.
 
@@ -78,7 +78,7 @@ Releases of the template itself are tagged `vX.Y.Z`, a separate namespace from `
 
 `.devcontainer/Dockerfile` pins `ARG BASE_IMAGE=agentic-work-base` and `ARG BASE_IMAGE_TAG=<version>`; fresh clones build on any day because the tag comes from `base-image/VERSION`, not from the build date.
 
-**Keeping pins current:** Dependabot (`.github/dependabot.yml`) opens weekly PRs for the SHA-pinned GitHub Actions and for the digest-pinned `ubuntu:26.04` base image. The `ARG` pins in `base-image/Dockerfile` (`just`, `taskmd`, `hadolint`, `bats`, `codex`, `superpowers`) are bumped by hand. Any PR that changes `base-image/` must also bump `base-image/VERSION` and `BASE_IMAGE_TAG` in `.devcontainer/Dockerfile`; CI (`just check-image-version-bump`, `just check-image-pin`) fails otherwise.
+**Keeping pins current:** Dependabot (`.github/dependabot.yml`) opens weekly PRs for the SHA-pinned GitHub Actions and for the digest-pinned `ubuntu:26.04` base image. The `ARG` pins in `base-image/Dockerfile` (`just`, `taskmd`, `hadolint`, `bats`, `claude`, `codex`, `agy`, `herdr`, `superpowers`) are bumped by hand. The agent CLIs and Herdr don't update on their own either, so **updates, security fixes included, arrive only when someone raises a version**: `just update-cli` shows what is new. Any PR that changes `base-image/` must also bump `base-image/VERSION` and `BASE_IMAGE_TAG` in `.devcontainer/Dockerfile`; CI (`just check-image-version-bump`, `just check-image-pin`) fails otherwise.
 
 ### 2. Create a New Project from This Template
 
@@ -198,9 +198,9 @@ just update-cli agy 1.6.4        # install this version; an older one is the way
 
 * **How long it lasts:** the change survives a restart of the container. The next rebuild brings back the image's versions, so a rebuild undoes every experiment.
 * **If it fails:** the working version stays in place. A new program replaces it only after it has started and reported the expected version; for `claude`, whose installer switches by itself, the recipe checks afterwards and switches back. Downloads of `agy` and `herdr` are compared with the SHA-256 that GitHub publishes.
-* **Afterwards:** a running agent keeps its old version until you restart its CLI in the pane. `herdr` can only be changed while no server runs, so run `just herdr-stop` first (it ends the agents' conversations) and `just herdr-start` afterwards. The recipe prints what applies, also when a CLI may update itself again.
-* **`unknown` in the list:** the vendor's server can't be reached, or, in the column `IMAGE`, the image doesn't list its versions in `/etc/agentic-work/cli-versions`.
-* **Adopting a version:** change the image in the template, so that every rebuild and every project gets it: edit `base-image/Dockerfile`, raise `base-image/VERSION`, release the image, and raise `BASE_IMAGE_TAG` in the project.
+* **Afterwards:** a running agent keeps its old version until you restart its CLI in the pane. `herdr` can only be changed while no server runs, so run `just herdr-stop` first (it ends the agents' conversations) and `just herdr-start` afterwards. The recipe prints what applies. From base image 0.2.8 on, no CLI updates itself, so the version you chose stays.
+* **`unknown` in the list:** the vendor's server can't be reached, or, in the column `IMAGE`, the image is older than 0.2.8 and doesn't list its versions in `/etc/agentic-work/cli-versions`.
+* **Adopting a version:** change the image in the template, so that every rebuild and every project gets it: raise the CLI's `ARG` in `base-image/Dockerfile` (for `agy` and `herdr` also both checksums, which GitHub shows next to each release file), raise `base-image/VERSION`, release the image, and raise `BASE_IMAGE_TAG` in the project.
 
 ---
 

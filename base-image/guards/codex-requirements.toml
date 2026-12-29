@@ -1,4 +1,12 @@
 # Generated from .agents/guards.json by scripts/render-guards.sh; do not edit.
+
+# No background daemon (ADR-0010). It would do the agent's work with the environment of the first session,
+# so a Herdr pane could get the credential forwarding variables of a VS Code terminal.
+# This is a guard, not a preference about updates.
+[features]
+daemon_auto_start = false
+daemon_updates = false
+
 [rules]
 prefix_rules = [
   { pattern = [{ token = "gh" }], decision = "forbidden", justification = "In the container only the just recipes talk to GitHub (AGENTS.md section 6). Use just publish, just pr-status or just reopen." },

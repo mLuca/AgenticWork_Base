@@ -332,6 +332,20 @@ for r in doc["rules"]["prefix_rules"]:
     [ "$(jq -c . <<<"${output}")" = "${expected}" ] || fail "--- got:" "${output}" "--- expected:" "${expected}"
 }
 
+@test "codex: requirements.toml turns the background daemon off and says why" {
+    run render codex-requirements
+    [ "${status}" -eq 0 ]
+    # The lines of the [features] table, up to the next table
+    features="$(awk '/^\[/ { inside = ($0 == "[features]"); next } inside && NF && !/^#/' <<<"${output}")"
+    [ "${features}" = $'daemon_auto_start = false\ndaemon_updates = false' ] || fail "[features] is:" "${features}"
+    comment="$(grep '^#' <<<"${output}")"
+    [[ "${comment}" == *"ADR-0010"* ]] || fail "the comment doesn't name ADR-0010:" "${comment}"
+    [[ "${comment}" == *"guard, not a preference about updates"* ]] || fail "the comment doesn't give the reason:" "${comment}"
+    # Only this file: a .rules file has no features.
+    run render codex-rules
+    assert_output_lacks "daemon"
+}
+
 # --- errors ----------------------------------------------------------------------
 
 @test "an unknown or missing target fails with the list of targets" {

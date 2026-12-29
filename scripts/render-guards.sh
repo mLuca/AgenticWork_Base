@@ -7,7 +7,7 @@
 #
 #   claude-managed       Claude Code's managed settings (container rules)
 #   claude-repo          .claude/settings.json with its permissions.deny replaced (host rules)
-#   codex-requirements   Codex's requirements.toml (container rules)
+#   codex-requirements   Codex's requirements.toml (container rules, and no background daemon)
 #   codex-rules          the same rules as a .rules file, which `codex execpolicy check` can read
 #   agy                  agy's deny rules (container rules); replace @WORKSPACE_DIR@ with the workspace path
 #
@@ -105,7 +105,19 @@ case "${target}" in
         ;;
     codex-requirements)
         # JSON strings are valid TOML basic strings and Starlark strings.
-        printf '# Generated from .agents/guards.json by scripts/render-guards.sh; do not edit.\n[rules]\nprefix_rules = [\n'
+        cat <<'EOF_TOML'
+# Generated from .agents/guards.json by scripts/render-guards.sh; do not edit.
+
+# No background daemon (ADR-0010). It would do the agent's work with the environment of the first session,
+# so a Herdr pane could get the credential forwarding variables of a VS Code terminal.
+# This is a guard, not a preference about updates.
+[features]
+daemon_auto_start = false
+daemon_updates = false
+
+[rules]
+prefix_rules = [
+EOF_TOML
         jq -r '"  { pattern = [\(.command | map("{ token = \(tojson) }") | join(", "))], decision = \"forbidden\", justification = \(.why | tojson) },"' <<<"${items}"
         printf ']\n'
         ;;

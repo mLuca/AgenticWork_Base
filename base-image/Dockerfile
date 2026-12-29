@@ -5,9 +5,11 @@
 #
 # Includes:
 #   - Core CLI tools: git, gh, curl, jq, ripgrep, fd, just, shellcheck, tmux
-#   - Node.js 22 LTS + pinned @openai/codex
+#   - Node.js 22 LTS
 #   - Pinned + SHA256-verified `just`, `driangle/taskmd`, `hadolint`, and `bats`
-#   - Herdr, Antigravity CLI (agy), and Claude Code (installed via official vendor installers)
+#   - Fixed versions of Claude Code, @openai/codex, Antigravity CLI (agy), and Herdr that don't update on
+#     their own: updates, security fixes included, arrive only when someone raises a version here.
+#     `just update-cli` shows what is new, and tries it in a running container.
 #   - Commit-pinned curated `obra/superpowers` craft skills in /opt/agent-skills
 #
 # Security notes:
@@ -47,7 +49,16 @@ ARG HADOLINT_SHA256_ARM64=f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510ac
 ARG BATS_VERSION=1.14.0
 ARG BATS_SHA256=bb537b70b15b732f6d8827dd6578e3d8ce166636ce1f18ea9a074184fcce9177
 
-ARG CODEX_VERSION=0.172.0
+# The agent CLIs and Herdr. Claude Code's installer and npm check their downloads themselves; the checksums
+# of the other two are the ones GitHub publishes for each release file.
+ARG CLAUDE_VERSION=2.1.358
+ARG CODEX_VERSION=0.180.0
+ARG AGY_VERSION=1.6.5
+ARG AGY_SHA256_AMD64=308f1921e3148e6bd0a3414c033b2e131eca530016c633bb3a0283c7c2d5130b
+ARG AGY_SHA256_ARM64=d6e8f61839a3a4a6fa9e81c2c2621dca02949173f1fa6bc5676f89b8b65abd77
+ARG HERDR_VERSION=0.9.5
+ARG HERDR_SHA256_AMD64=14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
+ARG HERDR_SHA256_ARM64=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
 ARG SUPERPOWERS_REF=22f0b463e7a5e579904dd6211a520321035526f7
 
 # 1. Core OS packages & developer utilities (intentionally no sudo at runtime)
@@ -234,15 +245,26 @@ RUN chmod 0755 /etc/claude-code /etc/codex /etc/agentic-work \
     && chmod 0644 /etc/claude-code/managed-settings.json /etc/codex/requirements.toml \
          /etc/agentic-work/agy-permissions.json
 
+# 11c. The image's versions of the agent CLIs and Herdr, for `just update-cli`. Step 12 compares each installed
+#      program with this file.
+RUN printf '%s %s\n' \
+      claude "${CLAUDE_VERSION}" \
+      codex "${CODEX_VERSION}" \
+      agy "${AGY_VERSION}" \
+      herdr "${HERDR_VERSION}" \
+      > /etc/agentic-work/cli-versions \
+    && chmod 0644 /etc/agentic-work/cli-versions
+
 USER "${USERNAME}"
 WORKDIR "/home/${USERNAME}"
 
-# Checked as `dev`: every rule file is a regular root-owned file that `dev` can read but not change, and
+# Checked as `dev`: every file from step 11b and 11c is a regular root-owned file that `dev` can read but not change, and
 # neither can `dev` replace it in its directory. Codex refuses to start with an invalid requirements.toml,
-# so `codex features list` (no login needed) fails the build then. Its throwaway CODEX_HOME keeps files
+# so `codex features list` (no login needed) fails the build then. Its output must show the background
+# daemon as off although the user's config turns it on (ADR-0010). Its throwaway CODEX_HOME keeps files
 # out of ~/.codex, whose content would seed new volumes.
 RUN for file in /etc/claude-code/managed-settings.json /etc/codex/requirements.toml \
-         /etc/agentic-work/agy-permissions.json; do \
+         /etc/agentic-work/agy-permissions.json /etc/agentic-work/cli-versions; do \
          dir="$(dirname "${file}")"; \
          if [ -L "${file}" ] || [ ! -f "${file}" ] || [ ! -r "${file}" ]; then \
            echo "ERROR: ${file} is not a readable regular file" >&2; exit 1; \
@@ -254,7 +276,14 @@ RUN for file in /etc/claude-code/managed-settings.json /etc/codex/requirements.t
          done; \
        done \
     && codex_home="$(mktemp -d)" \
-    && CODEX_HOME="${codex_home}" codex features list > /dev/null \
+    && printf '%s\n' '[features]' 'daemon_auto_start = true' 'daemon_updates = true' > "${codex_home}/config.toml" \
+    && features="$(CODEX_HOME="${codex_home}" codex features list)" \
+    && for feature in daemon_auto_start daemon_updates; do \
+         state="$(awk -v name="${feature}" '$1 == name { print $NF }' <<<"${features}")"; \
+         if [ "${state}" != false ]; then \
+           echo "ERROR: Codex's feature ${feature} is '${state}' instead of false" >&2; exit 1; \
+         fi; \
+       done \
     && rm -rf "${codex_home}"
 
 ENV PATH="/home/${USERNAME}/.local/bin:${PATH}"
@@ -263,12 +292,49 @@ ENV CLAUDE_CONFIG_DIR="/home/${USERNAME}/.claude"
 # Portable marker checked by autonomous launch scripts (works across Docker, Podman, etc.)
 ENV AGENTIC_WORK_CONTAINER=1
 
-# 12. Install user-scoped agent CLIs and Herdr via official vendor installers
-#     Tradeoff: these vendor bootstrap scripts are not hash-pinned; `agy` verifies its own
-#     downloaded package checksum internally. Rebuild and tag a new image version to upgrade.
-RUN curl -fsSL https://herdr.dev/install.sh | sh \
-    && curl -fsSL https://antigravity.google/cli/install.sh | bash \
-    && curl -fsSL https://claude.ai/install.sh | bash
+# The versions in this image are fixed, so no CLI may replace itself in a running container. As ENV, every
+# shell and pane has the switches, and no settings file in a volume can lag behind. `claude install`,
+# `claude update` and `just update-cli` still work. agy accepts only the value `true`. Herdr only reports new
+# versions; Codex's switches are in requirements.toml.
+ENV DISABLE_AUTOUPDATER=1
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
+
+# 12. Install the user-scoped CLIs in fixed versions, all in ~/.local/bin, so that `dev` can replace them
+#     (`just update-cli`). agy and Herdr are downloaded directly, because their installers always take the latest
+#     version. Claude Code's installer script isn't hash-pinned, but it takes a version and checks the
+#     download against Anthropic's manifest.
+RUN ARCH="$(dpkg --print-architecture)" \
+    && case "$ARCH" in \
+         amd64) AGY_ASSET="agy_cli_linux_x64.tar.gz"; AGY_SHA="${AGY_SHA256_AMD64}"; \
+                HERDR_ASSET="herdr-linux-x86_64"; HERDR_SHA="${HERDR_SHA256_AMD64}" ;; \
+         arm64) AGY_ASSET="agy_cli_linux_arm64.tar.gz"; AGY_SHA="${AGY_SHA256_ARM64}"; \
+                HERDR_ASSET="herdr-linux-aarch64"; HERDR_SHA="${HERDR_SHA256_ARM64}" ;; \
+         *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;; \
+       esac \
+    && BIN="${HOME}/.local/bin" \
+    && TMP="$(mktemp -d)" \
+    && mkdir -p "${BIN}" \
+    && curl -fsSL "https://github.com/google-antigravity/antigravity-cli/releases/download/${AGY_VERSION}/${AGY_ASSET}" -o "${TMP}/agy.tar.gz" \
+    && echo "${AGY_SHA}  ${TMP}/agy.tar.gz" | sha256sum -c - \
+    && tar -xzf "${TMP}/agy.tar.gz" -C "${TMP}" antigravity \
+    && install -m 0755 "${TMP}/antigravity" "${BIN}/agy" \
+    && curl -fsSL "https://github.com/herdrdev/herdr/releases/download/v${HERDR_VERSION}/${HERDR_ASSET}" -o "${TMP}/herdr" \
+    && echo "${HERDR_SHA}  ${TMP}/herdr" | sha256sum -c - \
+    && install -m 0755 "${TMP}/herdr" "${BIN}/herdr" \
+    && rm -rf "${TMP}" \
+    && curl -fsSL https://claude.ai/install.sh | bash -s "${CLAUDE_VERSION}"
+
+# Stop if a CLI has another version than its ARG, for example because an installer ignored it. The throwaway
+# CODEX_HOME again keeps files out of ~/.codex.
+RUN CODEX_HOME="$(mktemp -d)" && export CODEX_HOME \
+    && while read -r cli version; do \
+      reported="$("${cli}" --version </dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^[:space:]]*' | head -n 1)" || reported=""; \
+      echo "${cli}: ${reported}"; \
+      if [ "${reported}" != "${version}" ]; then \
+        echo "ERROR: ${cli} reports version '${reported}' instead of ${version}" >&2; exit 1; \
+      fi; \
+    done < /etc/agentic-work/cli-versions \
+    && rm -rf "${CODEX_HOME}"
 
 # Verify all core binaries are resolvable on PATH during image build
 RUN command -v gh && command -v herdr && command -v taskmd && command -v just \
