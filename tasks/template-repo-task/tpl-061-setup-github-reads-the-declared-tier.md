@@ -1,7 +1,7 @@
 ---
 id: "tpl-061"
 title: "setup-github reads the declared tier and merge gate and prints the matching token instructions"
-status: in-progress
+status: in-review
 priority: high
 dependencies: []
 touches:
