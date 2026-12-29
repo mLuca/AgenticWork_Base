@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Per-project GitHub setup (spec 0001 §4.9; ADR-0012 Decision 3): applies the tracked rulesets of
-# .github/rulesets/, enables automatic deletion of merged branches, and explains the agents' token.
+# .github/rulesets/, enables automatic deletion of merged branches, and explains the agents' token
+# for the github.tier that .agenticwork.json declares (spec 0003 §4.2, §4.3; ADR-0014).
 #
 #   bash scripts/setup-github.sh [--dry-run]     (or: just setup-github [--dry-run])
 #
 # The human runs it on the host with their own `gh` login, which needs admin rights. It uses only bash
 # (3.2 is enough), git and gh, so Git Bash on Windows works, and it never reads or stores a token.
-# Running it again converges. Exit codes: 0 done, 1 error, 3 this plan has no rulesets (Tier 0 stays).
+# Running it again converges. Exit codes: 0 done, 1 error, 3 this plan has no rulesets (no Tier 2).
 set -euo pipefail
 
 # <file>|<ruleset name>|<target>. tests/setup-github.bats checks it against the files. The template-*
@@ -32,6 +33,44 @@ esac
 [ "${AGENTIC_WORK_CONTAINER:-}" != 1 ] || die "run this on the host, with your own gh login (it needs admin rights). Your admin login must not enter the container, and the agents' token has no Administration permission."
 command -v gh >/dev/null 2>&1 || die "gh not found. Install the GitHub CLI: https://cli.github.com"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+# --- declared tier and merge gate ------------------------------------------------
+
+# Read from this checkout and not from main, because the human runs it here on purpose. The host may
+# have no jq, so this doesn't use agent-config.sh; the gate has already validated the file's JSON.
+CONFIG_FILE=.agenticwork.json
+CONFIG=""
+NEWLINE=$'\n'
+if [ -e "${CONFIG_FILE}" ]; then
+    CONFIG="$(cat "${CONFIG_FILE}")" || die "${CONFIG_FILE} could not be read. Nothing was changed."
+    # grep works by line, but JSON may break the line between a key and its value.
+    CONFIG="${CONFIG//${NEWLINE}/ }"
+fi
+
+# config_value <key> <default>: print the raw JSON value of a key of the "github" section. The schema
+# has each of these names only once. The colon belongs to the pattern: a gate path can be called "tier".
+config_value() {
+    local found value='("[^"]*"|[^],}"[:space:]]+)'
+    found="$(grep -oE "\"$1\"[[:space:]]*:[[:space:]]*${value}?" <<<"${CONFIG}")" || [ "$?" -eq 1 ] \
+        || die "${CONFIG_FILE}: could not look for github.$1. Nothing was changed."
+    case "${found}" in
+        "") printf '%s\n' "$2"; return ;;
+        *"${NEWLINE}"*) die "${CONFIG_FILE}: github.$1 is there more than once. Nothing was changed." ;;
+    esac
+    found="${found#*:}"
+    printf '%s\n' "${found#"${found%%[![:space:]]*}"}"
+}
+
+TIER="$(config_value tier 2)" || exit 1
+MERGE_GATE="$(config_value merge_gate '"human"')" || exit 1
+case "${TIER}" in
+    0 | 1 | 2) ;;
+    *) die "${CONFIG_FILE}: github.tier must be 0, 1 or 2, not '${TIER}'. Nothing was changed." ;;
+esac
+case "${MERGE_GATE}" in
+    '"human"') MERGE_GATE=human ;;
+    *) die "${CONFIG_FILE}: github.merge_gate must be \"human\", not '${MERGE_GATE}'. Nothing was changed." ;;
+esac
 
 # --- GitHub API ------------------------------------------------------------------
 
@@ -79,6 +118,7 @@ repo_info="$(gh repo view --json nameWithOwner,viewerPermission,isPrivate,delete
 read -r REPO ROLE PRIVATE DELETE_ON_MERGE <<<"${repo_info}"
 [ "${ROLE}" = ADMIN ] || die "${LOGIN} has the role ${ROLE} on ${REPO}, but this needs admin rights. Nothing was changed."
 info "Setting up ${REPO} as ${LOGIN}$([ "${DRY_RUN}" -eq 0 ] || echo " (dry run: nothing is changed)")"
+info "Applying github.tier ${TIER}, github.merge_gate ${MERGE_GATE} (from ${CONFIG_FILE}, or the defaults)"
 
 # The rulesets that apply here. All files must exist before anything is written.
 selected=""
@@ -183,34 +223,36 @@ else
     info "enabled delete_branch_on_merge"
 fi
 
-if [ "${HAS_RULESETS}" -eq 0 ]; then
-    cat <<EOF2
-
-GitHub refused the rulesets: ${plan_message}
-
-Rulesets need a public repository or a paid plan. Without them nothing on GitHub protects main, so this
-project stays on Tier 0: give the agents no token, and push and open PRs yourself (see .env.example).
-EOF2
-    exit 3
-fi
-
-# --- required checks that never ran ----------------------------------------------
-
-# A typo in a required check name would block every PR.
-if api --paginate "repos/${REPO}/commits/main/check-runs?per_page=100" --jq '.check_runs[].name'; then
-    reported="${OUT}"
-    while IFS= read -r check; do
-        [ -n "${check}" ] || continue
-        grep -Fxq -- "${check}" <<<"${reported}" \
-            || warn "required check '${check}' has not reported on main's latest commit. If no workflow job has exactly this name, every PR is blocked."
-    done <<<"$(sort -u <<<"${REQUIRED_CHECKS}")"
-else
-    warn "could not read the checks of main's latest commit, so the required check names are not verified: ${ERR}"
-fi
-
 # --- token instructions ----------------------------------------------------------
 
-cat <<EOF2
+# Only those of the declared tier. Tiers 0 and 1 never describe a token that can write.
+token_instructions() {
+    case "${TIER}" in
+        0) cat <<EOF2 ;;
+
+Next: nothing. This project declares github.tier 0, so put no token into .env, and remove one that is there.
+The agents commit locally; you push, open PRs and merge from the host (see .env.example).
+EOF2
+        1) cat <<EOF2 ;;
+
+Next: the agents' read-only token. This project declares github.tier 1: the agents may look at PRs and CI,
+and you push, open PRs and merge from the host. GitHub creates fine-grained tokens only in the browser, so
+this step is yours. Skip it if .env already has a valid one.
+
+  1. Open https://github.com/settings/personal-access-tokens/new
+  2. Expiration: at most 90 days
+  3. Repository access: "Only select repositories", and there only ${REPO}
+  4. Repository permissions:
+       Metadata         Read
+       Contents         Read
+       Pull requests    Read
+       Actions          Read
+     Leave everything else at "No access".
+  5. Put it into .env in the main checkout (gitignored, never commit it) as the line
+       GH_TOKEN=<the token>
+     Leave the --env-file line in .devcontainer/devcontainer.json commented out: only the just recipes read it.
+EOF2
+        2) cat <<EOF2 ;;
 
 Next: the agents' token. GitHub creates fine-grained tokens only in the browser, so this step is yours.
 Skip it if .env already has a valid one.
@@ -228,3 +270,42 @@ Skip it if .env already has a valid one.
        GH_TOKEN=<the token>
      Leave the --env-file line in .devcontainer/devcontainer.json commented out: only the just recipes read it.
 EOF2
+    esac
+}
+
+if [ "${HAS_RULESETS}" -eq 0 ]; then
+    cat <<EOF2
+
+GitHub refused the rulesets: ${plan_message}
+
+EOF2
+    if [ "${TIER}" -eq 2 ]; then
+        cat <<EOF2
+Rulesets need a public repository or a paid plan. Without them nothing on GitHub protects main, so this
+project stays on Tier 0: give the agents no token, and push and open PRs yourself (see .env.example).
+EOF2
+    else
+        cat <<EOF2
+Rulesets need a public repository or a paid plan. Without them nothing on GitHub protects main. The declared
+github.tier ${TIER} works without them, because the agents don't push.
+EOF2
+        token_instructions
+    fi
+    exit 3
+fi
+
+# --- required checks that never ran ----------------------------------------------
+
+# A typo in a required check name would block every PR.
+if api --paginate "repos/${REPO}/commits/main/check-runs?per_page=100" --jq '.check_runs[].name'; then
+    reported="${OUT}"
+    while IFS= read -r check; do
+        [ -n "${check}" ] || continue
+        grep -Fxq -- "${check}" <<<"${reported}" \
+            || warn "required check '${check}' has not reported on main's latest commit. If no workflow job has exactly this name, every PR is blocked."
+    done <<<"$(sort -u <<<"${REQUIRED_CHECKS}")"
+else
+    warn "could not read the checks of main's latest commit, so the required check names are not verified: ${ERR}"
+fi
+
+token_instructions
