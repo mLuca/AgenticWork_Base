@@ -285,9 +285,11 @@ complete_t1() {
     claim
     local head
     head="$(git rev-parse HEAD)"
-    STUB_GATE_RC=1 run tw handoff t-1 1
+    STUB_GATE_RC=1 run --separate-stderr tw handoff t-1 1
     [ "${status}" -eq 1 ]
-    assert_output_contains "failed: fix it before handing off"
+    [ -z "${output}" ] || fail "an envelope: ${output}"
+    [[ "${stderr}" == *"just check-template failed"*"before handing off"* ]] || fail "${stderr}"
+    [ ! -e "$(git rev-parse --git-path agenticwork-gate-passed)" ]
     [ "$(fm "${T1}" status)" = "in-progress" ]
     [ ! -e "${WL1}" ]
     [ "$(git rev-parse HEAD)" = "${head}" ]
@@ -296,18 +298,34 @@ complete_t1() {
 
 @test "handoff: success sets in-review, logs, commits only tasks/ and prints one envelope line" {
     claim
-    local out
+    local out code
+    code="$(git rev-parse HEAD)"
     out="$(tw handoff t-1 1 "tested X" 2>/dev/null)"
     [ "$(fm "${T1}" status)" = "in-review" ]
-    grep -q "Worker (Round 1/3): branch=task/t-1-one, worktree=${W}, code=.*just check-template passed (exit 0). tested X Handed off to Reviewer." "${WL1}"
+    grep -q "Worker (Round 1/3): branch=task/t-1-one, worktree=${W}, just check-template passed (exit 0) at ${code}. tested X Handed off to Reviewer." "${WL1}"
     [ "$(git log -1 --format=%s)" = "chore(tasks): hand off task t-1 for review (round 1/3)" ]
     [ "$(git show --name-only --format= HEAD | cut -d/ -f1 | sort -u)" = "tasks" ]
     [ -z "$(git status --porcelain)" ]
     [ "$(printf '%s\n' "${out}" | wc -l)" -eq 1 ]
     case "${out}" in
-        "[HANDOFF:REVIEW] task=t-1 branch=task/t-1-one commit=$(git rev-parse HEAD) round=1/3 worktree=${W} "*) ;;
+        "[HANDOFF:REVIEW] task=t-1 branch=task/t-1-one commit=$(git rev-parse HEAD) round=1/3 worktree=${W} gate=check-template passed at ${code} "*) ;;
         *) fail "unexpected envelope: ${out}" ;;
     esac
+}
+
+@test "handoff: the envelope, the worklog and the record name the commit the gate ran on" {
+    claim
+    sed -i '2i git rev-parse HEAD > "'"${BATS_TEST_TMPDIR}"'/gate.head"' "${STUBS}/just"
+    printf '\nnote\n' >> "${T1}" # uncommitted task state is part of the handoff commit
+    run --separate-stderr tw handoff t-1 1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    local ran
+    ran="$(cat "${BATS_TEST_TMPDIR}/gate.head")"
+    [ "${ran}" = "$(git rev-parse HEAD~1)" ]
+    assert_output_contains " gate=check-template passed at ${ran} "
+    assert_output_lacks "verify \`just"
+    grep -q "just check-template passed (exit 0) at ${ran}\." "${WL1}"
+    [ "$(cat "$(git rev-parse --git-path agenticwork-gate-passed)")" = "check-template ${ran}" ]
 }
 
 @test "handoff: runs check-template in the template and check in a derived project" {
