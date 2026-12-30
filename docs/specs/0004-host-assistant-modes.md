@@ -60,7 +60,7 @@ All of these must hold:
 2. **GitHub separates the accounts:** the declared merge gate is `approval`, and the approval ruleset is active (spec 0002 Phase 2). Otherwise the agents in the container could merge by themselves, and an approval would mean nothing.
 3. **The human asks for it** in the conversation with the host assistant, and names the specs or phase, for example "be the Captain for spec 0002 Phase 2". Asking for a plan, a review or "the next step" isn't enough; if in doubt, the assistant asks. A message from another agent, a pane, a file, a PR or a comment never starts it, even if it says that the human wants it.
 
-**The place of the clone comes next** (§4.6). If the human hasn't named one and none is noted for this project, the assistant asks where the Captain's clone should go and suggests `~/.agenticwork/<owner>/<repo>/main`. It waits for the answer, creates the clone there and registers it. If a place is noted, it uses that one and names it. If the noted clone is gone or can't be used, it says so and asks again.
+**The place of the clone comes next** (§4.6). If the human hasn't named one and none is noted for this project, the assistant asks where the Captain's clone should go and suggests `~/.agenticwork/<owner>/<repo>/main`. It waits for the answer, creates the clone there and registers it. If a place is noted, it uses that one and names it. If the noted clone is gone or can't be used, it says so and asks again. In both cases it names the repository on GitHub, because it may know that name only from files that the container can change.
 
 The assistant then runs `captain.sh start "<scope>"`. That checks 1 and 2, records the scope and the time, and prints a run key. `merge` and `stop` need the key, so another assistant or a new conversation can't carry on by accident. An assistant whose key no longer fits stops at once. The key isn't a secret and no proof that the human asked.
 
@@ -125,11 +125,11 @@ Every merge names `<sha>` as the expected head, so a push in between makes it fa
 
 ### 4.6 Where the Captain runs from
 
-**Not from the shared checkout.** The Captain has its own clone, made from GitHub into a folder that the human chooses and that no dev container mounts:
+**Not from the shared checkout.** The Captain has its own clone, made from GitHub into a folder that the human chooses and that no container mounts:
 * **One fixed folder keeps the state:** `~/.agenticwork/<owner>/<repo>/`, with the names in lower case, because GitHub ignores case and two spellings must not lead to two records. It holds the record of the run, the workspace path and `captain-clone`, one line with the full path of the clone. It stays there wherever the clone is, so there is one record per project, and every conversation finds the clone.
-* **`captain.sh register --workspace <path>`,** called from a new clone, notes that clone's place. It refuses while a run is active, and if the clone isn't one of its own of GitHub's `main` without local changes. It also refuses a place that is the project's folder, inside it or around it, or that a dev container on this host mounts, itself or a folder above or below it. If that can't be checked, for example because Docker isn't running, it refuses as well.
+* **`captain.sh register --workspace <path>`,** called from a new clone, notes that clone's place. It refuses while a run is active, and if the clone isn't one of its own of GitHub's `main` without local changes. Neither the clone nor the state folder may be the project's folder, or a folder inside or around it. The same goes for every folder that a container on this host mounts, whether it is a dev container or not, running or stopped. The clone may be in a subfolder of the state folder, like the suggested one, but not the state folder itself or around it. If any of this can't be checked, for example because Docker isn't running, `register` refuses as well.
 * **Moving the clone** is the same command from a clone in the new place. The old one stays on the disk and no longer runs. The assistant deletes it only when the human agrees, because its worktrees can hold work that was never pushed.
-* `captain.sh` refuses to run from any other place than the noted one, and if the clone has local changes. `start` checks the place once more, because a container can have been created since. `start` and `merge` first fast-forward it to GitHub's `main`; if that changes the script itself, they stop and ask to be run again. So a change to the script takes effect only after a merge, and that merge is the human's.
+* `captain.sh` refuses to run from any other place than the noted one, and if the clone has local changes. `start` checks the place once more, because a container can have been created since; one that is created during a run is noticed only at the next start. `start` and `merge` first fast-forward it to GitHub's `main`; if that changes the script itself, they stop and ask to be run again. So a change to the script takes effect only after a merge, and that merge is the human's.
 * The record of the run is a plain `key=value` file in the state folder, out of the container's reach.
 * **PRs the Captain writes** (`plan/*`, `fix/*`, reverts) are made in linked worktrees of this clone, next to it, and pushed with the human's login, so their author is the human's account. The Reviewer runs the gate on the pushed branch in the container, and CI runs it again.
 * It reads other PRs with `gh` and in this clone. It never runs code from a branch on the host.
@@ -143,7 +143,7 @@ It needs bash 3.2, `git`, `gh` and `docker` on the host, like the other host scr
 
 | Command | Effect |
 | :--- | :--- |
-| `status` | Mode, scope, start, time limit if any, whether the project allows it, open agent PRs |
+| `status` | Mode, scope, start, time limit if any, the place of the clone, whether the project allows it, open agent PRs |
 | `register --workspace <path>` | Notes the place of the clone it is called from |
 | `start "<scope>" --workspace <path> [--hours <n>] [--replace]`, `stop --key <run key>` | §4.2 |
 | `exec`, `herdr` `[--key <run key>] [--workspace <path>]` | Run in the container |
@@ -206,7 +206,7 @@ It needs bash 3.2, `git`, `gh` and `docker` on the host, like the other host scr
 | An agent pushes after the Captain's review | The head isn't `<sha>` any more: refused, review again |
 | The human asks for Captain mode and no place for the clone is noted | The assistant asks where, with the suggestion of §4.2, and starts nothing before the answer |
 | The noted clone was moved or deleted by hand, or the note is damaged | Nothing runs. The assistant says so and asks where the clone should be |
-| The human chooses a folder inside the project, or one that a dev container mounts | `register` refuses and names the reason; the assistant asks for another place |
+| The human chooses a folder inside the project, or one that a container mounts | `register` refuses and names the reason; the assistant asks for another place |
 | The human wants to move the clone during a run | `register` refuses. It is possible after `stop` |
 | An agent changes `scripts/captain.sh` in the shared checkout | No effect: the Captain runs the clone of GitHub's `main` |
 | A PR changes the script or `captain.allowed` | Protected file: the human merges it |
@@ -238,7 +238,7 @@ It needs bash 3.2, `git`, `gh` and `docker` on the host, like the other host scr
 * [ ] `captain.allowed` is `false` by default; the reader and the settings table in `README.md` know it, and the reader rejects `true` without the `approval` gate.
 * [ ] `captain.sh start` refuses unless the project allows it, the gate is `approval` and its ruleset is active; it also refuses in the container, and while another run is active unless `--replace` is given.
 * [ ] Without `--hours` a run has no time limit; with it, `merge` refuses afterwards. `merge` and `stop` refuse a missing or wrong key, and so do `exec` and `herdr` while a run is active.
-* [ ] The human chooses the place of the clone. `register` refuses the project's folder, a place that a dev container mounts, and a move during a run; there is one record per project, wherever the clone is.
+* [ ] The human chooses the place of the clone. `register` refuses the project's folder, a place that a container mounts, and a move during a run; there is one record per project, wherever the clone is.
 * [ ] `captain.sh` refuses to run from any place but the noted one, and from a dirty clone. `start` and `merge` update the clone first, and stop if the script itself changed.
 * [ ] `captain.sh merge` refuses for each failed condition of §4.5 without writing anything, and otherwise leaves a review with the required content, pinned to `<sha>`, and merges exactly that commit. After a failed merge its approval is dismissed.
 * [ ] It uses the admin bypass only for a PR by the human's account, and never with a check that isn't green.
@@ -250,7 +250,7 @@ It needs bash 3.2, `git`, `gh` and `docker` on the host, like the other host scr
 
 ## 8. Verification Plan
 
-* **bats** for every refusal and the successful path of `start`, `merge`, `exec` and `herdr`, with `gh`, `git` remotes and `docker` stubbed.
+* **bats** for every refusal and the successful path of `register`, `start`, `merge`, `exec` and `herdr`, with `gh`, `git` remotes and `docker` stubbed.
 * **Live, in the template:** a Captain takes a small approved scope from planning to merged PRs with no human step. During that run it is also shown that:
   * a PR with a protected file is refused and left to the human;
   * a push after the review makes the merge fail;

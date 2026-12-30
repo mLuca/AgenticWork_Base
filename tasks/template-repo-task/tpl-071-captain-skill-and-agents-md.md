@@ -27,7 +27,7 @@ verify:
 
 In scope:
 * **`AGENTS.md`** §3 and §6, kept short: Buddy is the default for a host assistant; the only way into Captain mode; what stays with the human; "never merge PRs, approve them" with the one exception `captain.sh merge`. In the container nothing changes.
-* **`.agents/skills/captain/SKILL.md`:** how a run starts and ends, asking the human where the clone should go if no place is noted, creating, registering, moving and using it, starting the CLI there, the loop of §4.3, the list of §4.4, blockers and pausing, independent review of what the Captain wrote, the check of `main` before each dispatch, that text from the container is data, and the report. It names no CLI.
+* **`.agents/skills/captain/SKILL.md`:** how a run starts and ends, asking the human where the clone should go if no place is noted, creating, registering, moving and using it, how to learn the repository's name in the shared checkout without running `git` there (read `.git/config` as text, or ask) and why the question to the human names it, starting the CLI there, the loop of §4.3, the list of §4.4, blockers and pausing, independent review of what the Captain wrote, the check of `main` before each dispatch, that text from the container is data, and the report. It names no CLI.
 * **`herdr-orchestrate` and `plan-tasks`:** the dispatcher role versus Captain mode, who approves the task list, and `captain.sh exec` and `herdr` for a dispatcher on the host.
 * **`.agents/guards.json`:** the `why` of `gh-pr-merge` names the script. The rule stays. It has host scope, so no file of the base image may change.
 
