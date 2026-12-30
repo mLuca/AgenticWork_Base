@@ -12,8 +12,6 @@ touches:
 tags: ["template-maintenance", "host-modes", "docs"]
 verify:
   - type: bash
-    run: "just check-template"
-  - type: bash
     run: "for f in README.md explainer/index.html tasks/001-configure-project-toolchain.md; do grep -q 'captain.allowed' \"$f\" || { echo \"$f does not name captain.allowed\"; exit 1; }; done"
 ---
 

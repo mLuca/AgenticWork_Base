@@ -1,6 +1,6 @@
 # Spec 0001: Agent-Driven Task Pick-Up, Draft PRs, and Post-Merge Cleanup
 
-* **Status:** Implemented (2026-12-27, live run `tpl-025`); approved 2026-12-08; amended 2026-12-24 (follow-ups from `tpl-017`: local `main` ref update, offline option for a private remote without a token, credential helper cleared on tokenless fetches)
+* **Status:** Implemented (2026-12-27, live run `tpl-025`); approved 2026-12-08; amended 2026-12-24 (follow-ups from `tpl-017`: local `main` ref update, offline option for a private remote without a token, credential helper cleared on tokenless fetches) and 2026-12-30 (`tpl-076`: `publish` relies on the gate run of `just handoff`, §4.3)
 * **Date:** 2026-12-08
 * **Related ADRs:** `docs/adr/0012-agent-published-draft-prs.md` (Accepted; amends ADR-0005 and ADR-0006), ADR-0002, ADR-0007, ADR-0008, ADR-0010, ADR-0011
 
@@ -106,7 +106,7 @@ All recipes are idempotent and never force-push. `publish`, `pr-status` and `reo
   * the tree is clean and a token is available (4.1);
   * `origin` is an HTTPS GitHub URL, because the credential helper only applies to HTTPS (an SSH `origin` fails with a hint to switch it);
   * the 4.2 rules are verified;
-  * the gate (`just check`, or `just check-template` in `AgenticWork_Base`) passes freshly. For task branches this repeats the handoff gate; for `fix/*` Fast Lane branches it is the only automated run before the push.
+  * the gate (`just check`, or `just check-template` in `AgenticWork_Base`) has passed. *(Amended 2026-12-30, decided by the human: if the review changed nothing, the gate isn't repeated.)* `just handoff` and `just publish` record a pass as gate and commit in the worktree's git directory, and every run deletes the old record first, as `just reopen` does. For a task branch, `publish` relies on the record if it names the same gate and an ancestor of `HEAD` without a merge in between, from which `HEAD` differs only in the task's own file and worklog; on `plan/*` and `fix/*` branches it must name `HEAD` itself. It then runs only `just validate-tasks`. In every other case it runs the gate, which for `fix/*` Fast Lane branches is the only automated run before the push that a recipe enforces. The record saves time and proves nothing against an agent that forges it; CI is the independent run.
 
   Then it pushes with `git push -u origin <branch>` (no `--force`) and opens a draft PR, or reuses the **open** PR for that branch (`gh pr list --head <branch> --state open`). A closed PR is never reused. The PR is titled from the task title; `plan/*` and `fix/*` branches without an id use the subject of the branch's first commit. When it reuses an open PR, it rewrites the body (REST `PATCH` on the PR, because `gh pr edit` needs the `read:org` scope) so the round summary and the Gate changes list match the pushed head. Its body links the task file and spec, summarizes the worklog's review rounds, and has a **Gate changes** section listing any changed files under `justfile`, `template.just`, `scripts/`, `tests/`, `.github/`, `.githooks/`, `.agents/` and `.claude/settings.json`, because a PR can weaken the checks that run on it (4.7). It prints one envelope line: `[PR:OPENED] task=<id> branch=<b> pr=<url>`.
 * **`just pr-status [<id>] [<minutes>]`**: watches the checks of the PR's **current head commit**.

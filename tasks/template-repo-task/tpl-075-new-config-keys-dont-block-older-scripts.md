@@ -19,8 +19,6 @@ touches:
 tags: ["template-maintenance", "project-config", "agent-prs"]
 verify:
   - type: bash
-    run: "just check-template"
-  - type: bash
     run: "bats tests/agent-config.bats tests/agent-github.bats tests/agent-flow.bats tests/agent-pr*.bats tests/task-workflow.bats tests/herdr-start.bats"
 ---
 

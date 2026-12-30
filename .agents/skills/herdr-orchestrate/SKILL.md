@@ -93,8 +93,10 @@ The formats below are what the recipes print.
 
 ### Worker → Reviewer
 ```text
-[HANDOFF:REVIEW] task=<id> branch=task/<id>-<slug> commit=<sha> round=<N>/3 worktree=<abs path of Worker tree> — Please activate the review-task skill: read task state via `taskmd -d <worktree>/tasks`, review commit <sha> in your clone, verify `just <gate>` passes, record the verdict with `WORKER_TREE=<worktree> just verdict <id> <approve|changes|block> <N> "<summary>"`, and reply to pane <worker_pane_id> with the envelope it prints.
+[HANDOFF:REVIEW] task=<id> branch=task/<id>-<slug> commit=<sha> round=<N>/3 worktree=<abs path of Worker tree> gate=<recipe> passed at <gate sha> — Please activate the review-task skill: read task state via `taskmd -d <worktree>/tasks`, review commit <sha> in your clone, rely on that gate run unless the skill names a reason to repeat it, record the verdict with `WORKER_TREE=<worktree> just verdict <id> <approve|changes|block> <N> "<summary>"`, and reply to pane <worker_pane_id> with the envelope it prints.
 ```
+
+`<gate sha>` is the commit the gate ran on; `<sha>` adds only the task state. Where `just publish` can't push (no token, or `github.tier` below 2), the envelope asks the Reviewer to repeat the gate instead.
 
 ### Reviewer → Worker (Approved)
 ```text

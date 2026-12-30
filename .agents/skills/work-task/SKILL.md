@@ -14,7 +14,7 @@ Use this skill when implementing a task from `tasks/`. Compose it with the globa
 
 <HARD-GATE>
 1. Never commit to local `main`. Always work in the task's own worktree on a `task/<id>-<slug>` branch, both created by `just start-task`, even when you are the only Worker.
-2. Never hand off without a fresh passing gate: `just handoff` runs it for you (`just check`, or `just check-template` in `AgenticWork_Base`) and refuses on failure.
+2. Never hand off without a fresh passing gate: `just handoff` runs it for you (`just check`, or `just check-template` in `AgenticWork_Base`) and refuses on failure. The Reviewer relies on that run.
 3. Never expand scope silently and never create task files yourself: record unrelated bugs/ideas as `FOLLOW-UP: <description>` worklog entries for the Captain.
 4. Only set `completed` through `just record-verdict <id> complete` after `[REVIEW:APPROVED]`.
 5. Only the recipes push and call GitHub. Never run `git push` or `gh` yourself, never read `.env`, and never merge a PR.
@@ -60,7 +60,7 @@ git add tasks/ && git commit -m "chore(tasks): claim task <id>"
 * Update `docs/architecture.md` (or add/update an ADR) if the task changed system structure or invariants.
 
 ### 4. Verify and Commit
-* Run the task's targeted Verification commands (`just verify <id>` when it has a `verify:` block) and the full gate (`just check`, or `just check-template` in `AgenticWork_Base`).
+* Run the task's targeted Verification commands (`just verify <id>` when it has a `verify:` block). Don't run the full gate (`just check`, or `just check-template` in `AgenticWork_Base`) right before `just handoff`, which runs it anyway.
 * Follow Superpowers **`verification-before-completion`**: do not trust memory or earlier runs—verify fresh output after your final edit.
 * Commit all code changes cleanly on the task branch (no stray debug files). `just handoff` refuses while anything outside `tasks/` is uncommitted.
 
@@ -69,13 +69,15 @@ The Reviewer inspects a **separate clone that only sees committed state**, so th
 ```bash
 envelope="$(just handoff <id> <round> "<what you tested, what you did not run>")"
 ```
-`just handoff` re-runs the gate, removes a stale `approved` tag on rounds 2–3, sets `in-review`, logs `Worker (Round N/3): ...`, commits `tasks/` (worklogs included), and prints the `[HANDOFF:REVIEW]` envelope with the task ID, branch, commit SHA, round, and your **absolute working-tree path** (`worktree=`). It refuses a round that was already handed off.
+`just handoff` runs the gate, removes a stale `approved` tag on rounds 2–3, sets `in-review`, logs `Worker (Round N/3): ...`, commits `tasks/` (worklogs included), and prints the `[HANDOFF:REVIEW]` envelope with the task ID, branch, commit SHA, round, your **absolute working-tree path** (`worktree=`), and the commit the gate passed on (`gate=`). It refuses a round that was already handed off. Change and commit nothing while the gate runs: it stops if `HEAD` or a file outside `tasks/` changed meanwhile, because the result would belong to no commit.
 
-On stderr it also says whether the Reviewer gets a new context. Follow that line; don't decide by the pane's state, because the Reviewer is shown as `idle` while its gate runs in the background:
+On stderr it also says whether the Reviewer gets a new context. Follow that line; don't decide by the pane's state, because a Reviewer can be shown as `idle` in the middle of a review:
 * **`Send /clear to the Reviewer first`** (round 1, no other review open): wait, send `/clear`, wait, then send the envelope.
 * **`Do not send /clear`** (rounds 2 and 3, another task under review, a worktree on a Fast Lane `fix/*` branch, or a task file that can't be read): wait, then send only the envelope.
 
 Send both with the `herdr-orchestrate` skill, which shows the commands, to `$REVIEWER_PANE_ID` (falling back to the pane labeled `reviewer` in `herdr pane list`).
+
+**Fast Lane (`fix/*`, no task file):** there is no `just handoff`. Run the gate on the committed, clean tree and name the recipe and the full commit SHA that passed in your message to the Reviewer.
 
 ### 6. Respond to Review Feedback
 The Reviewer writes its verdict (worklog entry, tag or status) into **your** working tree with `just verdict` and never commits there. Commit it as soon as it arrives:
@@ -86,9 +88,11 @@ The Reviewer writes its verdict (worklog entry, tag or status) into **your** wor
 ### 7. Publish and Watch CI
 In the task's worktree:
 ```bash
-just publish <id>          # checks main's protection, re-runs the gate, pushes, opens a draft PR: [PR:OPENED]
+just publish <id>          # checks main's protection and the gate, pushes, opens a draft PR: [PR:OPENED]
 just pr-status <id>        # waits for CI on the pushed commit, up to pr.ci_timeout_minutes (50 by default)
 ```
+`just publish` skips the gate if `just handoff` recorded its pass and only this task's file and worklog changed since; it then runs `just validate-tasks` and names the commit that passed. Otherwise it says why not and runs the gate: after a merge of `main`, any other change, a failed gate run or `just reopen`, and for the first publish of each commit on a `plan/*` or `fix/*` branch.
+
 If the task file names a PR that this one replaces, run `just close-superseded <id> <pr>` after publishing.
 
 | `pr-status` prints | What you do |

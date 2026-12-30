@@ -11,8 +11,6 @@ touches:
 tags: ["template-maintenance", "host-modes", "github"]
 verify:
   - type: bash
-    run: "just check-template"
-  - type: bash
     run: "bats tests/captain.bats tests/init-project.bats"
 ---
 

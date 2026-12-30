@@ -3,7 +3,8 @@
 # Called by `just publish`, `just pr-status` and `just close-superseded` in the worktree of the branch
 # they are about.
 #
-#   agent-pr.sh publish [<id>]              verify, run the gate, push the branch, open or refresh its draft PR
+#   agent-pr.sh publish [<id>]              verify, run the gate unless its pass is recorded (agent-gate.sh),
+#                                           push the branch, open or refresh its draft PR
 #   agent-pr.sh pr-status [<id>] [<minutes>]
 #                                           watch the CI of the pushed HEAD; mark the PR ready on green,
 #                                           unless pr.ready_on_green is false. At tier 1 that step is
@@ -20,6 +21,8 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/agent-github.sh"
 # shellcheck source=scripts/agent-config.sh
 . "$(dirname "${BASH_SOURCE[0]}")/agent-config.sh"
+# shellcheck source=scripts/agent-gate.sh
+. "$(dirname "${BASH_SOURCE[0]}")/agent-gate.sh"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit "${AGH_ERROR}"; }
 info() { printf '==> %s\n' "$*" >&2; }
@@ -130,9 +133,11 @@ pr_body() {
 
 # --- publish ---------------------------------------------------------------------
 
+uncommitted() { git -c core.quotePath=false status --porcelain --untracked-files=all; }
+
 cmd_publish() {
     [ "$#" -le 1 ] || die "usage: agent-pr.sh publish [<id>]"
-    local id="${1:-}" title body changes repo gate url rc=0
+    local id="${1:-}" head title body changes repo url rc=0
     load_branch
     if [ -n "${id}" ]; then
         load_task "${id}"
@@ -142,7 +147,8 @@ cmd_publish() {
     if [[ "${BRANCH}" == task/* ]] && [ "$(task_get '.status == "completed" and any(.tags[]?; . == "approved")')" != true ]; then
         die "task ${id} is not completed with the approved tag. After [REVIEW:APPROVED], run: just record-verdict ${id} complete"
     fi
-    changes="$(git -c core.quotePath=false status --porcelain --untracked-files=all)"
+    head="$(git rev-parse HEAD)"
+    changes="$(uncommitted)"
     [ -z "${changes}" ] || die "the working tree is not clean, so the PR would not match it:
 ${changes}"
     git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' >/dev/null || die "origin/main is not known here. Run: just sync-main"
@@ -158,10 +164,8 @@ ${changes}"
         "gh pr create --draft --base main --head ${BRANCH} --title $(agh_sh_quote "${title}") --body $(agh_sh_quote "${body}")"
     agh_verify_main_rules # token, HTTPS origin and branch rules, in this order
 
-    gate=check
-    [ ! -f .agentic-template ] || gate=check-template
-    info "Running the verification gate: just ${gate}"
-    just "${gate}" >&2 || die "just ${gate} failed: nothing was pushed."
+    require_gate "${id}"
+    [ "$(git rev-parse HEAD)" = "${head}" ] || die "HEAD moved meanwhile: nothing was pushed. Run just publish again."
 
     agh_push -u origin "${BRANCH}"
     url="$(create_or_refresh_pr "${repo}" "${title}" "${body}")" || rc=$?
@@ -170,6 +174,30 @@ ${changes}"
         exit "${rc}"
     fi
     printf '[PR:OPENED] task=%s branch=%s pr=%s\n' "${id:--}" "${BRANCH}" "${url}"
+}
+
+# require_gate [<id>]: rely on the recorded pass of the gate (after a review that changed nothing, or an
+# earlier publish that failed later), or run it.
+require_gate() {
+    local gate commit file since changes
+    local -a own=()
+    gate="$(agg_recipe)"
+    # Only on the task's own branch do later commits of its task state leave the code as it was reviewed.
+    if [[ "${BRANCH}" == task/* ]]; then
+        file="$(task_path)"
+        own=("${file}" "$(dirname "${file}")/.worklogs/$1.md")
+    fi
+    if commit="$(agg_passed "${gate}" "${own[@]}")"; then
+        since="nothing but the state of task $1 changed since"
+        [ "${commit}" != "$(git rev-parse HEAD)" ] || since="this is HEAD"
+        info "Skipping the gate: just ${gate} passed at ${commit}, and ${since}. Running just validate-tasks."
+        just validate-tasks >&2 || die "just validate-tasks failed: nothing was pushed."
+        return
+    fi
+    agg_run "${gate}" >/dev/null || die "the gate did not pass: nothing was pushed."
+    changes="$(uncommitted)"
+    [ -z "${changes}" ] || die "files changed while the gate ran: nothing was pushed. Commit, remove or ignore them:
+${changes}"
 }
 
 # Print the URL of the branch's open PR, after giving it <body>, or of a new draft PR.

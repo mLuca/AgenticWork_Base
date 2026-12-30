@@ -9,9 +9,6 @@ touches:
   - ".agents/skills/work-task/SKILL.md"
   - "README.md"
 tags: ["template-maintenance", "workflow", "docs"]
-verify:
-  - type: bash
-    run: "just check-template"
 ---
 
 # A Fresh Context for Each Worker Task

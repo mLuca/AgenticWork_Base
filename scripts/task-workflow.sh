@@ -16,6 +16,8 @@ set -euo pipefail
 
 # shellcheck source=scripts/agent-github.sh
 . "$(dirname "${BASH_SOURCE[0]}")/agent-github.sh" # GitHub steps of `reopen`; defines functions only
+# shellcheck source=scripts/agent-gate.sh
+. "$(dirname "${BASH_SOURCE[0]}")/agent-gate.sh"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 info() { printf '==> %s\n' "$*" >&2; }
@@ -171,11 +173,6 @@ require_git_identity() {
     fi
 }
 
-# AgenticWork_Base gates on check-template; derived projects (marker removed by init-project) on check.
-gate_recipe() {
-    if [ -f .agentic-template ]; then echo check-template; else echo check; fi
-}
-
 # --- commands ------------------------------------------------------------------
 
 cmd_active() {
@@ -249,7 +246,7 @@ open_review() {
 
 cmd_handoff() {
     [ "$#" -ge 2 ] || die "usage: handoff <id> <round> [note]"
-    local id="$1" round="$2" note="${3:-}" loc root branch file status gate code wl msg sha keep
+    local id="$1" round="$2" note="${3:-}" loc root branch file status gate code wl msg sha keep rely
     check_round "${round}"
     loc="$(task_branch_root)" || exit 1 # not a process substitution: its failure must stop us
     root="${loc%%$'\n'*}"
@@ -268,16 +265,16 @@ cmd_handoff() {
     fi
     dirty_outside_tasks && die "uncommitted changes outside tasks/: commit your code before handing off."
 
-    gate="$(gate_recipe)"
-    info "Running the verification gate: just ${gate}"
-    just "${gate}" >&2 || die "just ${gate} failed: fix it before handing off."
+    # The rest of tasks/ may have uncommitted changes, which the handoff commits. Then no pass is recorded.
+    gate="$(agg_recipe)"
+    code="$(agg_run "${gate}" "${file}" "${wl}")" || die "the gate did not pass: fix it before handing off."
+    dirty_outside_tasks && die "files outside tasks/ changed while the gate ran: commit or remove them, then hand off again."
 
-    code="$(git rev-parse --short HEAD)"
     if [ "${round}" -gt 1 ] && has_tag approved < "${file}"; then
         taskmd set "${id}" --remove-tag approved >&2 # stale approval from an earlier round
     fi
     taskmd set "${id}" --status in-review >&2
-    msg="Worker (Round ${round}/3): branch=${branch}, worktree=${root}, code=${code}, just ${gate} passed (exit 0)."
+    msg="Worker (Round ${round}/3): branch=${branch}, worktree=${root}, just ${gate} passed (exit 0) at ${code}."
     [ -n "${note}" ] && msg="${msg} ${note}"
     taskmd worklog "${id}" --add "${msg} Handed off to Reviewer." >&2
     commit_tasks "chore(tasks): hand off task ${id} for review (round ${round}/3)"
@@ -294,8 +291,12 @@ cmd_handoff() {
     else
         info "Send /clear to the Reviewer first, wait until it is idle again, then send the envelope: no other review is open."
     fi
-    printf "[HANDOFF:REVIEW] task=%s branch=%s commit=%s round=%s/3 worktree=%s — Please activate the review-task skill: read task state via \`taskmd -d %s/tasks\`, review commit %s in your clone, verify \`just %s\` passes, record the verdict with \`WORKER_TREE=%s just verdict %s <approve|changes|block> %s \"<summary>\"\`, and reply to pane %s with the envelope it prints.\n" \
-        "${id}" "${branch}" "${sha}" "${round}" "${root}" "${root}" "${sha}" "${gate}" "${root}" "${id}" "${round}" "${HERDR_PANE_ID:-<worker_pane_id>}"
+    # Without a push by just publish, the run of the Worker would stay the only one before the human's push.
+    rely="rely on that gate run unless the skill names a reason to repeat it"
+    (agh_require_write) >/dev/null 2>&1 \
+        || rely="\`just publish\` can't push here (no token, or github.tier below 2), so repeat \`just ${gate}\` in your clone"
+    printf "[HANDOFF:REVIEW] task=%s branch=%s commit=%s round=%s/3 worktree=%s gate=%s passed at %s — Please activate the review-task skill: read task state via \`taskmd -d %s/tasks\`, review commit %s in your clone, %s, record the verdict with \`WORKER_TREE=%s just verdict %s <approve|changes|block> %s \"<summary>\"\`, and reply to pane %s with the envelope it prints.\n" \
+        "${id}" "${branch}" "${sha}" "${round}" "${root}" "${gate}" "${code}" "${root}" "${sha}" "${rely}" "${root}" "${id}" "${round}" "${HERDR_PANE_ID:-<worker_pane_id>}"
 }
 
 cmd_verdict() {
@@ -459,6 +460,7 @@ cmd_reopen() {
         die "tasks/ has uncommitted changes or a merge is in progress: finish that first."
     fi
     agh_tier >/dev/null || exit "${AGH_ERROR}" # an invalid config must not stop it halfway
+    agg_forget || exit 1 # the pass that CI or the human just contradicted
 
     if [ "${round}" -lt 3 ]; then
         taskmd set "${id}" --status in-progress --remove-tag approved >&2

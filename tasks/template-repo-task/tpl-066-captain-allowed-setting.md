@@ -11,8 +11,6 @@ touches:
 tags: ["template-maintenance", "host-modes", "project-config"]
 verify:
   - type: bash
-    run: "just check-template"
-  - type: bash
     run: "bats tests/agent-config.bats tests/docs-drift.bats"
 ---
 

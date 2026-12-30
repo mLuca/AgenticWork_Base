@@ -116,7 +116,7 @@ verify id timeout="":
 active base="main":
     @bash ./scripts/task-workflow.sh active {{quote(base)}}
 
-# Worker: run the gate, set in-review, log the handoff, commit tasks/, print the [HANDOFF:REVIEW] envelope
+# Worker: run the gate and record its pass, set in-review, log the handoff, commit tasks/, print the [HANDOFF:REVIEW] envelope
 handoff id round note="":
     @bash ./scripts/task-workflow.sh handoff {{quote(id)}} {{quote(round)}} {{quote(note)}}
 
@@ -164,7 +164,7 @@ cleanup-merged:
 # ==============================================================================
 # Run them in the branch's worktree. Exit codes: 0 success, 1 error, 3 needs host.
 
-# Verify main's rules, run the gate, push the branch, open or refresh its draft PR; prints [PR:OPENED] (id: only for tasks)
+# Verify main's rules, run the gate (unless HEAD can rely on its recorded pass), push the branch, open or refresh its draft PR; prints [PR:OPENED] (id: only for tasks)
 publish id="":
     @bash ./scripts/agent-pr.sh publish {{ if id == "" { "" } else { quote(id) } }}
 

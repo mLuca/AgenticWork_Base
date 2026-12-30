@@ -15,13 +15,16 @@ agent_pr_setup() {
     stub_gh_setup
     unset GH_TOKEN GITHUB_TOKEN GIT_ASKPASS SSH_ASKPASS
 
-    # Gate stub: records its arguments and what was already pushed, exits with $STUB_GATE_RC.
+    # `just` stub: records its arguments and what was already pushed. The gate runs $STUB_GATE_HOOK, if
+    # set, and exits with $STUB_GATE_RC; validate-tasks exits with $STUB_VALIDATE_RC.
     GATE_LOG="${BATS_TEST_TMPDIR}/gate.log"
     export GATE_LOG
     cat > "${STUB_GH_DIR}/bin/just" <<'STUB'
 #!/usr/bin/env bash
 printf '%s pushes=%s\n' "$*" "$(wc -l < "${STUB_GIT_LOG}")" >> "${GATE_LOG}"
+[ "$1" != validate-tasks ] || exit "${STUB_VALIDATE_RC:-0}"
 echo "gate output"
+[ -z "${STUB_GATE_HOOK:-}" ] || eval "${STUB_GATE_HOOK}" >&2
 exit "${STUB_GATE_RC:-0}"
 STUB
     chmod +x "${STUB_GH_DIR}/bin/just"
