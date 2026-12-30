@@ -1,7 +1,7 @@
 ---
 id: "tpl-074"
 title: "Give a Worker a fresh context before each new task"
-status: pending
+status: in-progress
 priority: medium
 dependencies: []
 touches:
