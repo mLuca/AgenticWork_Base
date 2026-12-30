@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Captain mode of a host assistant (docs/adr/0015-host-assistant-modes.md): the start, the end and the
-# state of a run, and the way into the project's dev container. See the usage text below. Every host assistant
-# is a Buddy unless a run is active.
+# state of a run, the way into the project's dev container, and the conditions for a merge. See the usage text
+# below. Every host assistant is a Buddy unless a run is active.
 #
 # It runs on the host with the human's own `gh` login, and only from its own clone of GitHub's main in
 # ~/.agenticwork/<owner>/<repo>/main. The container can write to the shared checkout, so nothing from there
@@ -19,16 +19,50 @@
 # An update can replace this file while bash still reads it. So everything is in functions, and the last
 # command is one group that ends with `exit`: bash has read the whole file before it runs anything.
 #
-# Exit codes: 0 done, 1 error or refused. exec and herdr pass on the exit code from the container, which can be
-# 1 as well. So its own errors start with "ERROR: captain.sh:", and it says so if a code came from docker exec.
+# Exit codes: 0 done, 1 error or refused, 2 a condition of check-pr doesn't hold. exec and herdr pass on the exit
+# code from the container, which can be 1 or 2 as well. So its own errors start with "ERROR: captain.sh:", and it
+# says so if a code came from docker exec.
 # Everything it says itself goes to stderr.
 set -euo pipefail
 
 MAX_HOURS=87600 # ten years; far below anything that could overflow
 NEWLINE=$'\n'
 ROOT="" RUN_DIR="" REPO="" TMP_FILE=""
+PR="" # the number of the pull request, only for check-pr
+
+# Files that set the Captain's own limits (spec 0004 §4.5). The human merges every PR that touches one. An entry
+# stands for the file or folder itself and for everything in it.
+PROTECTED_PATHS="AGENTS.md
+.agenticwork.json
+.agents/guards.json
+.agents/skills/captain
+.claude/settings.json
+.github/rulesets
+.github/workflows
+base-image/guards
+scripts/captain.sh
+scripts/render-guards.sh
+scripts/setup-github.sh"
+
+# The same list as GATE_PATHS in scripts/agent-pr.sh; tests/captain.bats compares them. The project adds its own
+# with pr.gate_paths.
+GATE_PATHS="justfile
+template.just
+scripts
+tests
+.github
+.githooks
+.agents
+.claude/settings.json
+.agenticwork.json"
 
 die() { printf 'ERROR: captain.sh: %s\n' "$*" >&2; exit 1; }
+# refuse <condition> <text>: a condition doesn't hold. For check-pr that is an answer, with an exit code of its own.
+refuse() {
+    [ -n "${PR}" ] || die "$2"
+    printf 'ERROR: captain.sh: PR #%s may not be merged (%s): %s\n' "${PR}" "$1" "$2" >&2
+    exit 2
+}
 info() { printf '==> %s\n' "$*" >&2; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 
@@ -52,6 +86,13 @@ Usage: bash scripts/captain.sh <command>
             --workspace  the project's folder on the host; without it, the one given to the last start
             These options come first: everything from the recipe on belongs to the recipe. Output and exit
             code are those of the command. It gets no stdin.
+  check-pr <pr> <sha> --key <run key> [--reviewer <name>] [--repairs-main]
+            Check every condition for merging the reviewed commit, and change nothing on GitHub. Exit code 0:
+            it may be merged; 2: a condition doesn't hold; 1: an error, or an answer that can't be read.
+            <sha>           the full commit that was reviewed
+            --reviewer      who else reviewed exactly this commit. Needed for plan/* and fix/* branches, for a PR
+                            by your own account, and for a task that was completed before
+            --repairs-main  the PR repairs main, so failed checks of main don't count
 
 It runs only on the host, from its own clone of GitHub's main. Create that once:
 
@@ -74,6 +115,12 @@ is_key() {
     case "$1" in *[!0123456789abcdef]*) return 1 ;; esac
     [ "${#1}" -eq 32 ]
 }
+# A full commit ID as git and GitHub write it.
+is_sha() {
+    case "$1" in *[!0123456789abcdef]*) return 1 ;; esac
+    [ "${#1}" -eq 40 ]
+}
+is_boolean() { [ "$1" = true ] || [ "$1" = false ]; }
 # A time in seconds since 1970, without the leading zero that would make it octal, and small enough to compute with.
 is_time() {
     case "$1" in 0*) return 1 ;; esac
@@ -190,17 +237,23 @@ config_value() {
     printf '%s\n' "${found#"${found%%[![:space:]]*}"}"
 }
 
-# project_problem: print why the settings of the clone's main allow no run; nothing if they do.
+# project_config: print the settings of the clone's main as one line; nothing without the file.
+project_config() {
+    local config
+    git cat-file -e HEAD:.agenticwork.json 2>/dev/null || return 0
+    config="$(git cat-file blob HEAD:.agenticwork.json)" || return 1
+    printf '%s\n' "${config//${NEWLINE}/ }" # grep works by line, but JSON may break the line after a key
+}
+
+# project_problem: print why the settings of the clone's main allow no run; nothing if they do. Returns 1 if they
+# can't be read.
 project_problem() {
-    local config="" allowed gate file=.agenticwork.json
-    if git cat-file -e "HEAD:${file}" 2>/dev/null; then
-        config="$(git show "HEAD:${file}")" || { echo "${file} could not be read"; return; }
-        config="${config//${NEWLINE}/ }" # grep works by line, but JSON may break the line after a key
-    fi
-    allowed="$(config_value "${config}" allowed false)" || { echo "${file} could not be searched"; return; }
-    gate="$(config_value "${config}" merge_gate '"human"')" || { echo "${file} could not be searched"; return; }
+    local config allowed gate file=.agenticwork.json
+    config="$(project_config)" || { echo "${file} could not be read"; return 1; }
+    allowed="$(config_value "${config}" allowed false)" || { echo "${file} could not be searched"; return 1; }
+    gate="$(config_value "${config}" merge_gate '"human"')" || { echo "${file} could not be searched"; return 1; }
     case "${allowed}${gate}" in
-        *"${NEWLINE}"*) echo "${file} has captain.allowed or github.merge_gate more than once"; return ;;
+        *"${NEWLINE}"*) echo "${file} has captain.allowed or github.merge_gate more than once"; return 1 ;;
     esac
     if [ "${allowed}" != true ]; then
         echo "captain.allowed is ${allowed} in ${file} on main, not true. Only the human changes that, by merging a PR"
@@ -210,21 +263,45 @@ project_problem() {
     fi
 }
 
+# project_gate_paths: print pr.gate_paths of the clone's main, one per line. This reads only plain strings: with an
+# escape anywhere in the file, even a key could be spelled differently, so it stops there.
+project_gate_paths() {
+    local config found path file=.agenticwork.json key='"gate_paths"[[:space:]]*:' string='"[^"\\]*"' space='[[:space:]]*'
+    config="$(project_config)" || die "${file} could not be read."
+    case "${config}" in *\\*) die "${file} on main has a backslash, so pr.gate_paths can't be read safely here." ;; esac
+    found="$(LC_ALL=C grep -oE "${key}" <<<"${config}")" || [ "$?" -eq 1 ] || die "${file} could not be searched."
+    [ -n "${found}" ] || return 0
+    case "${found}" in *"${NEWLINE}"*) die "${file} on main has pr.gate_paths more than once." ;; esac
+    found="$(LC_ALL=C grep -oE "${key}${space}\\[${space}(${string}(${space},${space}${string})*${space})?\\]" <<<"${config}")" \
+        || die "pr.gate_paths in ${file} on main is not a plain list of strings."
+    found="$(LC_ALL=C grep -oE "${string}" <<<"${found#*:}")" || return 0 # an empty list
+    while IFS= read -r path; do
+        path="${path#\"}"
+        path="${path%\"}"
+        path="${path%/}"
+        # Such an entry would never match a file.
+        case "/${path}/" in
+            *//* | */./* | */../* | *[[:cntrl:]]*) die "pr.gate_paths in ${file} on main has an entry that is no path in the repository: '${path}'." ;;
+        esac
+        printf '%s\n' "${path}"
+    done <<<"${found}"
+}
+
 # require_permission: the conditions for a run that don't depend on the human's request.
 require_permission() {
     local problem found role
-    problem="$(project_problem)"
-    [ -z "${problem}" ] || die "this project allows no Captain run: ${problem}."
+    problem="$(project_problem)" || die "this project allows no Captain run: ${problem}."
+    [ -z "${problem}" ] || refuse project "this project allows no Captain run: ${problem}."
     command -v gh >/dev/null 2>&1 || die "gh not found. Install the GitHub CLI: https://cli.github.com"
     role="$(github repo view "${REPO}" --json viewerPermission --jq '.viewerPermission // "NONE"')" \
         || die "could not read the role of your gh login on ${REPO}."
-    [ "${role}" = ADMIN ] || die "your gh login has the role ${role:-NONE} on ${REPO}, but a Captain needs admin rights."
+    [ "${role}" = ADMIN ] || refuse login "your gh login has the role ${role:-NONE} on ${REPO}, but a Captain needs admin rights."
     # One rule must have all three settings, as scripts/agent-github.sh requires before a push.
     found="$(github api --paginate "repos/${REPO}/rules/branches/main" --jq '.[] | select(.type == "pull_request") | .parameters
         | select((.required_approving_review_count | type == "number" and . >= 1)
             and .dismiss_stale_reviews_on_push == true and .require_last_push_approval == true) | "found"')" \
         || die "could not read the branch rules of main on ${REPO}."
-    [ -n "${found}" ] || die "no active rule for main on ${REPO} requires an approval that a later push dismisses and that covers the last push. The human applies it with: just setup-github"
+    [ -n "${found}" ] || refuse "approval rule" "no active rule for main on ${REPO} requires an approval that a later push dismisses and that covers the last push. The human applies it with: just setup-github"
 }
 
 # --- the record of the run -------------------------------------------------------
@@ -412,17 +489,416 @@ require_key() {
     load_run
     if run_is_active; then
         [ -n "${key}" ] || die "a Captain run is active, so ${command} needs its key: --key <run key>, before the recipe or command."
-        key_fits "${key}" || die "this key doesn't belong to the active run. If it was yours, another run has replaced it: you are a Buddy now."
+        key_fits "${key}" || die "${OTHER_RUN}"
         for text; do
             case "${text}" in *"${RUN_KEY}"*) die "the arguments contain the key of the run. It must not get into the container." ;; esac
         done
     elif [ -n "${key}" ]; then
-        case "${RUN_STATE}" in
-            over) die "there is no active run: its time limit has passed. You are a Buddy now." ;;
-            damaged) die "there is no active run: its record is damaged. You are a Buddy now." ;;
-            *) die "there is no active run that this key could belong to. You are a Buddy now." ;;
-        esac
+        die "$(why_no_run)"
     fi
+}
+
+OTHER_RUN="this key doesn't belong to the active run. If it was yours, another run has replaced it: you are a Buddy now."
+
+# why_no_run: what to tell the owner of a key when load_run found no active run.
+why_no_run() {
+    case "${RUN_STATE}" in
+        over) echo "there is no active run: its time limit has passed. You are a Buddy now." ;;
+        damaged) echo "there is no active run: its record is damaged. You are a Buddy now." ;;
+        *) echo "there is no active run that this key could belong to. You are a Buddy now." ;;
+    esac
+}
+
+# --- frontmatter of a task (stdin = its file) ------------------------------------
+
+# Copied from scripts/task-workflow.sh, whose check-approvals is the check in CI: both have to read a task the same
+# way. That script needs a newer bash. tests/captain.bats compares the copies.
+
+# The YAML frontmatter between the first two `---` lines (CRLF tolerated).
+frontmatter() {
+    awk '{ sub(/\r$/, "") } NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } { print }'
+}
+
+# Shared awk helpers (pass -v q="'"): YAML comments start at a `#` that opens the line or follows
+# whitespace, outside quotes. Stripping them matters for the CI guard: `status: completed  # x` is
+# valid YAML that taskmd reads as `completed`, so it must not read as anything else here.
+# shellcheck disable=SC2016 # awk program text, not shell expansions
+AWK_YAML='
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function strip_comment(s,    i, c, inq) {
+        inq = ""
+        for (i = 1; i <= length(s); i++) {
+            c = substr(s, i, 1)
+            if (inq != "") { if (c == inq) inq = ""; continue }
+            if (c == "\"" || c == q) { inq = c; continue }
+            if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t]/)) return substr(s, 1, i - 1)
+        }
+        return s
+    }
+    function unquote(s,    f) {
+        s = trim(s); f = substr(s, 1, 1)
+        if (length(s) >= 2 && (f == "\"" || f == q) && substr(s, length(s), 1) == f) s = substr(s, 2, length(s) - 2)
+        return s
+    }
+    # Print each item of a flow list body (without brackets), splitting on commas outside quotes.
+    function emit_flow(s,    i, c, inq, item) {
+        inq = ""; item = ""
+        for (i = 1; i <= length(s); i++) {
+            c = substr(s, i, 1)
+            if (inq != "") { if (c == inq) inq = "" }
+            else if (c == "\"" || c == q) inq = c
+            else if (c == ",") { emit(item); item = ""; continue }
+            item = item c
+        }
+        emit(item)
+    }
+    function emit(s) { s = unquote(s); if (s != "") print s }
+'
+
+# Value of a top-level scalar key, comments stripped and unquoted.
+fm_scalar() {
+    frontmatter | awk -v key="$1" -v q="'" "${AWK_YAML}"'
+        index($0, key ":") == 1 { print unquote(strip_comment(substr($0, length(key) + 2))); exit }'
+}
+
+# One tag per line; accepts an inline `tags: [a, "b"]` list or a block `- a` list (comments ignored).
+fm_tags() {
+    frontmatter | awk -v q="'" "${AWK_YAML}"'
+        intags {
+            line = trim(strip_comment($0))
+            if (line == "") next                                   # blank or comment-only line
+            if (substr(line, 1, 1) == "-") { emit(substr(line, 2)); next }
+            intags = 0
+        }
+        /^tags:/ {
+            rest = trim(strip_comment(substr($0, 6)))
+            if (rest == "") { intags = 1; next }
+            if (substr(rest, 1, 1) == "[") { rest = substr(rest, 2); sub(/\][ \t]*$/, "", rest) }
+            emit_flow(rest)
+        }'
+}
+
+# has_tag <tag> < file; buffered so `grep -q` exiting early never trips pipefail.
+has_tag() {
+    local tags
+    tags="$(fm_tags)"
+    grep -Fxq -- "$1" <<<"${tags}"
+}
+
+# --- the conditions for a merge (spec 0004 §4.5) ---------------------------------
+
+# They are about one commit, PR_SHA, against the commit MAIN. The branch is only read as data from git's objects:
+# it is never checked out, and nothing on it runs or configures anything. All settings come from main.
+#
+# check_pr sets PR_* for whoever merges afterwards.
+PR_SHA="" PR_REVIEWER="" REPAIRS_MAIN=0
+PR_BRANCH="" PR_AUTHOR="" PR_OWN="" PR_METHOD="" PR_GATES=""
+MAIN="" CHANGED="" RULES=""
+
+# load_pr: read the PR, once, and check what GitHub says about it. Nothing later asks for its head again.
+load_pr() {
+    local facts login state draft base fork head mergeable
+    facts="$(github pr view "${PR}" -R "${REPO}" --json state,isDraft,baseRefName,isCrossRepository,headRefOid,mergeable,author,headRefName \
+        --jq '[.state, .isDraft, .baseRefName, .isCrossRepository, .headRefOid, .mergeable, .author.login, .headRefName] | map(tostring) | .[]')" \
+        || die "could not read PR #${PR} of ${REPO}."
+    {
+        read -r state && read -r draft && read -r base && read -r fork && read -r head && read -r mergeable \
+            && read -r PR_AUTHOR && read -r PR_BRANCH && ! read -r _
+    } <<<"${facts}" || die "GitHub's answer about PR #${PR} is not what was asked for."
+    { is_sha "${head}" && is_boolean "${draft}" && is_boolean "${fork}" && is_word "${state}" && is_word "${mergeable}" \
+        && is_word "${base}" && is_word "${PR_AUTHOR}" && is_word "${PR_BRANCH}"; } \
+        || die "GitHub's answer about PR #${PR} is incomplete."
+    { login="$(github api user --jq .login)" && is_word "${login}"; } || die "could not read the name of your gh login."
+    PR_OWN=no
+    [ "$(lower "${PR_AUTHOR}")" != "$(lower "${login}")" ] || PR_OWN=yes
+
+    [ "${state}" = OPEN ] || refuse state "it is ${state}, not open."
+    [ "${draft}" = false ] || refuse draft "it is a draft."
+    [ "${base}" = main ] || refuse base "it targets ${base}, not main."
+    [ "${fork}" = false ] || refuse fork "it comes from a fork."
+    case "${PR_BRANCH}" in
+        task/?* | plan/?* | fix/?*) ;;
+        *) refuse branch "${PR_BRANCH} is not a task/*, plan/* or fix/* branch." ;;
+    esac
+    [ "${head}" = "${PR_SHA}" ] || refuse head "its head is ${head}, not the reviewed ${PR_SHA}. Review it again."
+    case "${mergeable}" in
+        MERGEABLE) ;;
+        UNKNOWN) refuse mergeable "GitHub hasn't worked out yet whether it can be merged. Run this again in a moment." ;;
+        *) refuse mergeable "GitHub reports it as ${mergeable}." ;;
+    esac
+}
+
+# is_word <text>: whether a field of an answer has a value. jq prints a missing one as null.
+is_word() { [ -n "$1" ] && [ "$1" != null ]; }
+
+# fetch_pr: get the commit from GitHub, without a branch or tag for it, and set MAIN and CHANGED.
+fetch_pr() {
+    local fetched
+    [ "$(git rev-parse --is-shallow-repository)" = false ] \
+        || die "${ROOT} is a shallow clone, so the changes of a PR can't be determined. Run: git -C ${ROOT} fetch --unshallow"
+    MAIN="$(git rev-parse --verify "refs/remotes/origin/main^{commit}")" || die "could not read main."
+    git fetch --quiet --no-tags --no-recurse-submodules origin "refs/pull/${PR}/head" || die "could not fetch PR #${PR} from GitHub."
+    fetched="$(git rev-parse --verify "FETCH_HEAD^{commit}")" || die "could not read the fetched commit of PR #${PR}."
+    [ "${fetched}" = "${PR_SHA}" ] || refuse head "its head on GitHub is ${fetched} now, not the reviewed ${PR_SHA}. Review it again."
+    CHANGED="$(changed_files)" || exit 1
+}
+
+# changed_files: print every file that PR_SHA changes since it left main, one per line, with ? for control
+# characters. A renamed file counts under both names. After merges in both directions there can be several commits
+# where it left main, and git diff would pick one of them; here all count.
+changed_files() {
+    local bases base
+    bases="$(git merge-base --all "${MAIN}" "${PR_SHA}")" || die "PR #${PR} has no commit in common with main."
+    for base in ${bases}; do
+        git --literal-pathspecs diff --name-only --no-renames -z --no-ext-diff --no-textconv --ignore-submodules=none \
+            "${base}" "${PR_SHA}" -- || die "could not compare ${PR_SHA} with main."
+    done | LC_ALL=C tr '\000\001-\037\177' '\n[?*]' | LC_ALL=C sort -u
+}
+
+# matching_files <paths>: print the files of stdin that are one of the paths, are in one, or stand in the place of a
+# folder above one, as a link would. Case is ignored, because the file systems of macOS and Windows ignore it.
+matching_files() {
+    WANTED="$1" LC_ALL=C awk '
+        BEGIN { count = split(tolower(ENVIRON["WANTED"]), wanted, "\n") }
+        {
+            file = tolower($0)
+            for (i = 1; i <= count; i++) {
+                if (file == "" || wanted[i] == "") continue
+                if (file == wanted[i] || index(file, wanted[i] "/") == 1 || index(wanted[i], file "/") == 1) { print; next }
+            }
+        }'
+}
+
+indented() { sed 's/^/  /'; }
+
+require_unprotected() {
+    local found
+    found="$(matching_files "${PROTECTED_PATHS}" <<<"${CHANGED}")" || die "could not search the changed files."
+    [ -z "${found}" ] || refuse "protected files" "it changes files that set the Captain's own limits, so the human merges it:
+$(indented <<<"${found}")"
+}
+
+# is_task_file <path>: the same files as in scripts/task-workflow.sh.
+is_task_file() {
+    case "/$1" in
+        */.worklogs/* | */README.md) return 1 ;;
+        *.md) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# find_tasks <commit> <id>: print the blob of each task file with this id. git grep only narrows them down.
+find_tasks() {
+    local file text id
+    { git grep -l -z -a -F -e id: --and -e "$2" "$1" -- tasks || [ "$?" -eq 1 ]; } | while IFS= read -r -d '' file; do
+        is_task_file "${file#*:}" || continue
+        { text="$(git cat-file blob "${file}")" && id="$(fm_scalar id <<<"${text}")"; } || exit 1
+        [ "${id}" != "$2" ] || git rev-parse --verify "${file}" || exit 1
+    done
+}
+
+# completed_human_tasks: print the tasks that are tagged human and not completed on main, but completed at PR_SHA.
+# A moved task is found by its id, and one with a new id by its file.
+completed_human_tasks() {
+    local file text id status blobs blob
+    { git diff --name-only --no-renames --diff-filter=d -z --no-ext-diff --no-textconv --ignore-submodules=none \
+        "${MAIN}" "${PR_SHA}" -- tasks || die "could not compare the tasks of ${PR_SHA} with main."; } \
+        | while IFS= read -r -d '' file; do
+        is_task_file "${file}" || continue
+        { text="$(git cat-file blob "${PR_SHA}:${file}")" && id="$(fm_scalar id <<<"${text}")" \
+            && status="$(fm_scalar status <<<"${text}")"; } || die "could not read ${file//[[:cntrl:]]/?} at ${PR_SHA}."
+        case "${id:+${status}}" in
+            completed) ;;
+            pending | in-progress | in-review | blocked | cancelled) continue ;;
+            *) die "can't tell the id and status of the task in ${file//[[:cntrl:]]/?} at ${PR_SHA}." ;;
+        esac
+        blobs="$(find_tasks "${MAIN}" "${id}")" || die "could not search the tasks of main."
+        blobs="${blobs} $(git rev-parse --verify --quiet "${MAIN}:${file}" || true)"
+        for blob in ${blobs}; do
+            { text="$(git cat-file blob "${blob}")" && status="$(fm_scalar status <<<"${text}")"; } || die "could not read a task of main."
+            if [ "${status}" != completed ] && has_tag human <<<"${text}"; then
+                printf '%s (%s)\n' "${id}" "${file//[[:cntrl:]]/?}"
+                break
+            fi
+        done
+    done
+}
+
+require_no_human_task() {
+    local found
+    found="$(completed_human_tasks)" || exit 1
+    [ -z "${found}" ] || refuse "human task" "it completes tasks with the tag human, so the human merges it:
+$(indented <<<"${found}")"
+}
+
+# require_review: someone other than the author reviewed the commit. For a task that is the Reviewer, whose verdict
+# is the tag approved. Everything else needs the name of a reviewer, and that the review took place is the Captain's word.
+require_review() {
+    local id blobs text status exact="name the one who reviewed exactly this commit with --reviewer"
+    if [ -z "${PR_REVIEWER}" ] && [ "${PR_OWN}" = yes ]; then
+        refuse review "${PR_AUTHOR} is your own account, so ${exact}."
+    fi
+    case "${PR_BRANCH}" in
+        task/*) id="${PR_BRANCH#task/}" ;;
+        *) [ -n "${PR_REVIEWER}" ] || refuse review "for ${PR_BRANCH}, ${exact}."; return ;;
+    esac
+    # The longest matching id owns the branch, as in scripts/agent-flow.sh, and the ids are those of main.
+    blobs=""
+    while [ -z "${blobs}" ]; do
+        case "${id}" in
+            ?*-*) id="${id%-*}" ;;
+            *) refuse review "main has no task that ${PR_BRANCH} could belong to." ;;
+        esac
+        blobs="$(find_tasks "${MAIN}" "${id}")" || die "could not search the tasks of main."
+    done
+    case "${blobs}" in *"${NEWLINE}"*) die "main has more than one task ${id}." ;; esac
+    { text="$(git cat-file blob "${blobs}")" && status="$(fm_scalar status <<<"${text}")"; } || die "could not read task ${id} on main."
+    [ "${status}" != completed ] || [ -n "${PR_REVIEWER}" ] \
+        || refuse review "task ${id} is completed on main already, so its approval belongs to an earlier PR: ${exact}."
+
+    blobs="$(find_tasks "${PR_SHA}" "${id}")" || die "could not search the tasks at ${PR_SHA}."
+    [ -n "${blobs}" ] || refuse review "task ${id} is missing at ${PR_SHA}."
+    case "${blobs}" in *"${NEWLINE}"*) die "there is more than one task ${id} at ${PR_SHA}." ;; esac
+    { text="$(git cat-file blob "${blobs}")" && status="$(fm_scalar status <<<"${text}")"; } || die "could not read task ${id} at ${PR_SHA}."
+    [ "${status}" = completed ] || refuse review "task ${id} is ${status:-without a status} at ${PR_SHA}, not completed."
+    has_tag approved <<<"${text}" || refuse review "task ${id} doesn't have the tag approved at ${PR_SHA}."
+}
+
+# load_rules: set RULES to one line for each required check on main, "check <app id> <name>", with 0 if any app may
+# report it, and one for each rule about the merge method, "methods <method>...". Names are JSON strings, so each is
+# one line, and two different ones never look the same.
+load_rules() {
+    RULES="$(github api --paginate "repos/${REPO}/rules/branches/main" --jq '.[]
+        | if .type == "required_status_checks" then
+            .parameters.required_status_checks[] | "check \(.integration_id // 0) \(.context | tojson)"
+          elif .type == "pull_request" then .parameters.allowed_merge_methods // empty | "methods \(join(" "))"
+          elif .type == "required_linear_history" then "methods squash rebase"
+          else empty end')" || die "could not read the branch rules of main on ${REPO}."
+}
+
+# commit_checks <commit>: print the latest result of each check on it, "<app id> <state> <name>". The commit statuses
+# of older CI systems count as those of an app called status. gh filters page by page, so the latest one is found here.
+# A run that is still queued has no start time, and is the latest.
+commit_checks() {
+    local runs statuses
+    runs="$(github api --paginate "repos/${REPO}/commits/$1/check-runs?per_page=100" --jq '.check_runs[]
+        | "\(.app.id // "none") \(if .status != "completed" then "pending" else .conclusion // "unknown" end) \(.started_at // "9999") \(.id) \(.name | tojson)"')" \
+        || die "could not read the checks of $1."
+    statuses="$(github api --paginate "repos/${REPO}/commits/$1/status?per_page=100" --jq '.statuses[]
+        | "status \(.state) \(.updated_at) \(.id) \(.context | tojson)"')" || die "could not read the commit statuses of $1."
+    printf '%s\n%s\n' "${runs}" "${statuses}" | LC_ALL=C awk '
+        NF >= 5 {
+            name = $0
+            for (i = 1; i <= 4; i++) name = substr(name, index(name, " ") + 1)
+            key = $1 " " name
+            if (!(key in state) || ($3 "") > (started[key] "") || (($3 "") == (started[key] "") && $4 + 0 > id[key])) {
+                state[key] = $2; started[key] = $3; id[key] = $4 + 0; app[key] = $1; names[key] = name
+            }
+        }
+        END { for (key in state) print app[key], state[key], names[key] }'
+}
+
+# check_state <checks> <app id> <name>: print the state of a required check: failed, pending, skipped, success, or
+# missing. If any app may report it and several did, the worst counts. A run of another app than the required one doesn't.
+check_state() {
+    WANTED="$3" LC_ALL=C awk -v app="$2" '
+        BEGIN { split("success skipped pending failed", label, " ") }
+        {
+            name = $0
+            for (i = 1; i <= 2; i++) name = substr(name, index(name, " ") + 1)
+            if (name != ENVIRON["WANTED"] || (app != "0" && $1 != app)) next
+            rank = 4
+            if ($2 == "success") rank = 1
+            else if ($2 == "skipped" || $2 == "neutral") rank = 2
+            else if ($2 == "pending") rank = 3
+            if (rank > worst) worst = rank
+        }
+        END { print (worst ? label[worst] : "missing") }' <<<"$1"
+}
+
+# required_checks <commit>: print "<state> <name>" for each check that main requires.
+required_checks() {
+    local checks kind app name state
+    checks="$(commit_checks "$1")" || exit 1
+    while read -r kind app name; do
+        [ "${kind}" = check ] || continue
+        state="$(check_state "${checks}" "${app}" "${name}")" || die "could not judge the check ${name}."
+        printf '%s %s\n' "${state}" "${name}"
+    done <<<"${RULES}"
+}
+
+# require_checks: on the PR's commit every required check is green.
+require_checks() {
+    local results state name bad=""
+    results="$(required_checks "${PR_SHA}")" || exit 1
+    # An empty list must not count as "all are green".
+    [ -n "${results}" ] || refuse checks "the rulesets of main require no checks. The human applies them with: just setup-github"
+    while read -r state name; do
+        [ "${state}" = success ] || bad="${bad}${NEWLINE}  ${name}: ${state}"
+    done <<<"${results}"
+    [ -z "${bad}" ] || refuse checks "not every required check is green on ${PR_SHA}:${bad}"
+}
+
+# require_sound_main: no required check has failed on main. One that is still running there doesn't stop the merge,
+# and neither does one that main never gets, but both are named.
+require_sound_main() {
+    local results state name failed="" open=""
+    results="$(required_checks "${MAIN}")" || exit 1
+    while read -r state name; do
+        case "${state}" in
+            success) ;;
+            failed) failed="${failed}${NEWLINE}  ${name}" ;;
+            *) open="${open}${NEWLINE}  ${name}: ${state}" ;;
+        esac
+    done <<<"${results}"
+    [ -z "${failed}" ] || refuse main "required checks have failed on main, commit ${MAIN}. For the PR that repairs it, add --repairs-main:${failed}"
+    [ -z "${open}" ] || warn "not every required check is green on main, commit ${MAIN}, but none has failed:${open}"
+}
+
+# choose_method: set PR_METHOD to the first method that the repository and every rule of main allow.
+choose_method() {
+    local settings method allowed rest kind methods
+    settings="$(github repo view "${REPO}" --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed \
+        --jq '"\(.mergeCommitAllowed) \(.squashMergeAllowed) \(.rebaseMergeAllowed)"')" || die "could not read the settings of ${REPO}."
+    rest="${settings} "
+    for method in merge squash rebase; do
+        allowed="${rest%% *}"
+        rest="${rest#* }"
+        is_boolean "${allowed}" || die "could not read which merge methods ${REPO} allows."
+        while read -r kind methods; do
+            [ "${kind}" = methods ] || continue
+            case " ${methods} " in *" ${method} "*) ;; *) allowed=false ;; esac
+        done <<<"${RULES}"
+        if [ "${allowed}" = true ]; then PR_METHOD="${method}"; return; fi
+    done
+    refuse "merge method" "the rulesets of main and the settings of ${REPO} have no merge method in common."
+}
+
+# find_gate_changes: set PR_GATES to the changed files that decide what the checks verify, or that steer the agents.
+find_gate_changes() {
+    local own
+    own="$(project_gate_paths)" || exit 1
+    PR_GATES="$(matching_files "${GATE_PATHS}${NEWLINE}${own}" <<<"${CHANGED}")" || die "could not search the changed files."
+}
+
+# check_pr <run key>: return only if PR_SHA of PR may be merged now. It changes nothing on GitHub.
+check_pr() {
+    require_clone
+    update_clone
+    load_run
+    run_is_active || refuse run "$(why_no_run)"
+    key_fits "$1" || refuse run "${OTHER_RUN}"
+    require_permission
+    load_pr
+    fetch_pr
+    require_unprotected
+    require_no_human_task
+    require_review
+    find_gate_changes
+    load_rules
+    choose_method
+    require_checks
+    if [ "${REPAIRS_MAIN}" -eq 0 ]; then require_sound_main; fi
 }
 
 # --- commands --------------------------------------------------------------------
@@ -537,7 +1013,7 @@ status_command() {
         damaged) echo "Mode: Buddy (the record of the last run is damaged, so it doesn't count)" ;;
     esac
     # Only start updates the clone and looks at GitHub's rules.
-    problem="$(project_problem)"
+    problem="$(project_problem)" || true # the text says that it couldn't be read
     echo "Allowed by the project: ${problem:+no, }${problem:-yes} (main at $(git rev-parse --short HEAD), as last updated)"
     # The branches a Captain may merge. Titles are left out: they are text from the container.
     if prs="$(github pr list -R "${REPO}" --state open --limit 1000 --json number,headRefName,isDraft,isCrossRepository --jq '.[]
@@ -584,6 +1060,49 @@ container_command() {
     exit "${code}"
 }
 
+check_pr_command() {
+    local key="" pr="" sha=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --key | --reviewer)
+                [ "$#" -ge 2 ] || usage_error "$1 needs a value."
+                if [ "$1" = --key ]; then key="$2"; else
+                    case "$2" in
+                        *[[:cntrl:]]*) usage_error "--reviewer must be one line without control characters." ;;
+                        *[![:space:]]*) PR_REVIEWER="$2" ;;
+                        *) usage_error "--reviewer needs a name." ;;
+                    esac
+                fi
+                shift 2
+                ;;
+            --repairs-main) REPAIRS_MAIN=1; shift ;;
+            -*) usage_error "unknown option: ${1%%=*}" ;; # what follows could be the key
+            *)
+                if [ -z "${pr}" ]; then pr="$1"; elif [ -z "${sha}" ]; then sha="$1"; else
+                    usage_error "check-pr takes one PR and one commit."
+                fi
+                shift
+                ;;
+        esac
+    done
+    case "${pr}" in 0*) usage_error "the PR must be a plain number." ;; esac
+    is_digits "${pr}" && [ "${#pr}" -le 10 ] || usage_error "the PR must be a plain number."
+    is_sha "${sha}" || usage_error "the commit must be the full ID of 40 characters, 0-9 and a-f."
+    [ -n "${key}" ] || usage_error "check-pr needs --key <run key>."
+
+    PR="${pr}" PR_SHA="${sha}"
+    check_pr "${key}"
+    echo "PR #${PR} (${PR_BRANCH}) may be merged at ${PR_SHA}."
+    if [ "${PR_OWN}" = yes ]; then echo "Author: ${PR_AUTHOR} (your own account)"; else echo "Author: ${PR_AUTHOR}"; fi
+    echo "Merge method: ${PR_METHOD}"
+    if [ -n "${PR_GATES}" ]; then
+        echo "Gate changes:"
+        indented <<<"${PR_GATES}"
+    else
+        echo "Gate changes: none"
+    fi
+}
+
 main() {
     [ "${AGENTIC_WORK_CONTAINER:-}" != 1 ] || die "captain.sh never runs in the container: a Captain works on the host, with the human's own gh login."
     trap '[ -z "${TMP_FILE}" ] || rm -f "${TMP_FILE}"' EXIT
@@ -595,6 +1114,7 @@ main() {
         stop) stop_command "$@" ;;
         status) status_command "$@" ;;
         exec | herdr) container_command "${command}" "$@" ;;
+        check-pr) check_pr_command "$@" ;;
         help | -h | --help) usage ;;
         *) usage_error "unknown command: ${command}" ;;
     esac

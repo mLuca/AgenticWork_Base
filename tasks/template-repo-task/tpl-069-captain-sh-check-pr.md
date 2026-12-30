@@ -1,16 +1,17 @@
 ---
 id: "tpl-069"
 title: "captain.sh check-pr: decide whether a Captain may merge a reviewed commit, without changing anything"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-068"]
 touches:
   - "scripts/captain.sh"
   - "tests/captain.bats"
-tags: ["template-maintenance", "host-modes", "github"]
+tags: ["template-maintenance", "host-modes", "github", "approved"]
 verify:
   - type: bash
     run: "bats tests/captain.bats"
+completed_at: 2026-12-30
 ---
 
 # The Conditions for a Captain's Merge
