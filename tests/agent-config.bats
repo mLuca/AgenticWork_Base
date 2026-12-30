@@ -38,6 +38,7 @@ assert_defaults() {
     assert_get verify.timeout_seconds 600
     assert_get github.tier 2
     assert_get github.merge_gate human
+    assert_get captain.allowed false
 }
 
 # assert_rejected <json> <text>: both commands exit 1 for the config, and the message contains the text.
@@ -67,7 +68,7 @@ assert_accepted() {
 @test "missing keys and empty sections give the built-in defaults" {
     commit_config '{}'
     assert_defaults
-    commit_config '{"version": 1, "agents": {}, "pr": {}, "verify": {}, "github": {}}'
+    commit_config '{"version": 1, "agents": {}, "pr": {}, "verify": {}, "github": {}, "captain": {}}'
     assert_defaults
 }
 
@@ -146,6 +147,71 @@ assert_accepted() {
     for value in -1 3 1.5 '"2"' true null '[]'; do
         assert_rejected "{\"github\": {\"tier\": ${value}}}" '"github.tier": must be an integer from 0 to 2'
     done
+}
+
+@test "captain.allowed is true or false and nothing else (spec 0004 §4.2)" {
+    local value
+    commit_config '{"captain": {"allowed": false}}'
+    assert_get captain.allowed false
+    for value in '"true"' 1 null '[]' '{}'; do
+        assert_rejected "{\"captain\": {\"allowed\": ${value}}, \"github\": {\"merge_gate\": \"approval\"}}" \
+            '"captain.allowed": must be true or false, not '
+    done
+    assert_rejected '{"captain": true}' '"captain": must be an object'
+    assert_rejected '{"captain": {"alowed": true}}' '"captain.alowed": unknown key'
+}
+
+@test "captain.allowed can be true only with the approval gate; get refuses every key otherwise" {
+    local config key pair='"captain.allowed": can be true only if "github.merge_gate" is "approval"'
+    for config in '{"captain": {"allowed": true}}' \
+        '{"captain": {"allowed": true}, "github": {}}' \
+        '{"captain": {"allowed": true}, "github": {"tier": 2}}' \
+        '{"captain": {"allowed": true}, "github": {"merge_gate": "human"}}'; do
+        assert_rejected "${config}" "${pair}"
+        for key in captain.allowed github.merge_gate agents.worker; do
+            run get "${key}"
+            [ "${status}" -eq 1 ] || fail "get ${key} exited ${status} for: ${config}" "${output}"
+            assert_output_contains "${pair}"
+            [ -z "$(bash "${CONFIG}" get "${key}" 2>/dev/null)" ] || fail "get ${key} printed a value for: ${config}"
+        done
+    done
+    config='{"captain": {"allowed": true}, "github": {"merge_gate": "approval"}}'
+    assert_accepted "${config}"
+    commit_config "${config}"
+    assert_get captain.allowed true
+    assert_get github.merge_gate approval
+    for config in '{"captain": {"allowed": false}, "github": {"merge_gate": "human"}}' '{"github": {"merge_gate": "human"}}'; do
+        assert_accepted "${config}"
+        commit_config "${config}"
+        assert_get captain.allowed false
+    done
+}
+
+@test "the rule across captain.allowed and github.merge_gate is silent while either is invalid by itself" {
+    local config
+    # Each of these has exactly one problem, so exactly one line.
+    for config in '{"captain": {"allowed": "true"}}' \
+        '{"captain": {"allowed": null}, "github": {"merge_gate": "human"}}' \
+        '{"captain": true}' \
+        '{"captain": {"allowed": true}, "github": {"merge_gate": "agent"}}' \
+        '{"captain": {"allowed": true}, "github": {"merge_gate": null}}' \
+        '{"captain": {"allowed": true}, "github": {"merge_gate": ["approval"]}}' \
+        '{"captain": {"allowed": true}, "github": "approval"}' \
+        '{"captain": {"allowed": true}, "github": null}' \
+        '[{"captain": {"allowed": true}}]' 'null' '"x"'; do
+        assert_rejected "${config}" 'ERROR: '
+        run validate
+        [ "${#lines[@]}" -eq 1 ] || fail "more than one problem for: ${config}" "${output}"
+        assert_output_contains ' must be '
+        assert_output_lacks "can be true only if"
+        assert_output_lacks "jq:"
+    done
+    # A problem elsewhere doesn't hide it.
+    printf '{"captain": {"allowed": true}, "pr": {"max_open": 9}}\n' > .agenticwork.json
+    run validate
+    [ "${#lines[@]}" -eq 2 ] || fail "${output}"
+    assert_output_contains '"pr.max_open"'
+    assert_output_contains '"captain.allowed": can be true only if'
 }
 
 @test "rejects wrong types and names the key" {
