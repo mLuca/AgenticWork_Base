@@ -1,6 +1,6 @@
 # Spec 0003: Project Configuration (`.agenticwork.json`)
 
-* **Status:** Approved (2026-12-27); step 1 implemented (2026-12-28, `tpl-035` to `tpl-039`); steps 2 and 3 not implemented yet; amended 2026-12-28 while planning step 1 (§4.2: `setup-github`'s defaults, §4.7: when the `github` keys become valid) and after it (§8: no temporary settings on `main` for a live run)
+* **Status:** Approved (2026-12-27); step 1 implemented (2026-12-28, `tpl-035` to `tpl-039`); step 2 implemented (2026-12-30, `tpl-059` to `tpl-065`); step 3 not implemented yet; amended 2026-12-28 while planning step 1 (§4.2: `setup-github`'s defaults, §4.7: when the `github` keys become valid) and after it (§8: no temporary settings on `main` for a live run)
 * **Date:** 2026-12-27
 * **Related ADRs:** `docs/adr/0014-project-configuration.md` (Accepted; amends ADR-0005, ADR-0012 Decision 8 and ADR-0013 Decision 2), ADR-0006, ADR-0012, ADR-0013, spec 0002
 
@@ -228,9 +228,9 @@ Step 1, config file and ergonomic keys:
 * [x] A test fails when a required check in `.github/rulesets/main.json` isn't a job name in `.github/workflows/`.
 
 Step 2, policy keys:
-* [ ] Declared tier 0 never loads a token; tier 1 makes every write exit 3 with host commands and keeps reads working.
-* [ ] `publish` requires the approval rule only when the declared gate is `approval`.
-* [ ] `setup-github` reads tier and gate without `jq` from its own working tree, prints the instructions for tier 0 or 1 regardless of the gate and for tier 2 per gate, creates the approval ruleset only for `approval`, and removes it only after naming it and getting `--yes`.
+* [x] Declared tier 0 never loads a token; tier 1 makes every write exit 3 with host commands and keeps reads working.
+* [x] `publish` requires the approval rule only when the declared gate is `approval`.
+* [x] `setup-github` reads tier and gate without `jq` from its own working tree, prints the instructions for tier 0 or 1 regardless of the gate and for tier 2 per gate, creates the approval ruleset only for `approval`, and removes it only after naming it and getting `--yes`.
 
 Step 3, `agent` gate:
 * [ ] The validator rejects `agent` with a tier below 2 or with `ready_on_green: false`.

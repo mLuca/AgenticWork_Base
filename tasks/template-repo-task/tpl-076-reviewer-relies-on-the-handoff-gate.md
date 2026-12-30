@@ -14,6 +14,7 @@ touches:
   - ".agents/skills/plan-tasks/SKILL.md"
   - ".agents/skills/herdr-orchestrate/SKILL.md"
   - "AGENTS.md"
+  - "docs/specs/0001-agent-published-prs.md"
   - "README.md"
   - "explainer/index.html"
   - "tasks/template-repo-task/"
@@ -45,6 +46,7 @@ In scope:
 * **`plan-tasks`:** a `verify:` block no longer lists the gate, because `just handoff` runs it. Remove it from the blocks of the pending `tpl-*` tasks. Completed tasks and `tasks/001`, whose subject is the gate itself, stay as they are.
 * **`work-task`:** no extra full gate right before `just handoff`, which runs it anyway, and no more mention of the Reviewer's gate in the background.
 * **Fast Lane:** without a task there is no handoff recipe. The Worker names the commit that passed in its message, and `just publish`, without a record of that commit, runs the gate before anything is pushed. The same goes for `plan/*`.
+* **Spec 0001 §4.3** says that `publish` repeats the handoff gate for task branches. Amend that sentence and the status line, with the human's decision as the reason.
 * `AGENTS.md`, `README.md` and the explainer, where they say that the Reviewer runs the gate.
 
 What stays: the gate in `just handoff`, in `just publish` for everything that has no recorded pass, and CI as the independent run in a clean clone before every merge. The record only saves time and is no proof against an agent that forges it; CI is. A file that is missing from the commit, because it is ignored or only exists in the Worker's tree, now shows up in CI and no longer in the review; the docs say so.

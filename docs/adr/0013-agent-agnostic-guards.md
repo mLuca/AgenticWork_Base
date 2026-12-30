@@ -1,6 +1,6 @@
 # ADR-0013: Agent-Agnostic Guards: One Deny List, a Separate Agent Identity, and a Token Broker When Triggered
 
-* **Status:** Accepted (2026-12-27, with `docs/specs/0002-agent-agnostic-guards.md`); Phase 1 implemented (2026-12-28, `tpl-032` to `tpl-034`); Phases 2 and 3 not implemented yet
+* **Status:** Accepted (2026-12-27, with `docs/specs/0002-agent-agnostic-guards.md`); Phase 1 implemented (2026-12-28, `tpl-032` to `tpl-034`); Phase 2 implemented (2026-12-30, `tpl-059` to `tpl-065`); Phase 3 not implemented yet, it waits for a trigger
 * **Date:** 2026-12-27
 * **Related Spec:** `docs/specs/0002-agent-agnostic-guards.md` (exists only in the template repository; `just init-project` removes it in derived projects)
 * **Amends:** ADR-0005 and ADR-0012 Decision 2 (whose token Tier 2 uses), ADR-0012 Decision 8 and spec 0001 Decision D1 (the merge gate becomes hard)

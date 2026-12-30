@@ -1,7 +1,7 @@
 ---
 id: "tpl-065"
 title: "Human gate: switch the template to the approval gate and prove it live"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-059", "tpl-064"]
 touches: []
@@ -9,6 +9,7 @@ tags: ["template-maintenance", "approval-gate", "human"]
 verify:
   - type: assert
     check: "main declares merge_gate approval and has the approval and tag creation rulesets with exactly the expected bypass lists; with the token of mLuca-Agents, a merge without approval, a merge after a push that followed the approval, and creating a v* and a base-image/v* tag were all refused; an approved agent PR and a PR by mLuca were merged; setup-github deleted the approval ruleset only with --yes and created it again"
+completed_at: 2026-12-30
 ---
 
 # Human Gate: The Approval Gate, Live
@@ -42,9 +43,9 @@ Pass the agents' token only to the one command that needs it, and keep it out of
 
 ## Acceptance Criteria
 
-* [ ] The `verify` assertion holds.
-* [ ] The worklog has the PR links and GitHub's message for each refusal, without the token.
-* [ ] Gaps are recorded as `FOLLOW-UP:` in this task's worklog.
+* [x] The `verify` assertion holds.
+* [x] The worklog has the PR links and GitHub's message for each refusal, without the token.
+* [x] Gaps are recorded as `FOLLOW-UP:` in this task's worklog.
 
 ## Verification
 
