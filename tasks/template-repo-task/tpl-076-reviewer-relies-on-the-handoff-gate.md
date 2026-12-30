@@ -1,7 +1,7 @@
 ---
 id: "tpl-076"
 title: "Reviewer and just publish rely on the gate that just handoff ran, instead of repeating it"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-065"]
 touches:
@@ -21,10 +21,11 @@ touches:
   - "README.md"
   - "explainer/index.html"
   - "tasks/template-repo-task/"
-tags: ["template-maintenance", "workflow", "agent-prs"]
+tags: ["template-maintenance", "workflow", "agent-prs", "approved"]
 verify:
   - type: bash
     run: "bats tests/task-workflow.bats tests/agent-pr*.bats"
+completed_at: 2026-12-30
 ---
 
 # One Gate Run per Handoff
