@@ -47,12 +47,22 @@ setup() {
     cd "${BATS_TEST_TMPDIR}" || return 1
 }
 
+# gh 2.108.0 writes such a hint to stderr when a coding agent calls it, also if the call succeeds. This one does it
+# before and after everything else in every call, so no answer and no reason may be read together with it.
 fake_gh() {
+    cat > "${HUB}/hint" <<'HINT'
+hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:
+    gh event listen --resource https://github.com/acme/widgets/pull/5 --event com.github.pull_request.review.submitted.v1
+  - It prints the first event as a JSON line on stdout and exits; run it again to wait for the next one.
+	- See `gh event listen --help` for other event types.
+HINT
     cat > "${STUB_GH_DIR}/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 all="$*"
 echo "${all//$'\n'/ }" >> "${CALLS}"
+cat "${HUB}/hint" >&2
+trap 'cat "${HUB}/hint" >&2' EXIT
 [ ! -e "${HUB}/gh-fails" ] || { cat "${HUB}/gh-fails" >&2; exit 1; }
 # A test can put a script in the place of a hook: something that happens just then.
 hook() { [ ! -e "${HUB}/on-$1" ] || . "${HUB}/on-$1"; }
@@ -63,7 +73,8 @@ while [ "$#" -gt 0 ]; do
 done
 case "${all}" in
     "api --method POST repos/acme/widgets/pulls/5/reviews "* | "api --method PUT repos/acme/widgets/pulls/5/reviews/"* | "pr merge "*)
-        exec bash "${HUB}/write.sh" "${args[@]}"
+        bash "${HUB}/write.sh" "${args[@]}"
+        exit
         ;;
     "api --paginate repos/acme/widgets/pulls/5/reviews?per_page=100 "*) hook reviews; file=reviews.json ;;
     "pr view 5 -R acme/widgets --json state,headRefOid "*) hook state; file=pr.json ;;
@@ -187,6 +198,8 @@ refused() {
     run "$@"
     [ "${status}" -eq 1 ] || fail "expected exit 1, got ${status}: $*" "${output}"
     assert_output_contains "${text}"
+    assert_output_lacks "hint:"
+    assert_output_lacks "gh event listen"
 }
 assert_no_record() { [ ! -e "${RECORD}" ] || fail "there is a record:" "$(cat "${RECORD}")"; }
 assert_no_gh() { [ ! -s "${CALLS}" ] || fail "gh was called:" "$(cat "${CALLS}")"; }
@@ -1868,7 +1881,7 @@ LINES
 n="$(($(cat "${HUB}/count") + 1))"
 echo "${n}" > "${HUB}/count"
 "${0}-works" "$@" || exit
-[ "${n}" -ne "$(cat "${HUB}/fail-at")" ] || exit 1 # like a request that fails after the first page
+[ "${n}" -ne "$(cat "${HUB}/fail-at")" ] || { echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; } # like a request that fails after the first page
 STUB
     chmod +x "${STUB_GH_DIR}/bin/gh"
     echo 0 > "${HUB}/fail-at"
@@ -1880,6 +1893,7 @@ STUB
         echo "${i}" > "${HUB}/fail-at"
         echo 0 > "${HUB}/count"
         unreadable "could not read"
+        assert_output_contains "gh: Bad Gateway (HTTP 502)"
         [ "$(cat "${HUB}/count")" -eq "${i}" ] || fail "it went on after call ${i} had failed"
     done
 }
@@ -2020,6 +2034,8 @@ merge_exits() {
     run --separate-stderr bash -c 'echo $$ > "${HUB}/pid"; exec bash "$@"' _ "${CLONE}/scripts/captain.sh" \
         merge 5 "${SHA}" --key "${KEY}" --review "Looks right." "$@"
     [ "${status}" -eq "${code}" ] || fail "expected exit ${code}, got ${status}" "${output}" "${stderr}"
+    says_not "hint:"
+    says_not "gh event listen"
 }
 says() { case "${stderr}" in *"$1"*) ;; *) fail "expected on stderr: $1" "${stderr}" ;; esac; }
 says_not() { case "${stderr}" in *"$1"*) fail "not expected on stderr: $1" "${stderr}" ;; esac; }
@@ -2242,6 +2258,30 @@ dismiss 700"
 merge -R acme/widgets --merge --match-head-commit ${SHA} --admin"
 }
 
+@test "gh's hints are left out of a reason, but nothing else is, and a reason is never empty" {
+    merge_project
+    task_pr
+    # The fake gh puts a hint before and after this. The indented line belongs to the error.
+    on merge 'printf "GraphQL: first line\n  second line\nhint: x\n  more\nlast line\n" >&2; exit 1'
+    merge_exits 2
+    says "PR #5 was not merged: GraphQL: first line
+  second line
+last line
+"
+    # Only hints: better those than no reason at all.
+    fresh_pr
+    printf 'hint: this is all\n' > "${HUB}/hint"
+    on merge 'exit 1'
+    run --separate-stderr merge
+    [ "${status}" -eq 2 ] || fail "${stderr}"
+    says "was not merged: hint: this is all"
+    fresh_pr
+    : > "${HUB}/hint"
+    on merge 'exit 1'
+    merge_exits 2
+    says "was not merged: gh gave no reason."
+}
+
 @test "an approval that doesn't count yet: a few more tries with the same commit, then it is withdrawn" {
     merge_project
     task_pr
@@ -2371,7 +2411,7 @@ dismiss 700"
     # Ctrl-C reaches gh as well. The others may only reach the script, or gh could finish first.
     for signal in INT:130 HUP:129 TERM:143; do
         for moment in review review-done merge; do
-            for dies in "exit 1" ":"; do
+            for dies in 'echo "gh: canceled" >&2; exit 1' ":"; do
                 fresh_pr
                 on "${moment}" "kill -${signal%:*} \"\$(cat \"\${HUB}/pid\")\"" "rm \"\${HUB}/on-${moment}\"" "${dies}"
                 if [ "${moment}${dies}" = "merge:" ]; then
@@ -2394,7 +2434,7 @@ dismiss 700"
 @test "an interrupted merge of an own PR reports what became of it" {
     merge_project
     own_pr
-    on merge 'kill -INT "$(cat "${HUB}/pid")"; exit 1'
+    on merge 'kill -INT "$(cat "${HUB}/pid")"; echo "gh: canceled" >&2; exit 1'
     merge_exits 130 --reviewer agy
     says "PR #5 was not merged: captain.sh was interrupted."
     says_not "withdrawn"
@@ -2404,7 +2444,7 @@ dismiss 700"
 @test "a second interruption, and a terminal that is gone, don't stop the withdrawal" {
     merge_project
     task_pr
-    on merge 'kill -HUP "$(cat "${HUB}/pid")"; exit 1'
+    on merge 'kill -HUP "$(cat "${HUB}/pid")"; echo "gh: canceled" >&2; exit 1'
     on dismiss 'kill -INT "$(cat "${HUB}/pid")"; kill -HUP "$(cat "${HUB}/pid")"'
     merge_exits 129
     assert_no_approval
@@ -2444,7 +2484,7 @@ dismiss 700"
     # The list can't be read, but the dismissal itself was confirmed.
     echo '[]' > "${HUB}/reviews.json"
     rm "${HUB}/on-dismiss"
-    on reviews 'exit 1'
+    on reviews 'echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1'
     merge_exits 2
     assert_no_approval
     # Already void, and the list can't be read to prove it.

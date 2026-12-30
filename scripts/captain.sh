@@ -156,8 +156,22 @@ utc() {
         "$((seconds / 3600))" "$((seconds % 3600 / 60))"
 }
 
+# without_hints: drop gh's hints to coding agents from stdin: a line that starts with "hint:", and the indented lines
+# after it. Every other line stays.
+without_hints() { awk '/^hint:/ { hint = 1; next } hint && /^[ \t]/ { next } { hint = 0; print }'; }
+
+# github <argument>...: run gh. Its stdout and stdin are the caller's. Its stderr counts only if it fails: then the
+# reason goes to stderr without the hints, which gh also writes after a success. So never read an answer with 2>&1.
 # Git Bash would rewrite arguments that look like paths, and a jq filter can.
-github() { MSYS_NO_PATHCONV=1 gh "$@"; }
+github() {
+    local says reason code=0
+    { says="$(MSYS_NO_PATHCONV=1 gh "$@" 2>&1 1>&3 3>&-)" || code=$?; } 3>&1
+    if [ "${code}" -ne 0 ] && [ -n "${says}" ]; then
+        reason="$(without_hints <<<"${says}")" || reason=""
+        printf '%s\n' "${reason:-${says}}" >&2 # a hint is better than no reason at all
+    fi
+    return "${code}"
+}
 
 # The container's paths have to arrive as they are, too. docker never gets this script's stdin: a call inside a
 # `while read` loop would take the rest of the loop's input, and one with an open pipe could wait forever. No
@@ -970,13 +984,13 @@ review_text() {
 }
 
 # post_review <APPROVE|COMMENT> <text>: leave a review of PR_SHA and set REVIEW_ID. Returns 1 with WHY if that isn't
-# confirmed; GitHub may have it all the same. The text goes through stdin, so no shell and no option of gh reads it.
+# confirmed; GitHub may have it all the same. gh's reason is on stderr by then. The text goes through stdin, so no shell and no option of gh reads it.
 post_review() {
     local answer state=APPROVED id
     [ "$1" = APPROVE ] || state=COMMENTED
     if ! answer="$(printf '%s' "$2" | github api --method POST "repos/${REPO}/pulls/${PR}/reviews" \
-        -f commit_id="${PR_SHA}" -f event="$1" -F body=@- --jq '"\(.id) \(.state) \(.commit_id)"' 2>&1)"; then
-        WHY="the review could not be posted: ${answer}"
+        -f commit_id="${PR_SHA}" -f event="$1" -F body=@- --jq '"\(.id) \(.state) \(.commit_id)"')"; then
+        WHY="the review could not be posted. The reason that gh gave is above."
         return 1
     fi
     id="${answer%% *}"
@@ -997,9 +1011,10 @@ merge_commit() {
     set -- pr merge "${PR}" -R "${REPO}" "--${PR_METHOD}" --match-head-commit "${PR_SHA}"
     [ "${PR_OWN}" != yes ] || set -- "$@" --admin
     MERGE_CALL=sent
-    while ! says="$(GH_PROMPT_DISABLED=1 github "$@" 2>&1 </dev/null)"; do
+    while ! says="$(GH_PROMPT_DISABLED=1 github "$@" 2>&1 >/dev/null </dev/null)"; do
         # gh's advice to use --auto or --admin is not for a Captain.
         WHY="$(sed -e '/^To have the pull request merged after /d' -e '/^To use administrator privileges /d' <<<"${says}")"
+        WHY="${WHY:-gh gave no reason.}"
         [ "${PR_OWN}" = no ] && [ "${try}" -lt 4 ] || return 1
         # GitHub can need a moment until the approval counts. In both cases nothing was merged.
         case "${says}" in
@@ -1044,7 +1059,7 @@ captain_approvals() {
 
 dismiss() {
     WITHDRAW_ERROR="$(github api --method PUT "repos/${REPO}/pulls/${PR}/reviews/$1/dismissals" --silent -f event=DISMISS \
-        -f message="Withdrawn by captain.sh, because the merge of this commit was not confirmed." 2>&1 </dev/null)"
+        -f message="Withdrawn by captain.sh, because the merge of this commit was not confirmed." 2>&1 >/dev/null </dev/null)"
 }
 
 # withdraw_approval: dismiss every valid approval by a Captain. Returns 1 if one may still be valid. A dismissal that
