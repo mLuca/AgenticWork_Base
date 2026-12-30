@@ -1,7 +1,7 @@
 ---
 id: "tpl-066"
 title: "Add captain.allowed to .agenticwork.json, valid only with the approval gate"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-065", "tpl-075"]
 touches:
