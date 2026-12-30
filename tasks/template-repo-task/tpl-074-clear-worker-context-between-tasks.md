@@ -1,7 +1,7 @@
 ---
 id: "tpl-074"
 title: "Give a Worker a fresh context before each new task"
-status: in-review
+status: completed
 priority: medium
 dependencies: []
 touches:
@@ -9,7 +9,8 @@ touches:
   - ".agents/skills/work-task/SKILL.md"
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "workflow", "docs"]
+tags: ["template-maintenance", "workflow", "docs", "approved"]
+completed_at: 2026-12-30
 ---
 
 # A Fresh Context for Each Worker Task
