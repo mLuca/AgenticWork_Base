@@ -1,7 +1,7 @@
 ---
 id: "tpl-077"
 title: "Run the bats files of just check-template in parallel"
-status: in-progress
+status: in-review
 priority: high
 dependencies: ["tpl-065"]
 touches:
