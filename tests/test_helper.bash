@@ -46,3 +46,15 @@ assert_output_lacks() {
         *) ;;
     esac
 }
+
+# teach_reader <agent-config.sh>: let this copy of the reader know the additional key pr.new_key, as a
+# later version on main would.
+teach_reader() {
+    sed -i 's/^\( *\){path: \["pr", "max_open"\],.*/&\n\1{path: ["pr", "new_key"], type: "boolean", default: false},/' "$1"
+    grep -q '"new_key"' "$1" || fail "the rules in $1 have changed: adapt teach_reader"
+}
+
+# way_out: the commands that the message in $output (or $1) offers after a refused config, to be run as they are.
+way_out() {
+    sed -n '/^==> Way out: /,$ { s/^    //p }' <<<"${1:-${output}}"
+}

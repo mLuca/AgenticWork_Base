@@ -528,6 +528,7 @@ cmd_check_approvals() {
 main() {
     [ "$#" -ge 1 ] || die "usage: task-workflow.sh <active|handoff|verdict|record-verdict|reopen|check-approvals> ..."
     local cmd="$1"
+    AGC_RETRY=(task-workflow.sh "$@")
     shift
     case "${cmd}" in
         active) cmd_active "$@" ;;

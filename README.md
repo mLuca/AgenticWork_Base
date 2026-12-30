@@ -175,6 +175,7 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
 * **Precedence:** a recipe argument (`just herdr-start agy claude`, `just pr-status <id> 20`, `just verify <id> 30`), then an environment variable (`WORKER_AGENT` and `REVIEWER_AGENT` only), then the file, then the default.
 * **A change takes effect once it is merged:** the recipes read the file from `main` as last synced, never from the working tree or a branch, so a branch can't change the rules it is checked against.
 * **Mistakes are errors:** an unknown key, a wrong type or a value out of range fails `just check` on the branch that adds it. If one reaches `main` anyway, the recipes stop and name the key.
+* **A new key needs the scripts that know it:** after a merge that adds one, a task branch or a main checkout from before it stops with `unknown key` and prints a way out, usually `just sync-main` and, on a branch, the command to run with the main checkout's copy of the scripts. `just sync-main` and `just pick` in the main checkout get past it by themselves. If the scripts are up to date, there is no such hint: then the key is a mistake.
 
 ---
 

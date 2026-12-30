@@ -116,3 +116,10 @@ STUB
 
 # stub_git_push_reject <text>: every following push fails with this output.
 stub_git_push_reject() { printf '%s\n' "$1" > "${STUB_GIT_REJECT}"; }
+
+# stub_git_fetch_setup: after stub_git_push_setup, let `git fetch` read the same bare repository, like a public origin.
+stub_git_fetch_setup() {
+    # shellcheck disable=SC2016 # for the stub
+    sed -i 's|^\[ "${!n:-}" = push \]|[ "${!n:-}" != fetch ] \|\| exec "${STUB_GIT_REAL}" -c "url.${STUB_GIT_BARE}.insteadOf=$("${STUB_GIT_REAL}" config --get remote.origin.url)" "$@"\n&|' "${STUB_GH_DIR}/bin/git"
+    grep -q '!= fetch' "${STUB_GH_DIR}/bin/git" || fail "the git stub has changed: adapt stub_git_fetch_setup"
+}

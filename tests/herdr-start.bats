@@ -275,6 +275,34 @@ skip_if_real_herdr_server() {
     assert_output_contains '"agents.worker": must be one of'
 }
 
+@test "agents: settings for newer scripts stop the start, and each way out starts it" {
+    unset WORKER_AGENT REVIEWER_AGENT
+    old="$(git -C proj rev-parse HEAD)"
+    teach_reader proj/scripts/agent-config.sh
+    project_config '{"pr": {"new_key": true}, "agents": {"worker": "codex", "reviewer": "agy"}}'
+    git -C proj update-ref refs/remotes/origin/main HEAD
+    git -C proj reset -q --hard "${old}"
+    run just --justfile proj/justfile herdr-start
+    [ "${status}" -ne 0 ]
+    assert_output_contains '"pr.new_key": unknown key'
+    [ "$(way_out)" = "cd ${PWD}/proj && just sync-main" ] || fail "${output}"
+    [ ! -f "${HERDR_STUB_DIR}/server-env" ] || fail "the server was started"
+    # On another branch in the main checkout: name the CLIs.
+    git -C proj switch -q -c human/work
+    run just --justfile proj/justfile herdr-start
+    [ "${status}" -ne 0 ]
+    command="$(way_out | head -n 1)"
+    [ "${command}" = "just herdr-start <worker> <reviewer>" ] || fail "${output}"
+    [ "$(way_out | tail -n 1)" = "just herdr-add-worker <worker>" ] || fail "${output}"
+    run just --justfile proj/justfile herdr-start claude agy
+    assert_panes claude agy
+    # After the sync the start reads the new settings.
+    git -C proj switch -q main
+    git -C proj merge -q --ff-only refs/remotes/origin/main
+    run just --justfile proj/justfile herdr-start
+    assert_panes codex agy
+}
+
 @test "agents: the config accepts exactly the CLIs that herdr-start can launch" {
     local launchable accepted name
     run start no-such-cli

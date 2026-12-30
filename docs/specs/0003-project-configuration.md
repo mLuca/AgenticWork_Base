@@ -87,6 +87,8 @@ A plain JSON file at the repository root, read with `jq`, which the image alread
 
 Agents edit tracked files on their branches, so a recipe never reads the policy from the working tree. **Every recipe reads the config from `main` as last synced:** `git show refs/remotes/origin/main:.agenticwork.json`, or local `main` where there's no remote-tracking ref (Tier 0 offline). The main checkout and every worktree therefore see the same values, and a change takes effect once its PR is merged.
 
+**After a merge that adds a key,** a checkout with an older reader refuses the file (§4.1), and the message names the cause and the way out. Only the fetch that syncs `main` gets past that, because nothing else brings the newer reader: it then takes `github.tier` from local `main`, unless the refused file still says `0`. In every unclear case it loads no token.
+
 **Two exceptions,** both run on purpose against a specific copy:
 * **The gate** validates the working tree's file (§4.1).
 * **`setup-github`** reads the working tree of the checkout the human runs it in. The human is the authority there, and during task 001 the file may not be on `main` yet. It prints the tier and merge gate it applies before changing anything. It runs on the host with only bash, git and gh (no `jq`, so stock Git Bash on Windows works), so it doesn't use the reader. It extracts the two values with `grep -oE` on `"tier"` and `"merge_gate"`: the schema makes both key names unique, and it exits 1 if either value isn't one the schema allows or a key matches more than once. If the file or a key is missing, it uses the built-in defaults (`2`, `human`). The gate has already checked that the file is valid JSON.

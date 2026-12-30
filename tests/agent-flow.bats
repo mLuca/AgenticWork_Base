@@ -840,6 +840,192 @@ upstream_config() {
     [[ "${stderr}" == *"no local 'main'"* ]] || fail "${stderr}"
 }
 
+# --- settings for a newer reader (tpl-075) ----------------------------------------
+
+# From here on the repository has its own scripts, as a project does, and the tests run those: own_scripts
+# puts them on main, here and on origin.
+own_scripts() {
+    command -v just >/dev/null || skip "just not installed"
+    mkdir -p "${SEED}/scripts"
+    cp "${REPO_ROOT}/justfile" "${SEED}/"
+    cp "${REPO_ROOT}"/scripts/{agent-*,task-workflow}.sh "${SEED}/scripts/"
+    land "scripts"
+    git pull -q --ff-only
+}
+
+# land <subject>: commit everything in the seed and put it on origin's main.
+land() {
+    git -C "${SEED}" add -A
+    git -C "${SEED}" commit -q -m "$1"
+    git -C "${SEED}" push -q origin main
+}
+
+# A merge that adds pr.new_key to the settings, together with the reader that knows it.
+land_new_key() {
+    teach_reader "${SEED}/scripts/agent-config.sh"
+    printf '%s\n' "${1:-{\"pr\": {\"new_key\": true\}\}}" > "${SEED}/.agenticwork.json"
+    land "new key"
+}
+
+# Something else, such as an editor, has already fetched it.
+fetched_elsewhere() { git fetch -q "${BARE}" +main:refs/remotes/origin/main; }
+
+@test "newer settings: sync-main works in a public and in a private repository after another program fetched them" {
+    own_scripts
+    printf 'GH_TOKEN=tok-good\n' > .env
+    old="$(git rev-parse main)"
+    land_new_key
+    for origin in public private; do
+        git reset -q --hard "${old}"
+        fetched_elsewhere
+        [ "${origin}" = public ] || private_origin
+        ! bash scripts/agent-config.sh get pr.max_open || fail "the old reader accepts the new key"
+        run just sync-main
+        [ "${status}" -eq 0 ] || fail "${origin}: exit ${status}" "${output}"
+        assert_main_synced
+        run just sync-main
+        [ "${status}" -eq 0 ] || fail "${origin}, again: exit ${status}" "${output}"
+    done
+    grep -q '^token=set' "${FETCH_LOG}"
+}
+
+@test "newer settings: sync-main in a private repository without a local main offers a way out that works" {
+    own_scripts
+    printf 'GH_TOKEN=tok-good\n' > .env
+    git switch -q -c task/x
+    git branch -q -D main
+    land_new_key
+    fetched_elsewhere
+    private_origin
+    run just sync-main
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains '"pr.new_key": unknown key'
+    ! grep '^token=set' "${FETCH_LOG}" || fail "git got the token"
+    command="$(way_out)"
+    [ "$(wc -l <<<"${command}")" -eq 1 ] || fail "${output}"
+    run bash -c "${command}"
+    [ "${status}" -eq 0 ] || fail "${command}: exit ${status}" "${output}"
+    assert_main_synced
+    [ "$(git symbolic-ref --short HEAD)" = task/x ]
+}
+
+@test "newer settings: pick goes on with the scripts that its sync brought, from any worktree and for any origin" {
+    own_scripts
+    old="$(git rev-parse main)"
+    git worktree add -q -b fix/other "${BATS_TEST_TMPDIR}/other tree" main
+    land_new_key
+    for case in public private-fetched linked-worktree; do
+        git reset -q --hard "${old}"
+        git update-ref refs/remotes/origin/main "${old}"
+        [ "${case}" != private-fetched ] || { fetched_elsewhere; with_token; stub_gh_respond "${PR_CALL}" "$(prs)"; }
+        [ "${case}" != linked-worktree ] || cd "${BATS_TEST_TMPDIR}/other tree" # still private
+        run --separate-stderr just pick
+        assert_pick t-1
+        assert_main_synced
+        [ "$(grep -c 'New scripts' <<<"${stderr}")" -eq 1 ] || fail "${case}:" "${stderr}"
+    done
+}
+
+@test "pick: restarts at most once, although the new scripts sync again and find newer ones again" {
+    own_scripts
+    # Every fetch finds another merge that changes the scripts.
+    REAL_GIT="$(command -v git)"
+    export REAL_GIT SEED
+    cat > "${STUB_GH_DIR}/bin/git" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in
+    *" fetch "*)
+        echo x >> "${SEED}/../fetches"
+        [ "$(wc -l < "${SEED}/../fetches")" -le 5 ] || { echo "endless restart" >&2; exit 1; }
+        echo "# $(wc -l < "${SEED}/../fetches")" >> "${SEED}/scripts/agent-gate.sh"
+        "${REAL_GIT}" -C "${SEED}" commit -qam "more scripts" && "${REAL_GIT}" -C "${SEED}" push -q origin main ;;
+esac
+exec "${REAL_GIT}" "$@"
+STUB
+    chmod +x "${STUB_GH_DIR}/bin/git"
+    hash -r
+    run --separate-stderr just pick
+    assert_pick t-1
+    [ "$(wc -l < "${SEED}/../fetches")" -eq 2 ] || fail "$(wc -l < "${SEED}/../fetches") syncs" "${stderr}"
+    [ "$(grep -c 'New scripts' <<<"${stderr}")" -eq 1 ] || fail "${stderr}"
+    # The next one starts afresh, and a sync that brings no scripts restarts nothing.
+    run --separate-stderr just pick
+    [ "$(wc -l < "${SEED}/../fetches")" -eq 4 ] || fail "${stderr}"
+    rm "${STUB_GH_DIR}/bin/git"
+    hash -r
+    git pull -q --ff-only
+    upstream v2
+    run --separate-stderr just pick
+    assert_pick t-1
+    [[ "${stderr}" != *"New scripts"* ]] || fail "${stderr}"
+}
+
+@test "newer settings: pick without main in the main checkout stops with a way out that works" {
+    own_scripts
+    git switch -q -c human/work
+    old="$(git rev-parse main)"
+    land_new_key
+    for main_in in nowhere "another tree"; do
+        [ "${main_in}" = nowhere ] || { git update-ref refs/heads/main "${old}"; git worktree add -q "${BATS_TEST_TMPDIR}/${main_in}" main; }
+        run --separate-stderr just pick
+        [ "${status}" -eq 1 ] || fail "${main_in}: exit ${status}" "${stderr}"
+        [ -z "${output}" ]
+        [[ "${stderr}" == *'"pr.new_key": unknown key'* ]] || fail "${stderr}"
+        command="$(way_out "${stderr}")"
+        run --separate-stderr bash -c "${command}"
+        assert_pick t-1
+        [ "$(git symbolic-ref --short HEAD)" = human/work ] || fail "the human's branch was switched"
+    done
+}
+
+@test "newer settings: a typo on main with up-to-date scripts gives only the reader's error" {
+    own_scripts
+    printf '{"pr": {"typo": 1}}\n' > "${SEED}/.agenticwork.json"
+    land "typo"
+    git pull -q --ff-only
+    run --separate-stderr just pick
+    [ "${status}" -eq 1 ]
+    [ "$(grep -v '^==> main is ' <<<"${stderr}" | head -n 1)" = 'ERROR: refs/remotes/origin/main:.agenticwork.json: "pr.typo": unknown key' ] || fail "${stderr}"
+    [[ "${stderr}" != *"Way out"* && "${stderr}" != *"Cause"* ]] || fail "${stderr}"
+}
+
+@test "newer settings: cleanup-merged stops in an outdated main checkout or worktree, and its way out works" {
+    own_scripts
+    cleanup_setup
+    old="$(git rev-parse main)"
+    for branch in task/one fix/two; do work "${branch}"; done
+    work fix/caller
+    github task/one MERGED:task/one
+    stub_gh_respond --once 'pr list *--head fix/two *' '[]' # merged only before the second cleanup
+    github fix/two MERGED:fix/two
+    github fix/caller OPEN:fix/caller
+    github_api
+    land_new_key
+    fetched_elsewhere
+    stub_git_fetch_setup
+    for from in . .worktrees/caller; do
+        git update-ref refs/heads/main "${old}"
+        git reset -q --hard
+        refs="$(git for-each-ref)"
+        run bash -c 'cd "$1" && just cleanup-merged' _ "${from}"
+        [ "${status}" -eq 1 ] || fail "${from}: exit ${status}" "${output}"
+        assert_output_contains '"pr.new_key": unknown key'
+        [ "$(git for-each-ref)" = "${refs}" ] || fail "${from}: a ref changed"
+        [ -d .worktrees/two ] || fail "${from}: a worktree was removed"
+        command="$(way_out)"
+        [ "${from}" != . ] || { [ "${command}" = "cd ${R} && just sync-main" ] || fail "${output}"; }
+        # In the main checkout it only syncs, and the same command has to work then.
+        [ "${from}" != . ] || command+=" && just cleanup-merged"
+        run bash -c 'cd "$1" && eval "$2"' _ "${from}" "${command}"
+        [ "${status}" -eq 0 ] || fail "${from}: ${command}: exit ${status}" "${output}"
+        assert_main_synced
+        merged=task/one
+        [ "${from}" = . ] || merged=fix/two
+        assert_gone "${merged}"
+        assert_kept fix/caller
+    done
+}
+
 # --- recipes ---------------------------------------------------------------------
 
 # --- cleanup-merged --------------------------------------------------------------

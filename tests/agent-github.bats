@@ -905,6 +905,150 @@ CASES
     [ ! -s "${STUB_GIT_LOG}" ]
 }
 
+# --- the fetch of a sync when main has settings for a newer reader (tpl-075) --------
+
+# newer_main <json>: origin/main gets this config and a reader that knows pr.new_key. Local main and the
+# checkout keep theirs, as before a sync. Call it on main, after fetch_setup.
+newer_main() {
+    git switch -q --detach
+    mkdir -p scripts
+    cp "${REPO_ROOT}/scripts/agent-config.sh" scripts/
+    teach_reader scripts/agent-config.sh
+    printf '%s\n' "$1" > .agenticwork.json
+    commit_all "newer"
+    git push -q --force "${BARE}" HEAD:refs/heads/main
+    git update-ref refs/remotes/origin/main HEAD
+    git switch -q main
+}
+
+# assert_no_token_used: neither gh nor any git process got one since watch_git, although git did run.
+assert_no_token_used() {
+    [ ! -s "${STUB_GH_LOG}" ] || fail "$1: gh was called:" "$(cat "${STUB_GH_LOG}")"
+    grep -q ' fetch ' "${GIT_ENV_LOG}" || fail "$1: nothing was fetched"
+    ! grep '^token=set' "${GIT_ENV_LOG}" || fail "$1: git got the token"
+}
+
+@test "sync fetch: tier 0 on origin/main loads no token, whatever local main says or lacks, also next to an unknown key" {
+    main_config '{"github": {"tier": 2}}'
+    fetch_setup
+    printf 'GH_TOKEN=tok-good\n' > .env
+    watch_git
+    export GH_TOKEN=tok-good GITHUB_TOKEN=tok-good
+    for local_main in there missing; do
+        for config in '{"github": {"tier": 0}}' '{"github": {"tier": 0}, "pr": {"new_key": true}}' \
+            '{"github": {"tier": 0, "new_key": 1}}' '{"pr": {"new_key": true, "max_open": 99}, "github": {"tier": 0.0}}'; do
+            newer_main "${config}"
+            [ "${local_main}" = there ] || { git switch -q --detach; git branch -q -m main parked; }
+            : > "${GIT_ENV_LOG}"
+            run agh "agh_set_host_fallback x 'host command'; agh_fetch origin"
+            [ "${status}" -eq 3 ] || fail "${local_main}, ${config}: exit ${status}" "${output}"
+            assert_output_contains "declares tier 0"
+            assert_output_contains "    host command"
+            assert_no_token_used "${local_main}, ${config}"
+            [ "${local_main}" = there ] || { git branch -q -m parked main; git switch -q main; }
+        done
+    done
+}
+
+@test "sync fetch: no token in any unclear case, which stays an error" {
+    main_config '{"github": {"tier": 2}}'
+    fetch_setup
+    printf 'GH_TOKEN=tok-good\n' > .env
+    watch_git
+    new='"pr": {"new_key": true}'
+    # A tier that can't be read may be a newer way to say 0.
+    for config in "{${new}, \"github\": {\"tier\": \"none\"}}" "{${new}, \"github\": {\"tier\": \"0\"}}" \
+        "{${new}, \"github\": {\"tier\": null}}" "{${new}, \"github\": {\"tier\": 3}}" "{${new}, \"github\": {\"tier\": 0.5}}" \
+        "{${new}, \"github\": {\"tier\": false}}" "{${new}, \"github\": \"off\"}" "{${new}, \"github\": null}" "{${new}, \"github\": [0]}" \
+        '{"github": {"tier": 2}, // new' '{"github": {"tier": 2}} {"github": {"tier": 0}}' '[]' ''; do
+        newer_main "${config}"
+        : > "${GIT_ENV_LOG}"
+        run agh "agh_set_host_fallback x 'host command'; agh_fetch origin"
+        [ "${status}" -eq 1 ] || fail "${config}: exit ${status}" "${output}"
+        assert_output_contains "ERROR: refs/remotes/origin/main:.agenticwork.json"
+        assert_no_token_used "${config}"
+    done
+    # A missing local main never means the default tier.
+    newer_main "{${new}, \"github\": {\"tier\": 2}}"
+    git switch -q --detach
+    git branch -q -m main parked
+    : > "${GIT_ENV_LOG}"
+    run agh 'agh_fetch origin'
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains '"pr.new_key": unknown key'
+    assert_no_token_used "no local main"
+}
+
+@test "sync fetch: local main at tier 0 or with settings that are invalid themselves loads no token" {
+    fetch_setup
+    printf 'GH_TOKEN=tok-good\n' > .env
+    watch_git
+    while IFS='|' read -r want config; do
+        main_config "${config}"
+        newer_main '{"pr": {"new_key": true}, "github": {"tier": 2}}'
+        : > "${GIT_ENV_LOG}"
+        run agh 'agh_fetch origin'
+        [ "${status}" -eq "${want}" ] || fail "${config}: exit ${status}" "${output}"
+        assert_no_token_used "${config}"
+    done <<'CASES'
+3|{"github": {"tier": 0}}
+1|{"github": {"tier": 2}, "pr": {"typo": 1}}
+1|{"github": {"tier": 9}}
+CASES
+}
+
+@test "sync fetch: an unknown key loads no token while the reader on origin/main is this one, or there is none" {
+    main_config '{"github": {"tier": 2}}'
+    fetch_setup
+    printf 'GH_TOKEN=tok-good\n' > .env
+    watch_git
+    for reader in same none; do
+        git switch -q --detach main
+        rm -rf scripts
+        if [ "${reader}" = same ]; then mkdir scripts; cp "${REPO_ROOT}/scripts/agent-config.sh" scripts/; fi
+        printf '{"pr": {"typo": 1}}\n' > .agenticwork.json
+        commit_all "typo"
+        git update-ref refs/remotes/origin/main HEAD
+        git switch -q main
+        : > "${GIT_ENV_LOG}"
+        run agh 'agh_fetch origin'
+        [ "${status}" -eq 1 ] || fail "${reader}: exit ${status}" "${output}"
+        [ "${output}" = 'ERROR: refs/remotes/origin/main:.agenticwork.json: "pr.typo": unknown key' ] || fail "${reader}:" "${output}"
+        assert_no_token_used "${reader}"
+    done
+}
+
+@test "sync fetch: with a newer reader on origin/main the tier of local main allows the token, for this fetch only" {
+    fetch_setup
+    printf 'GH_TOKEN=tok-good\n' > .env
+    stub_gh_respond '*' '[]'
+    for config in '{}' '{"github": {"tier": 1}}' '{"github": {"tier": 2}}'; do
+        main_config "${config}"
+        git commit -q --allow-empty -m "same config" # main_config has nothing to commit the second time
+        newer_main '{"pr": {"new_key": true}}'
+        : > "${STUB_GH_LOG}"
+        run agh 'agh_fetch origin; echo "fetched token=${_AGH_TOKEN:-none}"; agh_gh pr list || echo "read=$?"
+            agh_load_token || echo "load=$? token=${_AGH_TOKEN:-none}"; agh_gh pr create || echo "write=$?"'
+        [ "${status}" -eq 0 ] || fail "${config}: exit ${status}" "${output}"
+        for want in "fetched token=none" "read=1" "load=1 token=none" "write=1"; do assert_output_contains "${want}"; done
+        ! grep -v 'auth git-credential' "${STUB_GH_LOG}" || fail "${config}: gh was called with these settings"
+    done
+}
+
+@test "sync fetch: a token is dropped after the fetch, because the settings may have changed with it" {
+    main_config '{"github": {"tier": 2}}'
+    fetch_setup
+    printf 'GH_TOKEN=tok-good\n' > .env
+    git switch -q --detach
+    main_config '{"github": {"tier": 0}}'
+    git push -q "${BARE}" HEAD:refs/heads/main
+    git switch -q main
+    stub_gh_respond '*' '[]'
+    run agh 'agh_fetch origin; agh_gh pr list || echo "read=$?"'
+    assert_output_contains "read=3"
+    ! grep 'pr list' "${STUB_GH_LOG}" || fail "read with a token that main has just forbidden"
+}
+
 # --- helpers for PR recipes -------------------------------------------------------
 
 @test "sh_quote: a quoted value survives a shell unchanged, with quotes, spaces, newlines or empty" {

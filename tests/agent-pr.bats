@@ -246,3 +246,93 @@ host_commands() { sed -n '/^Run on the host/,$p' <<<"${stderr}"; }
         assert_output_contains "usage"
     done
 }
+
+# --- a branch from before a merge that added a setting (tpl-075) ------------------
+
+# main gets the scripts, then a merge adds pr.new_key with a reader that knows it. The task branch, in its
+# own worktree $WT, is older; the main checkout is not synced yet, but origin/main is known.
+older_branch() {
+    mkdir -p scripts
+    cp "${REPO_ROOT}"/scripts/agent-*.sh scripts/
+    commit_all "scripts"
+    completed_task
+    git switch -q main
+    old="$(git rev-parse main)"
+    teach_reader scripts/agent-config.sh
+    main_config '{"pr": {"new_key": true, "ci_timeout_minutes": 7}}'
+    "${STUB_GIT_REAL}" push -q "${BARE}" main
+    git reset -q --hard "${old}"
+    WT="${BATS_TEST_TMPDIR}/work tree"
+    git worktree add -q "${WT}" "${BRANCH}"
+    printf 'GH_TOKEN=tok-pr\n' > .env
+    # The stub stands in for `just` and its gate; the way out calls the real sync.
+    sed -i '2a [ "$1" != sync-main ] || exec bash scripts/agent-flow.sh sync-main' "${STUB_GH_DIR}/bin/just"
+    stub_git_fetch_setup
+    cd "${WT}" || return 1
+}
+
+# assert_way_out <text>: the last run stopped with the reader's error, changed nothing, and offers the main
+# checkout's copy of the scripts, called with <text>.
+assert_way_out() {
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}" "${stderr}"
+    [ -z "${output}" ] || fail "${output}"
+    [[ "${stderr}" == *'"pr.new_key": unknown key'* ]] || fail "${stderr}"
+    [ "$(way_out "${stderr}")" = "(cd ${R} && just sync-main)"$'\n'"bash ${R}/scripts/agent-pr.sh $1" ] || fail "${stderr}"
+    [ ! -s "${STUB_GH_LOG}" ] || fail "called gh:" "$(cat "${STUB_GH_LOG}")"
+    [ ! -s "${STUB_GIT_LOG}" ] || fail "pushed"
+    [ "$(git rev-parse HEAD)" = "${head}" ]
+    [ -z "$(git status --porcelain)" ]
+}
+
+@test "older branch: pr-status names the newer scripts on main, and its way out watches the PR" {
+    older_branch
+    head="$(git rev-parse HEAD)"
+    run --separate-stderr bash scripts/agent-pr.sh pr-status t-1 ''
+    assert_way_out "pr-status t-1 ''"
+    export AGENT_PR_POLL_SECONDS=0
+    published_responses
+    polls "$(view "${REQ}=SUCCESS")"
+    run --separate-stderr bash -c "$(way_out "${stderr}")"
+    assert_result 0 "[CI:GREEN] task=t-1"
+    [[ "${stderr}" == *"for up to 7 minutes"* ]] || fail "${stderr}"
+}
+
+@test "older branch: publish names the newer scripts on main, and its way out opens the PR" {
+    older_branch
+    head="$(git rev-parse HEAD)"
+    run --separate-stderr bash scripts/agent-pr.sh publish t-1
+    assert_way_out "publish t-1"
+    [ ! -s "${GATE_LOG}" ]
+    github_ready
+    run --separate-stderr bash -c "$(way_out "${stderr}")"
+    assert_result 0 "[PR:OPENED] task=t-1"
+    [ "$(pushed "${BRANCH}")" = "${head}" ]
+}
+
+@test "older branch: when main is checked out nowhere, the way out copies the scripts of main" {
+    older_branch
+    git -C "${R}" switch -q -c human/work
+    head="$(git rev-parse HEAD)"
+    run --separate-stderr bash scripts/agent-pr.sh pr-status t-1
+    [ "${status}" -eq 1 ] || fail "${stderr}"
+    export AGENT_PR_POLL_SECONDS=0
+    published_responses
+    polls "$(view "${REQ}=SUCCESS")"
+    run --separate-stderr bash -c "$(way_out "${stderr}")"
+    assert_result 0 "[CI:GREEN] task=t-1"
+    [ "$(git -C "${R}" symbolic-ref --short HEAD)" = human/work ]
+}
+
+@test "older branch: a local main at the old settings never lets publish, pr-status or close-superseded go on" {
+    older_branch
+    [ "$(git -C "${R}" rev-parse main)" = "${old}" ]
+    github_ready
+    for args in "publish t-1" "pr-status t-1 5" "close-superseded t-1 12"; do
+        # shellcheck disable=SC2086 # split on purpose
+        run bash scripts/agent-pr.sh ${args}
+        [ "${status}" -eq 1 ] || fail "${args}: exit ${status}" "${output}"
+        assert_output_contains '"pr.new_key": unknown key'
+        assert_nothing_published
+        [ ! -s "${STUB_GH_LOG}" ] || fail "${args}: called gh:" "$(cat "${STUB_GH_LOG}")"
+    done
+}

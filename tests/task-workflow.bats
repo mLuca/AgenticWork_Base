@@ -996,6 +996,39 @@ declare_config() {
     [ ! -s "${STUB_GH_LOG}" ]
 }
 
+@test "reopen: on a branch older than a setting on main nothing changes, and the way out reopens the task" {
+    mkdir scripts
+    cp "${REPO_ROOT}"/scripts/{agent-*,task-workflow}.sh scripts/
+    commit_all "scripts"
+    published 1
+    github false
+    git switch -q main
+    old="$(git rev-parse main)"
+    teach_reader scripts/agent-config.sh
+    printf '{"pr": {"new_key": true}}\n' > .agenticwork.json
+    commit_all "new key"
+    git update-ref refs/remotes/origin/main HEAD
+    # Only the main checkout can sync here; the way out has to do it.
+    new="$(git rev-parse HEAD)"
+    git reset -q --hard "${old}"
+    printf '#!/usr/bin/env bash\n[ "$1" = sync-main ] && git merge -q --ff-only %s\n' "${new}" > "${STUBS}/just"
+    git worktree add -q "${BATS_TEST_TMPDIR}/wt" task/t-1-one
+    cd "${BATS_TEST_TMPDIR}/wt"
+
+    run --separate-stderr bash scripts/task-workflow.sh reopen t-1 "it's red: https://x/y?z"
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${stderr}"
+    [[ "${stderr}" == *'"pr.new_key": unknown key'* ]] || fail "${stderr}"
+    [ "$(git rev-parse HEAD)" = "${HEAD0}" ]
+    [ -z "$(git status --porcelain)" ]
+    [ ! -s "${STUB_GH_LOG}" ]
+
+    run --separate-stderr bash -c "$(way_out "${stderr}")"
+    [ "${status}" -eq 0 ] || fail "exit ${status}" "${stderr}"
+    [ "${output}" = "[TASK:REOPENED] task=t-1 next_round=2" ] || fail "${output}"
+    [ "$(git rev-parse HEAD~1)" = "${HEAD0}" ]
+    grep -qF "reopened after Round 1/3: it's red: https://x/y?z" "${WL1}" || fail "$(cat "${WL1}")"
+}
+
 @test "reopen: a GitHub error after the commit is reported with what is left to do" {
     published 1
     stub_gh_respond --rc 1 --stderr "HTTP 502" 'pr list *'
