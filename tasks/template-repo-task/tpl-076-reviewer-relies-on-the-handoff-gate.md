@@ -35,8 +35,8 @@ verify:
 `just handoff` runs the gate and refuses if it fails, so the Worker's run is enforced already. The Reviewer then runs the same gate on the same code, and often once more through `just verify`, because most `verify:` blocks list the gate as well. After the approval, `just publish` runs it again, although only the task's state has changed.
 
 In scope:
-* **`just handoff`** states in the envelope which commit passed which gate, for example `gate=check-template passed at <sha>`, instead of asking the Reviewer to verify it. The worklog entry stays the record. Both name the full commit SHA. For `just publish` it also records the commit and the gate in the worktree's git directory (`git rev-parse --git-path`), after a pass and never otherwise.
-* **`just publish <id>`** skips the gate if that record names the same gate and a commit from which HEAD differs only in this task's own file and its worklog. It then runs `just validate-tasks` and says which commit passed. In every other case it runs the gate as today and records the pass, so repeating a `publish` that failed later doesn't repeat the gate: no record, a merge of `main`, a changed file, another gate.
+* **`just handoff`** states in the envelope which commit passed which gate, for example `gate=check-template passed at <sha>`, instead of asking the Reviewer to verify it. The worklog entry stays the record. Both name the full commit SHA. For `just publish` it also records the commit and the gate in the worktree's git directory (`git rev-parse --git-path`), after a pass and never otherwise. Every recipe that runs the gate deletes an existing record first, and so does `just reopen`, so an old pass can't outlive a failed run or a red CI.
+* **`just publish <id>`** skips the gate if that record names the same gate and an ancestor of HEAD, with no merge commit in between, from which HEAD differs only in this task's own file and its worklog. Without an ID (`plan/*`, `fix/*`) the record must name HEAD itself. It then runs `just validate-tasks` and says which commit passed. In every other case it runs the gate as today and records the pass, so repeating a `publish` that failed later doesn't repeat the gate: no record, a merge of `main`, a changed file, another gate.
 * **`review-task`:** the Reviewer doesn't repeat the gate. It checks that the worklog has the entry of this round, and that nothing outside `tasks/` changed between the commit that passed and the one under review. Running single tests to check a finding is always fine. It runs the gate itself in its clone only if:
   * one of the two checks fails, or it has a concrete doubt;
   * the project's CI doesn't run the gate as a required check, or `github.tier` is below 2 or there is no token. Then `just publish` stops before its own gate, and no other independent run is left.
@@ -56,8 +56,8 @@ Out of scope:
 
 * [ ] The envelope names the gate and the commit that passed. A test compares that commit with the one the gate ran on.
 * [ ] No handoff envelope is printed when the gate fails (existing behavior, covered by a test).
-* [ ] After a clean review, `just publish <id>` runs `validate-tasks` but not the gate. One test each shows that it runs the gate without a record, after a failed gate, after a change to a file outside `tasks/`, to another task, after a merge of `main`, and for `plan/*` and `fix/*` branches.
-* [ ] A second `just publish` of the same commit, after a failed push or PR call, doesn't repeat the gate.
+* [ ] After a clean review, `just publish <id>` runs `validate-tasks` but not the gate. One test each shows that it runs the gate without a record, after a failed gate that followed a pass on the same commit, after `just reopen`, after a change to a file outside `tasks/`, to another task, after a merge of `main` (an empty one as well), and for the first `publish` of `plan/*` and `fix/*` branches.
+* [ ] A second `just publish` of the same commit, after a failed push or PR call, doesn't repeat the gate, on every kind of branch.
 * [ ] `review-task` names both checks and every case in which the Reviewer runs the gate itself.
 * [ ] No `verify:` block of a pending `tpl-*` task lists the gate, and `plan-tasks` says why.
 * [ ] `just check-template` passes.
