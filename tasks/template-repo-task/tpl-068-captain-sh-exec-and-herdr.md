@@ -1,16 +1,17 @@
 ---
 id: "tpl-068"
 title: "captain.sh exec and herdr: run recipes and Herdr commands in the project's dev container"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-067"]
 touches:
   - "scripts/captain.sh"
   - "tests/captain.bats"
-tags: ["template-maintenance", "host-modes"]
+tags: ["template-maintenance", "host-modes", "approved"]
 verify:
   - type: bash
     run: "bats tests/captain.bats"
+completed_at: 2026-12-30
 ---
 
 # Reaching the Container
