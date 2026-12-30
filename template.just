@@ -159,10 +159,10 @@ check-docs-drift:
     [ "${status}" -eq 0 ] && echo "==> ADR index, statuses and the README range match docs/adr/ (newest: ADR-${newest}), and the settings table matches ${reader}."
     exit "${status}"
 
+# TEST_JOBS sets how many files run at a time (default: the number of cores, at most 8).
 # Run the bats suite for the template's scripts and guardrails (tests/ is removed by init-project)
 test-template:
-    @command -v bats >/dev/null 2>&1 || { echo "ERROR: bats not found in PATH (run inside devcontainer)." >&2; exit 1; }
-    bats tests/
+    @bash ./scripts/template/test-template.sh tests
 
 # Lint both Dockerfiles with hadolint
 hadolint:
