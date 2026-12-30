@@ -7,8 +7,11 @@ dependencies: ["tpl-065"]
 touches:
   - "scripts/task-workflow.sh"
   - "scripts/agent-pr.sh"
+  - "scripts/agent-gate.sh"
+  - "justfile"
   - "tests/task-workflow.bats"
-  - "tests/agent-pr.bats"
+  - "tests/agent-pr-gate.bats"
+  - "tests/agent-pr-helper.bash"
   - ".agents/skills/review-task/SKILL.md"
   - ".agents/skills/work-task/SKILL.md"
   - ".agents/skills/plan-tasks/SKILL.md"

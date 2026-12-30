@@ -9,7 +9,7 @@ description: >-
 
 # Independent Code Review (Reviewer Role)
 
-Use this skill when reviewing a completed task branch handed off by a Worker agent. Operate with **fresh, skeptical eyes**—never assume the Worker's summary is accurate without checking the actual diff and running verification yourself.
+Use this skill when reviewing a completed task branch handed off by a Worker agent. Operate with **fresh, skeptical eyes**—never assume the Worker's summary is accurate without checking the actual diff. The one thing you rely on is the gate run of `just handoff`, which a recipe enforces (step 1).
 
 Your context may be new: the Worker usually sends `/clear` before round 1. Everything you need is in the `[HANDOFF:REVIEW]` message, the task file and the worklog, which also holds the verdicts of earlier rounds. Don't rely on what you remember of other tasks.
 
@@ -49,7 +49,23 @@ git diff origin/main...HEAD
 git log --oneline origin/main..HEAD
 ```
 * Read the linked spec in `docs/specs/` (or referenced ADR for standalone chores), `docs/architecture.md`, and relevant ADRs in `docs/adr/` from the clone at the reviewed commit.
-* Independently run the gate (`just check`, or `just check-template` in `AgenticWork_Base`) and `just verify <id>` if defined inside `$REVIEW_CLONE` to confirm fresh passing output. If the toolchain needs installed dependencies, install them in the clone first.
+
+**Don't repeat the gate.** `just handoff` ran it, refuses to hand off if it fails, and names the commit that passed: `gate=<recipe> passed at <gate sha>`. CI runs it again in a clean clone before every merge. Check two things instead:
+1. The worklog has this round's entry, `Worker (Round <N>/3): ... passed (exit 0) at <gate sha>`, with the same commit as the envelope.
+2. Nothing outside `tasks/` changed since: `git merge-base --is-ancestor <gate sha> HEAD && git diff --exit-code <gate sha> HEAD -- . ':(exclude)tasks'` exits 0 and prints nothing.
+
+Run the gate (`just check`, or `just check-template` in `AgenticWork_Base`) yourself in `$REVIEW_CLONE` only if:
+* one of the two checks fails, or you have a concrete doubt about the run;
+* the project's CI doesn't run the gate as a required check on `main` (`.github/workflows/`, `.github/rulesets/`; in `AgenticWork_Base` it does, split over the required jobs of `ci.yml` and `template-ci.yml`);
+* `github.tier` is below 2 or there is no token. The envelope then asks you to repeat the gate: `just publish` stops before its own, so no other independent run is left before the push;
+* no `just handoff` ran for this branch, and the message names no commit that passed (a Fast Lane `fix/*` branch), or the PR was written by a Captain on the host (spec 0004).
+
+What you do run, in the clone (install dependencies there first if the toolchain needs them):
+* Single tests, whenever they help to check a finding.
+* Test files that CI skips, if the change touches what they cover. In `AgenticWork_Base` these are the tests that need the container: the real Herdr (`tests/herdr-start.bats`), Codex' guards (`tests/render-guards.bats`) and the git identity (`tests/git-identity.bats`).
+* The task's `verify:` commands that the gate doesn't cover. `just verify <id>` runs all of them, so use it only if none repeats the gate.
+
+A file that is missing from the commit, because it is ignored or exists only in the Worker's tree, no longer shows up here, but in CI. If the diff refers to a file you can't find in the clone, that is a finding.
 
 **Rounds that start after publication:** red CI, a merge conflict, or changes the human requested on the PR come back to you as a normal `[HANDOFF:REVIEW]` for the next round, because the Worker took the task back with `just reopen`. The worklog entry `reopened after Round N/3: <reason>` says why. Check that the reason is really resolved, and review everything that changed since the round you approved, including a merge of `main`. These rounds count toward the limit of 3.
 

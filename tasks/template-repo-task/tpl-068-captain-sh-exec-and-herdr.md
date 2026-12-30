@@ -10,8 +10,6 @@ touches:
 tags: ["template-maintenance", "host-modes"]
 verify:
   - type: bash
-    run: "just check-template"
-  - type: bash
     run: "bats tests/captain.bats"
 ---
 

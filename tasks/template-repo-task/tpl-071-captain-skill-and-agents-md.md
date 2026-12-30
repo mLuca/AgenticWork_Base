@@ -13,8 +13,6 @@ touches:
 tags: ["template-maintenance", "host-modes", "docs"]
 verify:
   - type: bash
-    run: "just check-template"
-  - type: bash
     run: "test -f .agents/skills/captain/SKILL.md && grep -q 'Buddy' AGENTS.md && grep -q 'captain.sh merge' AGENTS.md"
 ---
 
