@@ -217,8 +217,8 @@ agc_get() {
 # agc_sync_tier: print github.tier for the fetch that syncs main, and for nothing else. That fetch also has
 # to work when origin/main, fetched by something else, has settings that only its own newer reader knows:
 # otherwise nothing gets that reader here. Then the tier of local main counts, unless the refused settings
-# still say 0. Every unclear case is an error, so that no token is loaded: a tier that can't be read, no
-# local main, or refused settings there as well.
+# still say 0. Every unclear case is an error, so that no token is loaded: a tier that can't be read,
+# another version of the format, no local main, or refused settings there as well.
 agc_sync_tier() {
     local ref config refused said="" old=refs/heads/main
     _agc_ready || return 1
@@ -232,7 +232,8 @@ agc_sync_tier() {
         said="$(jq -rs '
             def field($key): if type != "object" then error("unclear") else has($key) end;
             if length != 1 then error("unclear") else .[0] end
-            | if field("github") | not then "nothing"
+            | if field("version") and .version != 1 then error("unclear") # another format can say it elsewhere
+              elif field("github") | not then "nothing"
               elif .github | field("tier") | not then "nothing"
               else .github.tier | if . == 0 then "0" elif . == 1 or . == 2 then "more" else error("unclear") end end
             ' <<<"${config}" 2>/dev/null)" || said=""

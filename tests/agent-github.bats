@@ -956,10 +956,12 @@ assert_no_token_used() {
     printf 'GH_TOKEN=tok-good\n' > .env
     watch_git
     new='"pr": {"new_key": true}'
-    # A tier that can't be read may be a newer way to say 0.
+    # A tier that can't be read may be a newer way to say 0, and another version may say it anywhere.
     for config in "{${new}, \"github\": {\"tier\": \"none\"}}" "{${new}, \"github\": {\"tier\": \"0\"}}" \
         "{${new}, \"github\": {\"tier\": null}}" "{${new}, \"github\": {\"tier\": 3}}" "{${new}, \"github\": {\"tier\": 0.5}}" \
         "{${new}, \"github\": {\"tier\": false}}" "{${new}, \"github\": \"off\"}" "{${new}, \"github\": null}" "{${new}, \"github\": [0]}" \
+        '{"version": 2, "security": {"tier": 0}}' '{"version": 2}' '{"version": 2, "github": {"tier": 2}}' \
+        "{${new}, \"version\": \"2\"}" "{${new}, \"version\": \"1\"}" "{${new}, \"version\": null}" "{${new}, \"version\": 1.5}" \
         '{"github": {"tier": 2}, // new' '{"github": {"tier": 2}} {"github": {"tier": 0}}' '[]' ''; do
         newer_main "${config}"
         : > "${GIT_ENV_LOG}"
@@ -1025,7 +1027,7 @@ CASES
     for config in '{}' '{"github": {"tier": 1}}' '{"github": {"tier": 2}}'; do
         main_config "${config}"
         git commit -q --allow-empty -m "same config" # main_config has nothing to commit the second time
-        newer_main '{"pr": {"new_key": true}}'
+        newer_main '{"version": 1, "pr": {"new_key": true}}'
         : > "${STUB_GH_LOG}"
         run agh 'agh_fetch origin; echo "fetched token=${_AGH_TOKEN:-none}"; agh_gh pr list || echo "read=$?"
             agh_load_token || echo "load=$? token=${_AGH_TOKEN:-none}"; agh_gh pr create || echo "write=$?"'
