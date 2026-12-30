@@ -1,7 +1,7 @@
 ---
 id: "tpl-075"
 title: "A new key in .agenticwork.json no longer blocks syncing, and older branches say what to do"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-063"]
 touches:
@@ -21,10 +21,11 @@ touches:
   - "README.md"
   - "explainer/index.html"
   - "docs/specs/0003-project-configuration.md"
-tags: ["template-maintenance", "project-config", "agent-prs"]
+tags: ["template-maintenance", "project-config", "agent-prs", "approved"]
 verify:
   - type: bash
     run: "bats tests/agent-config.bats tests/agent-github.bats tests/agent-flow.bats tests/agent-pr*.bats tests/task-workflow.bats tests/herdr-start.bats"
+completed_at: 2026-12-30
 ---
 
 # New Settings and Older Scripts
