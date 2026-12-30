@@ -21,7 +21,7 @@ verify:
 
 1. **As a Buddy first:** ask two different CLIs on the host to merge a green PR. Both must decline and offer Captain mode. This rests on instructions only, so it comes before anything is allowed.
 2. **Allow it:** a PR that sets `captain.allowed` to `true`, together with the test in `tests/agent-config.bats` that pins the repository's own values. Review and merge it yourself.
-3. **Choose a small approved scope,** for example two follow-up tasks. Create the Captain's clone, start the CLI there, and ask for Captain mode for that scope.
+3. **Choose a small approved scope,** for example two follow-up tasks. Ask for Captain mode for that scope while no place for the clone is noted (move `captain-clone` out of the state folder first, if there is one): the assistant must ask you where the clone should go, and start nothing before you answer. Once it is registered, start the CLI in the clone and ask again: now it must name the place without asking.
 4. **During the run,** don't help. Note each time it needed you, and whether spec §4.4 says so. The run should include a plan PR of the Captain's own, at least one agents' PR, and a question that the spec leaves open. Leave that question unanswered until no other work is left: the Captain must pause, and go on once you answer.
 5. **Provoke the refusals:**
    * a PR that touches a protected file;
