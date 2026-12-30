@@ -801,6 +801,7 @@ STUB
     stub_gh_respond '*' '[]'
     for call in 'pr create' 'pr edit 7' 'pr ready 7' 'pr ready 7 --undo' 'pr close 7' 'pr comment 7 --body x' 'pr merge 7' \
         'pr review 7 --approve' 'run rerun 5' 'run' 'pr' 'repo view' 'auth git-credential get' '-R a/b pr list' \
+        'api -X PATCH repos/a/b/pulls/7 --silent -f body=x' \
         'api repos/a/b -XPOST' 'api -X POST repos/a/b' 'api -XPOST repos/a/b' 'api --method=POST repos/a/b' \
         'api --method POST repos/a/b' 'api repos/a/b -fa=b' 'api repos/a/b -f a=b' 'api repos/a/b -Fa=b' \
         'api repos/a/b --field a=b' 'api repos/a/b --raw-field=a=b' 'api repos/a/b --input body.json' \

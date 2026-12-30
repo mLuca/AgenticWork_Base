@@ -179,7 +179,9 @@ create_or_refresh_pr() {
     url="${url#* }" # without the draft state
     if [ -n "${url}" ]; then
         info "Reusing ${url} and refreshing its body."
-        agh_gh pr edit "${url}" -R "${repo}" --body "${body}" >&2 || return
+        # Not `gh pr edit`: it also asks for the organization of requested team reviewers, which a classic
+        # token may read only with read:org. -f passes the body literally; -F would interpret a leading @.
+        agh_gh api -X PATCH "repos/${repo}/pulls/${url##*/}" --silent -f "body=${body}" >&2 || return
     else
         url="$(agh_gh pr create -R "${repo}" --draft --base main --head "${BRANCH}" --title "${title}" --body "${body}")" || return
         url="$(grep -oE 'https://[^[:space:]]+/pull/[0-9]+' <<<"${url}" | tail -n 1)" || die "gh pr create printed no PR URL."
