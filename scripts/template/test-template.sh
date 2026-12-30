@@ -28,8 +28,14 @@ fi
 shopt -s nullglob
 files=("$1"/*.bats)
 [ "${#files[@]}" -gt 0 ] || die "no bats files in $1."
-# The largest first: a long file that starts last would run alone at the end.
+# The long files first, because one that starts last would run alone at the end: those with bats' tag `slow`
+# (`# bats file_tags=slow`), then the others by size.
 mapfile -t files < <(ls -S -- "${files[@]}")
+slow=() others=()
+for file in "${files[@]}"; do
+    if grep -qE '^# bats file_tags=(.*[, ])?slow *(,|$)' "${file}"; then slow+=("${file}"); else others+=("${file}"); fi
+done
+files=("${slow[@]}" "${others[@]}")
 
 LOGS="$(mktemp -d)"
 declare -A running=() started=()   # by process ID: the file, and when it started

@@ -148,6 +148,17 @@ BATS
     [ "$(paste -sd' ' trace)" = "start end start end start end" ] || fail "$(cat trace)"
 }
 
+@test "files tagged slow start first, then the largest" {
+    export TRACE="${PWD}/trace"
+    trace_file() { { cat; printf 'TEST "x" { echo %s >> "${TRACE}"; }\n' "$1"; } | suite_file "$1"; }
+    trace_file small < /dev/null
+    printf '# %0200d\n' 0 | trace_file large
+    printf '# bats file_tags=x, slow\n' | trace_file tagged
+    TEST_JOBS=1 run runner
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "$(paste -sd' ' trace)" = "tagged large small" ] || fail "$(cat trace)"
+}
+
 @test "by default as many files as there are cores, at most 8; TEST_JOBS changes it" {
     passing_file a
     printf '#!/usr/bin/env bash\necho "${CORES}"\n' > bin/nproc

@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 # scripts/agent-pr.sh: `just pr-status` (spec 0001 §4.3, §5, §8).
+# It polls for hours of simulated time, so it takes long for its size.
+# bats file_tags=slow
 
 bats_require_minimum_version 1.5.0
 
