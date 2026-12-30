@@ -93,7 +93,8 @@ case "${all}" in
         out="${out//'{{range .Mounts}}{{println .Type}}{{println .Source}}{{println .Destination}}{{end}}'/"${mounts}"}"
         out="${out//'{{println .State.Status}}'/"$(cat "${c}/status")"$'\n'}"
         out="${out//'{{println .Name}}'/"/$(cat "${c}/name")"$'\n'}"
-        out="${out//'{{index .Config.Labels "devcontainer.local_folder"}}'/"$(cat "${c}/label")"}"
+        label="$(cat "${c}/label"; echo .)" # keeps line breaks at the end, as docker does
+        out="${out//'{{index .Config.Labels "devcontainer.local_folder"}}'/"${label%.}"}"
         case "${out}" in *'{{'*) echo "fake docker: unknown template: ${out}" >&2; exit 99 ;; esac
         printf '%s\n' "${out}"
         ;;
@@ -980,6 +981,17 @@ main" ] || fail "$(ls -A "${RUNS}")"
     assert_no_exec
 }
 
+@test "a container without a folder in its label, or with a line break after it, is not a match" {
+    # The label is empty, so what stands before it must not be taken for it.
+    container c1 ""
+    refused "no running dev container" captain exec --workspace /name-of-c1 pick
+    assert_output_contains "name-of-c1 (running): "
+    assert_output_lacks "(running): /name-of-c1"
+    container c1 $'/e/dev/widgets\n' running /e/dev/widgets
+    refused "no running dev container" captain exec --workspace /e/dev/widgets pick
+    assert_no_exec
+}
+
 @test "the path of start is used unless --workspace names another, and exec doesn't change it" {
     container c1 'e:\dev\widgets'
     container c2 'e:\dev\other' running 'e:\dev\other' /workspaces/other
@@ -990,11 +1002,19 @@ main" ] || fail "$(ls -A "${RUNS}")"
     captain exec --workspace 'E:\dev\other' --key "${KEY}" pick
     assert_exec -w /workspaces/other c2 just pick
     [ "$(cat "${RUNS}/captain-workspace")" = /e/dev/widgets ]
-    for text in "" relative $'/a\nb'; do
-        printf '%s' "${text}" > "${RUNS}/captain-workspace"
-        refused "--workspace" captain exec --key "${KEY}" pick
+    rm "${HUB}/docker-calls"
+    for text in "" relative $'/e/dev/widgets\nb' $'/e/dev/widgets\n' $'\n/e/dev/widgets'; do
+        printf '%s\n' "${text}" > "${RUNS}/captain-workspace"
+        refused "no usable path" captain exec --key "${KEY}" pick
     done
-    assert_no_exec
+    for text in /e/dev/widgets $'/e/dev/widgets\nb'; do
+        printf '%s' "${text}" > "${RUNS}/captain-workspace" # cut off
+        refused "no usable path" captain exec --key "${KEY}" pick
+    done
+    echo /e/dev/widgets > elsewhere
+    ln -sf "${PWD}/elsewhere" "${RUNS}/captain-workspace"
+    refused "no usable path" captain exec --key "${KEY}" pick
+    assert_no_docker
 }
 
 @test "a container that is not running is named, not used" {
@@ -1053,6 +1073,26 @@ main" ] || fail "$(ls -A "${RUNS}")"
     refused "doesn't mount" captain exec --workspace /e/dev/widgets pick
     printf 'bind\te:\\dev\\widgets\t/a\nbind\tE:/dev/widgets\t/b\n' > "${HUB}/docker/c1/mounts"
     refused "more than once" captain exec --workspace /e/dev/widgets pick
+    assert_no_exec
+}
+
+@test "a mount's source may be the path inside Docker Desktop's virtual machine" {
+    for source in /run/desktop/mnt/host/e/dev/Widgets /host_mnt/e/dev/Widgets /host_mnt/E/dev/widgets/; do
+        container c1 'e:\dev\Widgets' running "${source}"
+        captain exec --workspace 'E:\dev\widgets' pick || fail "${source}"
+        assert_exec -w /workspaces/widgets c1 just pick
+    done
+    container c1 /Users/me/widgets running /host_mnt/Users/me/widgets
+    captain exec --workspace /Users/me/widgets pick
+    assert_exec -w /workspaces/widgets c1 just pick
+    # A real folder with such a name
+    container c1 /host_mnt/widgets
+    captain exec --workspace /host_mnt/widgets pick
+    assert_exec -w /workspaces/widgets c1 just pick
+    for source in /run/desktop/mnt/host/d/dev/widgets /srv/host_mnt/e/dev/widgets /host_mnt/e/dev/widgets/sub; do
+        container c1 'e:\dev\widgets' running "${source}"
+        refused "doesn't mount" captain exec --workspace /e/dev/widgets pick
+    done
     assert_no_exec
 }
 

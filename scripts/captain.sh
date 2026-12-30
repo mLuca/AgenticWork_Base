@@ -338,7 +338,8 @@ plain_path() {
 
 # find_container <workspace>: set CONTAINER to the ID of the one running dev container of this folder, and
 # CONTAINER_NAME. Names and labels of other containers are only compared and shown. Each container is asked for
-# on its own, with the label at the end, so a label with line breaks can't pass for another container.
+# on its own, with the label at the end, so a label with line breaks can't pass for another container. The dot
+# after it keeps an empty label, and line breaks at its end, which $(...) would remove.
 find_container() {
     local wanted ids id facts state name label line all="" matches="" running=0
     CONTAINER="" CONTAINER_NAME=""
@@ -349,8 +350,9 @@ find_container() {
     while IFS= read -r id; do
         [ -n "${id}" ] || continue
         facts="$(docker_cli container inspect --format \
-            '{{println .State.Status}}{{println .Name}}{{index .Config.Labels "devcontainer.local_folder"}}' "${id}")" \
+            '{{println .State.Status}}{{println .Name}}{{index .Config.Labels "devcontainer.local_folder"}}.' "${id}")" \
             || die "could not read the state of container ${id}. If it was just removed, run this again."
+        facts="${facts%.}"
         state="${facts%%"${NEWLINE}"*}"
         facts="${facts#*"${NEWLINE}"}"
         name="${facts%%"${NEWLINE}"*}"
@@ -371,7 +373,8 @@ find_container() {
 }
 
 # find_checkout <workspace>: set CHECKOUT to the folder where CONTAINER mounts the workspace. Other mounts can be
-# above it, so only the folder's own one counts.
+# above it, so only the folder's own one counts. Its source can be spelled like the folder, or be the path in the
+# virtual machine of Docker Desktop: /run/desktop/mnt/host/e/dev/x (WSL 2) or /host_mnt/e/dev/x.
 find_checkout() {
     local wanted mounts type source destination
     CHECKOUT=""
@@ -380,11 +383,24 @@ find_checkout() {
         '{{range .Mounts}}{{println .Type}}{{println .Source}}{{println .Destination}}{{end}}' "${CONTAINER}")" \
         || die "could not read the mounts of ${CONTAINER_NAME}."
     while IFS= read -r type && IFS= read -r source && IFS= read -r destination; do
-        [ "${type}" = bind ] && [ "$(plain_path "${source}")" = "${wanted}" ] || continue
+        [ "${type}" = bind ] || continue
+        source="$(plain_path "${source}")"
+        case "${wanted}" in
+            "${source}" | "${source#/run/desktop/mnt/host}" | "${source#/host_mnt}") ;;
+            *) continue ;;
+        esac
         [ -z "${CHECKOUT}" ] || die "the container ${CONTAINER_NAME} mounts $1 more than once: at ${CHECKOUT} and ${destination}."
         CHECKOUT="${destination}"
     done <<<"${mounts}"
     [ -n "${CHECKOUT}" ] || die "the container ${CONTAINER_NAME} doesn't mount $1 itself, so its folder in there is unknown."
+}
+
+# kept_workspace: print the path that start kept; nothing unless the file is exactly what write_private writes.
+kept_workspace() {
+    local file="${RUN_DIR}/captain-workspace" path="" more=""
+    [ -f "${file}" ] && [ ! -L "${file}" ] && [ -r "${file}" ] || return 0
+    { IFS= read -r path || path=""; IFS= read -r more && path="" || true; } < "${file}"
+    [ -n "${more}" ] || ! is_workspace "${path}" || printf '%s\n' "${path}"
 }
 
 # require_key <command> <key> <text sent to the container>...: whether the caller may use the container now. An
@@ -556,9 +572,8 @@ container_command() {
     require_clone
     require_key "${command}" "${key}" "$@"
     if [ -z "${workspace}" ]; then
-        # Without a line break at the end, read fails but still sets the variable.
-        [ ! -f "${RUN_DIR}/captain-workspace" ] || IFS= read -r workspace < "${RUN_DIR}/captain-workspace" || true
-        is_workspace "${workspace}" || die "no usable path is kept from an earlier start. Name the project's folder on the host with --workspace."
+        workspace="$(kept_workspace)"
+        [ -n "${workspace}" ] || die "no usable path is kept from an earlier start. Name the project's folder on the host with --workspace."
     fi
     find_container "${workspace}"
     find_checkout "${workspace}"
