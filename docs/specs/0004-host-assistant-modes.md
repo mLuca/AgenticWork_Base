@@ -111,9 +111,9 @@ The only way a Captain approves or merges. Raw `gh pr merge`, `gh pr review --ap
 5. **It touches no protected file:**
    * the Captain's own limits: `scripts/captain.sh`, its skill, `.agenticwork.json`;
    * rules for the agents, in every folder, because CLIs also load them from subfolders: `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`;
-   * settings of the CLIs, in every folder: `.claude/`, `.codex/`, `.gemini/`, `.mcp.json`. They can hold hooks and servers that a CLI started in the Captain's clone runs with the human's login;
-   * the guards: `.agents/` without its skills, `scripts/render-guards.sh`, `base-image/guards/`;
-   * the container's setup: `.devcontainer/`. It decides what the container can reach on the host, and can name commands that run on the host;
+   * settings of the CLIs, in every folder: `.claude/`, `.codex/`, `.gemini/`, `.mcp.json`, and the four folders that Antigravity reads: `.agents/`, `.agent/`, `_agents/`, `_agent/`. Only the project's own skills in the root's `.agents/skills/` are exempt, except for the Captain's. All of these can hold hooks and servers that a CLI started in the Captain's clone runs with the human's login;
+   * the guards: `scripts/render-guards.sh`, `base-image/guards/`, and `.agents/guards.json`, which the line above covers;
+   * the container's setup: `.devcontainer/` and `.devcontainer.json`. It decides what the container can reach on the host, and can name commands that run on the host;
    * GitHub's side: `scripts/setup-github.sh`, `.github/rulesets/`, `.github/workflows/`.
 
    The human merges those PRs. The files come from the commits, in the Captain's clone (`git --literal-pathspecs diff --name-only --no-renames origin/main...<sha>`), because GitHub's file list can be incomplete.
