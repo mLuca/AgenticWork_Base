@@ -1,17 +1,18 @@
 ---
 id: "tpl-067"
 title: "captain.sh: start, stop and status of a Captain run, only from its own clone of GitHub's main"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-066"]
 touches:
   - "scripts/captain.sh"
   - "tests/captain.bats"
   - "tests/init-project.bats"
-tags: ["template-maintenance", "host-modes", "github"]
+tags: ["template-maintenance", "host-modes", "github", "approved"]
 verify:
   - type: bash
     run: "bats tests/captain.bats tests/init-project.bats"
+completed_at: 2026-12-30
 ---
 
 # A Captain Run and Where It Lives
