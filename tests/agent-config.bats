@@ -403,5 +403,5 @@ assert_accepted() {
     assert_get pr.gate_paths base-image
     assert_get verify.timeout_seconds 600
     assert_get github.tier 2
-    assert_get github.merge_gate human
+    assert_get github.merge_gate approval
 }

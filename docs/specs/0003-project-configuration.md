@@ -123,7 +123,7 @@ A token that can do less than the declared tier still fails as it does today (40
 **Defaults:**
 * A missing key means `human`, today's behavior, so existing clones and derived projects don't change.
 * `README.md` recommends `approval` for public or shared projects.
-* `AgenticWork_Base` itself declares `human` until the machine user exists, and switches to `approval` in the live-run task of spec 0002 Phase 2.
+* `AgenticWork_Base` itself declares `approval` since the live-run task of spec 0002 Phase 2 (`tpl-065`). Until the machine user existed, it declared `human`.
 
 ### 4.5 `just merge <id>` (only with `merge_gate: "agent"`)
 
@@ -148,7 +148,7 @@ It then merges through the library (`agh_gh pr merge` with `--match-head-commit`
 
 | File | Change |
 | :--- | :--- |
-| `.agenticwork.json` (new) | The template's own values: tier 2, `human`, a 50-minute CI wait for its image smoke build |
+| `.agenticwork.json` (new) | The template's own values: tier 2, `human` (`approval` since `tpl-065`, §4.4), a 50-minute CI wait for its image smoke build |
 | `scripts/agent-config.sh` (new) | Reader and validator, `agc_get`, reading from `main` (§4.2) |
 | `scripts/herdr-start.sh` | Worker and Reviewer default from the config |
 | `scripts/agent-flow.sh` | `pick`'s limit from `pr.max_open`; tier 0 skips the token |
