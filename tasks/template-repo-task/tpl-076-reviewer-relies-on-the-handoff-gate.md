@@ -1,7 +1,7 @@
 ---
 id: "tpl-076"
 title: "Reviewer and just publish rely on the gate that just handoff ran, instead of repeating it"
-status: pending
+status: in-progress
 priority: high
 dependencies: ["tpl-065"]
 touches:
