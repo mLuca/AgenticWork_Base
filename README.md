@@ -207,8 +207,18 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
    | PR | How you merge it |
    | :--- | :--- |
    | **An agent's PR** | Approve it, then merge it. A push after your approval voids it, and you have to approve again |
-   | **Your own PR** | You can't approve your own PR. Merge it through the bypass that GitHub offers admins on the PR page. Every required check still applies |
-   | **An agent's branch that you pushed,** for example because it changes a file in `.github/workflows/` | Through the bypass as well: your approval doesn't count for your own push |
+   | **Your own PR** | You can't approve your own PR. Merge it [through the admin bypass](#admin-bypass). Every required check still applies |
+   | **An agent's branch that you pushed,** for example because it changes a file in `.github/workflows/` | [Through the admin bypass](#admin-bypass) as well: your approval doesn't count for your own push |
+
+   <a id="admin-bypass"></a>**Merging through the admin bypass (only you, never an agent):** wait until every required check is green. On the PR page, open **Merge Status** at the top right, tick the checkbox with the red text about bypassing the rules in the sidebar, and merge. That is where it was on 2026-12-30; GitHub may change the page.
+
+   If you can't find it, this command is meant to do the same, on the host with your own `gh` login. It merges at once, without asking:
+
+   ```bash
+   gh api -X PUT repos/<owner>/<repo>/pulls/<number>/merge -f sha=<head commit> -f merge_method=merge
+   ```
+
+   Agents never run this command, not even on the host with your login. Its success is not proven yet: through the API we have only seen GitHub refuse the merge while a check was still running. The bypass that worked was done on the page.
 
    Afterwards there is nothing to do on the host. `just cleanup-merged` removes the worktree, the branches and the Reviewer clone's leftovers, and `just pick` starts from a freshly synced `main`. Run `cleanup-merged` only inside the container, because worktrees are registered with container paths. The Captain then promotes `FOLLOW-UP:` worklog entries into new tasks on a `plan/<slug>` branch.
 
