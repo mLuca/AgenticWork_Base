@@ -8,6 +8,7 @@ touches:
   - ".agents/skills/herdr-orchestrate/SKILL.md"
   - ".agents/skills/work-task/SKILL.md"
   - "README.md"
+  - "explainer/index.html"
 tags: ["template-maintenance", "workflow", "docs"]
 ---
 

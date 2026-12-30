@@ -39,6 +39,7 @@ just pick                  # only without an assigned ID: prints the next task I
 just start-task <id>       # syncs main, creates or reuses .worktrees/task-<id>, prints its path last
 cd .worktrees/task-<id>
 ```
+* Your context may be new: the Captain sends `/clear` before each new task, never within one. Rely on the task file and the worklog, not on what you remember of other tasks. If your shell is still in an old worktree, change to the main checkout first.
 * Work on the task ID the **Captain** assigned you. Only a single standalone Worker may use `just pick`; it already skips `human` tasks, tasks in flight, overlapping `touches:`, and task `001` in `AgenticWork_Base`, and it stops while `pr.max_open` agent PRs are open (`.agenticwork.json`, 2 by default).
 * If the task file names a base branch (for example a Dependabot branch), pass it: `just start-task <id> origin/<branch>`.
 * **Private repository without a token (Tier 0):** `main` cannot be fetched in the container, so these recipes exit 3. Ask the human to run `git pull --ff-only` on the host, then use `just pick --offline` and `just start-task --offline <id>`. Never choose `--offline` without that confirmation: it uses `main` as it is.
@@ -97,7 +98,7 @@ If the task file names a PR that this one replaces, run `just close-superseded <
 
 | `pr-status` prints | What you do |
 | :--- | :--- |
-| `[CI:GREEN]` | The PR is now marked ready for review. Report its URL to the Captain or human. If the recipe says that the PR stays a draft (`pr.ready_on_green: false`), report that CI is green and that the human marks it ready; don't do it yourself. With `github.merge_gate: approval` the human approves the PR before merging, and any later push voids that approval: push nothing more unless the human asks for it. You may continue with step 1 for the next task |
+| `[CI:GREEN]` | The PR is now marked ready for review. Report its URL to the Captain or human. If the recipe says that the PR stays a draft (`pr.ready_on_green: false`), report that CI is green and that the human marks it ready; don't do it yourself. With `github.merge_gate: approval` the human approves the PR before merging, and any later push voids that approval: push nothing more unless the human asks for it. Then see "Before the next task" below |
 | `[CI:RED] failed=<names>` | Read the log excerpt it shows, then `just reopen <id> "<reason, with the run's URL>"` |
 | `[PR:CONFLICT]` | `just reopen <id> "conflict with main"` |
 | `[CI:TIMEOUT]` | The PR keeps its state. Report it to the human |
@@ -107,5 +108,7 @@ It also shows review comments by the repository owner, and only counts those of 
 `just reopen` removes `approved`, turns the PR back into a draft and prints what comes next:
 * **`[TASK:REOPENED] next_round=<N>`**: the task is `in-progress` again. Fix it test-first. For a conflict, run `just sync-main` and then `git merge origin/main` in the worktree. Commit, then continue with step 5 for round `<N>`; after approval, complete, publish and watch CI again. This round counts toward the limit of 3.
 * **`[ESCALATE:BLOCKED]`**: Round 3 is used up. The task is `blocked`, and the PR says so. Stop and report to the human.
+
+**Before the next task:** with a Captain, stop and wait for the next assignment. If you pick tasks yourself, you can't clear your own context: suggest in your report that the human sends `/clear` before the next task, and stop there, unless the human asked you to work through several tasks. Never suggest it earlier: review rounds, red CI and `just reopen` need what you remember.
 
 **When `publish` exits 3** the branch is complete but not on GitHub: hand the printed commands to the human. In Tier 0 the human then also watches CI. After a host push for a workflow change, continue with `just pr-status <id>`. With `github.merge_gate: approval`, tell the human that their own approval doesn't count for a branch they pushed themselves: such a PR merges through the admin bypass, once its checks pass.
