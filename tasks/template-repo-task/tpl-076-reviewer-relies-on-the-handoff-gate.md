@@ -1,0 +1,59 @@
+---
+id: "tpl-076"
+title: "The Reviewer relies on the gate that just handoff ran, instead of repeating it"
+status: pending
+priority: high
+dependencies: ["tpl-065"]
+touches:
+  - "scripts/task-workflow.sh"
+  - "tests/task-workflow.bats"
+  - ".agents/skills/review-task/SKILL.md"
+  - ".agents/skills/work-task/SKILL.md"
+  - ".agents/skills/plan-tasks/SKILL.md"
+  - ".agents/skills/herdr-orchestrate/SKILL.md"
+  - "AGENTS.md"
+  - "README.md"
+  - "explainer/index.html"
+  - "tasks/template-repo-task/"
+tags: ["template-maintenance", "workflow", "agent-prs"]
+verify:
+  - type: bash
+    run: "bats tests/task-workflow.bats"
+---
+
+# One Gate Run per Handoff
+
+## Spec Reference
+
+* Requested by the human on 2026-12-30: the Worker's run is enforced, and the Reviewer relies on it.
+* `docs/adr/0006-task-state-and-merge-completion.md`, `docs/adr/0012-agent-published-draft-prs.md`
+
+## Context & Scope
+
+`just handoff` runs the gate and refuses if it fails, so the Worker's run is enforced already. The Reviewer then runs the same gate on the same code, and often once more through `just verify`, because most `verify:` blocks list the gate as well.
+
+In scope:
+* **`just handoff`** states in the envelope which commit passed which gate, for example `gate=check-template passed at <sha>`, instead of asking the Reviewer to verify it. The worklog entry stays the record.
+* **`review-task`:** the Reviewer doesn't repeat the gate. It checks that the worklog has the entry of this round, and that nothing outside `tasks/` changed between the commit that passed and the one under review. It runs the gate itself only if one of the two doesn't hold, or if it has a concrete doubt. Running single tests to check a finding is always fine.
+* **`just verify` in the review:** only the commands that the gate doesn't cover.
+* **`plan-tasks`:** a `verify:` block no longer lists the gate, because `just handoff` runs it. Remove it from the blocks of pending tasks; completed ones stay as they are.
+* **Fast Lane:** without a task there is no handoff recipe. The Worker names the commit that passed in its message, and `just publish` runs the gate before anything is pushed.
+* `AGENTS.md`, `README.md` and the explainer, where they say that the Reviewer runs the gate.
+
+What stays: the gate in `just handoff` and `just publish`, and CI as the independent run in a clean clone. A file that is missing from the commit, because it is ignored or only exists in the Worker's tree, now shows up in CI and no longer in the review; the docs say so.
+
+Out of scope:
+* Spec 0004: PRs that a Captain writes have no handoff, so the Reviewer still runs their gate.
+
+## Acceptance Criteria
+
+* [ ] The envelope names the gate and the commit that passed. A test compares that commit with the one the gate ran on.
+* [ ] No handoff envelope is printed when the gate fails (existing behavior, covered by a test).
+* [ ] `review-task` names both checks and the cases in which the Reviewer runs the gate itself.
+* [ ] No `verify:` block of a pending task lists the gate, and `plan-tasks` says why.
+* [ ] `just check-template` passes.
+
+## Verification
+
+* `bats tests/task-workflow.bats`
+* `grep -rn "check-template" .agents/skills/review-task/SKILL.md` shows it only for the exceptions.
