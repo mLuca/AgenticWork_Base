@@ -195,7 +195,7 @@ This section is the design to build when a trigger in §4.2 occurs. Approving th
 | Operation | Used by |
 | :--- | :--- |
 | List and view PRs (`pr list`, `pr view`) | `publish`, `pr-status`, `reopen`, `pick`, `cleanup-merged`, `close-superseded` |
-| Create and edit a PR (`pr create`, `pr edit`) | `publish` |
+| Create a PR and refresh its body (`pr create`, `api -X PATCH` on the PR with only `body`) | `publish` |
 | Mark ready, mark draft (`pr ready`, `pr ready --undo`) | `pr-status`, `reopen` |
 | Comment and close (`pr comment`, `pr close`) | `reopen`, `close-superseded` |
 | Failed-run logs (`run view --log-failed`) | `pr-status` |

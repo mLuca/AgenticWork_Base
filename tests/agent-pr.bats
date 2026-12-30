@@ -83,20 +83,30 @@ LOG
     commit_all "chore: complete"
 }
 
-# GitHub accepts everything: token, protected main, no open PR, and creating one.
+# What `gh pr edit` answers to a classic token without read:org, whatever it is asked to edit: it also
+# reads the organization of the PR's requested team reviewers.
+READ_ORG_ERROR="GraphQL: Your token has not been granted the required scopes to execute this query. The 'login' field requires one of the following scopes: ['read:org']"
+
+# GitHub accepts everything the token's scope allows: protected main, no open PR, creating and changing one.
 github_ready() {
     printf 'GH_TOKEN=tok-pr\n' > .env
     stub_gh_respond 'api *repos/acme/widgets/rules/branches/main*' "${RULES}"
     stub_gh_respond 'pr list *' "${1:-[]}"
     stub_gh_respond 'pr create *' "${URL}"
-    stub_gh_respond 'pr edit *' "${URL}"
+    stub_gh_respond --rc 1 --stderr "${READ_ORG_ERROR}" 'pr edit *'
+    stub_gh_respond 'api -X PATCH repos/acme/widgets/pulls/7 *'
     stub_gh_respond 'pr close *'
 }
 
 open_pr() { printf '[{"url":"%s","isCrossRepository":false}]' "${1:-${URL}}"; }
 
-# The arguments of the logged `gh pr <create|edit>` call, with real newlines again.
-gh_call() { grep "pr $1 " "${STUB_GH_LOG}" | sed 's/\\n/\n/g'; }
+# The arguments of the logged `gh pr <create|close>` call, or of the one that refreshes the body
+# (`refresh`), with real newlines again.
+gh_call() {
+    local call="pr $1 "
+    [ "$1" != refresh ] || call="api -X PATCH "
+    grep "^token=[a-z]* ${call}" "${STUB_GH_LOG}" | sed 's/\\n/\n/g'
+}
 
 # assert_gates <file>...: the created PR lists exactly these files under Gate changes.
 assert_gates() {
@@ -120,7 +130,7 @@ pushed() { git -C "${BARE}" rev-parse --verify --quiet "refs/heads/$1"; }
 
 assert_nothing_published() {
     [ ! -s "${STUB_GIT_LOG}" ] || fail "pushed:" "$(cat "${STUB_GIT_LOG}")"
-    run grep -E 'pr (create|edit|close)' "${STUB_GH_LOG}"
+    run grep -E 'pr (create|edit|close)|PATCH' "${STUB_GH_LOG}"
     [ "${status}" -ne 0 ] || fail "called gh: ${output}"
 }
 
@@ -302,11 +312,42 @@ assert_nothing_published() {
     [ "${status}" -eq 0 ] || fail "${stderr}"
     [ "${output}" = "[PR:OPENED] task=t-1 branch=${BRANCH} pr=${URL}" ] || fail "${output}"
     [ "$(pushed "${BRANCH}")" = "$(git rev-parse HEAD)" ]
-    output="$(gh_call edit)"
-    assert_output_contains "pr edit ${URL}"
+    output="$(gh_call refresh)"
+    assert_output_contains "repos/acme/widgets/pulls/7 "
     assert_output_contains "blob/$(git rev-parse HEAD)/"
     assert_output_contains "## Gate changes"
     [ -z "$(gh_call create)" ]
+}
+
+@test "publish: the refreshed body arrives unchanged, whatever characters it has" {
+    local subject='@me "double" '"'single'"' $HOME $(id) `id` \n 100% [a]=b & <c>' created args
+    git switch -q -c fix/odd-text
+    printf 'v2\n' > src/a.txt
+    commit_all "${subject}"
+    # Keep the last call's exact arguments per kind: the log of the stub flattens them.
+    mv "${STUB_GH_DIR}/bin/gh" "${STUB_GH_DIR}/bin/gh-stub"
+    cat > "${STUB_GH_DIR}/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\0' "$@" > "${STUB_GH_DIR}/args-$1-$2"
+exec "${STUB_GH_DIR}/bin/gh-stub" "$@"
+STUB
+    chmod +x "${STUB_GH_DIR}/bin/gh"
+
+    github_ready
+    run --separate-stderr pr publish
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    mapfile -d '' -t args < "${STUB_GH_DIR}/args-pr-create"
+    created="${args[-1]}"
+    [[ "${created}" == *$'\n'"- ${subject}"$'\n'* ]] || fail "${created}"
+
+    stub_gh_reset
+    github_ready "$(open_pr)"
+    run --separate-stderr pr publish
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    mapfile -d '' -t args < "${STUB_GH_DIR}/args-api--X"
+    [ "${args[-1]}" = "body=${created}" ] || fail "${args[@]}"
+    # Only the raw flag takes a value literally: -F would read a file for a leading @.
+    [ "${args[-2]}" = -f ] || fail "${args[@]}"
 }
 
 @test "publish: only open PRs of this repository are considered for reuse" {
@@ -315,7 +356,7 @@ assert_nothing_published() {
     run --separate-stderr pr publish t-1
     [ "${status}" -eq 0 ] || fail "${stderr}"
     [[ "${output}" == *"pr=${URL}" ]] || fail "${output}"
-    [ -z "$(gh_call edit)" ]
+    [ -z "$(gh_call refresh)" ]
     grep -q -- "pr list .*--head ${BRANCH} .*--state open" "${STUB_GH_LOG}"
 }
 
