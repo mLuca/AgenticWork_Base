@@ -13,9 +13,10 @@
 #
 # `get` never reads the working tree or the current branch, so a branch can't change the rules it is
 # checked against. A missing file or key gives the built-in default; an array prints one entry per line.
-# Both commands refuse the whole file for any unknown key, wrong type or value out of range. The settings
-# come from main but the reader from this checkout, so after a merge that adds a key an older checkout
-# refuses them too. That stays an error; the message then names the cause and a way out that works.
+# Both commands refuse the whole file for any unknown key, wrong type or value out of range, and for
+# captain.allowed without the approval gate (spec 0004 §4.8, ADR-0015). The settings come from main but
+# the reader from this checkout, so after a merge that adds a key an older checkout refuses them too.
+# That stays an error; the message then names the cause and a way out that works.
 #
 # Functions return 1 on every error and never exit. Values go to stdout, messages to stderr.
 
@@ -44,7 +45,8 @@ def rules:
     {path: ["pr", "gate_paths"],         type: "paths",                       default: []},
     {path: ["verify", "timeout_seconds"], type: "integer", min: 1, max: 86400, default: 600},
     {path: ["github", "tier"],           type: "integer", min: 0, max: 2,     default: 2},
-    {path: ["github", "merge_gate"],     type: "choice",  choices: ["approval", "human"], default: "human"}
+    {path: ["github", "merge_gate"],     type: "choice",  choices: ["approval", "human"], default: "human"},
+    {path: ["captain", "allowed"],       type: "boolean",                     default: false}
   ];
 
 # Repository-relative, one optional trailing slash. Any other empty, "." or ".." segment would never
@@ -80,6 +82,24 @@ def problems($path):
     elif type != "object" then "\($name): must be an object"
     else to_entries[] | .key as $key | .value | problems($path + [$key]) end;
 
+# The value at the rest of the path, or the default of the rule; nothing if it is invalid by itself.
+def sound($rule; $path):
+  if $path == [] then select([value_problems($rule)] == [])
+  elif type != "object" then empty
+  elif has($path[0]) | not then $rule.default
+  else .[$path[0]] | sound($rule; $path[1:]) end;
+
+def sound_key($key):
+  first(rules[] | select(.path | join(".") == $key)) as $rule | sound($rule; $rule.path);
+
+# Rules across two keys. They only speak when both values are valid by themselves: otherwise problems
+# already names the cause, and a second message would mislead.
+def pair_problems:
+  sound_key("captain.allowed") as $allowed
+  | sound_key("github.merge_gate") as $gate
+  | select($allowed and $gate != "approval")
+  | "\"captain.allowed\": can be true only if \"github.merge_gate\" is \"approval\", not \($gate | tojson)";
+
 # The value or its default; only for a config without problems.
 def effective($rule):
   getpath($rule.path)
@@ -105,7 +125,7 @@ _agc_require_jq() {
 _agc_check() {
     local label="$1" found line
     found="$(jq -rs "${_AGC_JQ}"'
-        if length == 1 then .[0] | problems([]) else "must hold exactly one JSON object" end' <<<"$2" 2>&1)" \
+        if length == 1 then .[0] | problems([]), pair_problems else "must hold exactly one JSON object" end' <<<"$2" 2>&1)" \
         || { _agc_error "${label}: not valid JSON: ${found}"; return 1; }
     [ -n "${found}" ] || return 0
     while IFS= read -r line; do

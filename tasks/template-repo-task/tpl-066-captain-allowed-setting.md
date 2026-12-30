@@ -1,17 +1,18 @@
 ---
 id: "tpl-066"
 title: "Add captain.allowed to .agenticwork.json, valid only with the approval gate"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-065", "tpl-075"]
 touches:
   - "scripts/agent-config.sh"
   - "README.md"
   - "tests/agent-config.bats"
-tags: ["template-maintenance", "host-modes", "project-config"]
+tags: ["template-maintenance", "host-modes", "project-config", "approved"]
 verify:
   - type: bash
     run: "bats tests/agent-config.bats tests/docs-drift.bats"
+completed_at: 2026-12-30
 ---
 
 # The Setting That Permits Captain Mode
