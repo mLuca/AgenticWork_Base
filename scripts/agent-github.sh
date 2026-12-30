@@ -18,12 +18,13 @@
 #   * The token stays in a non-exported variable and reaches only the `gh` and `git` processes started
 #     here. Functions that touch it switch xtrace off, so `bash -x` does not print it.
 #   * The declared github.tier is a ceiling: at 0 no token is loaded, at 1 every write returns 3 with the
-#     host commands. An invalid config on main is AGH_ERROR.
+#     host commands. An invalid config on main is AGH_ERROR. Only agh_fetch, which syncs main, can get past
+#     settings that need newer scripts (agc_sync_tier).
+
+export -n GH_TOKEN GITHUB_TOKEN # first: sourcing the reader already starts a git process
 
 # shellcheck source=scripts/agent-config.sh
 . "$(dirname "${BASH_SOURCE[0]}")/agent-config.sh"
-
-export -n GH_TOKEN GITHUB_TOKEN
 
 # Exit codes shared by all agent recipes (spec 0001 §4.3).
 # shellcheck disable=SC2034 # used by the scripts that source this file
@@ -83,10 +84,10 @@ _agh_token_rejected() { _agh_needs_host "token invalid or expired, see .env.exam
 # Print github.tier of main as last synced. Not cached: a sync can change it while a recipe runs.
 agh_tier() { agc_get github.tier; }
 
-# Why there is no token to use, for messages.
+# agh_no_token_reason [<tier>]: why there is no token to use, for messages.
 agh_no_token_reason() {
-    local tier
-    tier="$(agh_tier)" || return "${AGH_ERROR}"
+    local tier="${1:-}"
+    [ -n "${tier}" ] || tier="$(agh_tier)" || return "${AGH_ERROR}"
     if [ "${tier}" = 0 ]; then
         printf 'the project declares tier 0 (github.tier in %s on main), so no token is used\n' "${AGC_FILE}"
     else
@@ -107,16 +108,17 @@ agh_main_root() {
     (CDPATH='' cd -- "${common}" && cd .. && pwd)
 }
 
+# agh_load_token [<tier>]
 # Load the token from the main worktree's .env (never sourced), else from GH_TOKEN in the environment.
 # Returns 3 without a message when there is none, or when the project declares tier 0, so callers can
-# choose a mode that needs no token.
+# choose a mode that needs no token. Only agh_fetch passes the tier.
 agh_load_token() {
     local -
     set +x
-    local root tier value=""
+    local root tier="${1:-}" value=""
     _AGH_TOKEN=""
     root="$(agh_main_root)" || return
-    tier="$(agh_tier)" || return "${AGH_ERROR}"
+    [ -n "${tier}" ] || tier="$(agh_tier)" || return "${AGH_ERROR}"
     [ "${tier}" != 0 ] || return "${AGH_NEEDS_HOST}"
     if [ -f "${root}/.env" ]; then
         value="$({ grep -aE '^[[:space:]]*GH_TOKEN=' "${root}/.env" || true; } | tail -n 1 | cut -d= -f2-)"
@@ -364,22 +366,31 @@ _agh_git_with_token() {
 
 # --- fetch ----------------------------------------------------------------------
 
-# agh_fetch <fetch arguments>
+# agh_fetch <fetch arguments>: only for syncing main, see agc_sync_tier.
 # A public origin needs no token, so the first attempt has none. Only when origin asks for a credential
-# is the token loaded, origin checked, and the fetch retried with it.
+# is the token loaded, origin checked, and the fetch retried with it. The token is dropped afterwards: the
+# fetch can have brought a lower tier, so whatever comes next has to look at the settings again.
 # Returns 3 with the fallback for a missing or rejected token, 1 for other failures.
 agh_fetch() {
     local -
     set +x
-    local out rc=0
+    local out tier reason rc=0
     out="$(_agh_git fetch "$@")" || rc=$?
     if [ "${rc}" -ne 0 ] && grep -qE "${_AGH_GIT_AUTH_ERRORS}" <<<"${out}"; then
-        _agh_require_token || return
-        agh_origin_repo >/dev/null || return
+        tier="$(agc_sync_tier)" || return "${AGH_ERROR}"
         rc=0
+        agh_load_token "${tier}" || rc=$?
+        if [ "${rc}" -eq "${AGH_NEEDS_HOST}" ]; then
+            reason="$(agh_no_token_reason "${tier}")" || return
+            _agh_needs_host "${reason}"
+            return
+        fi
+        [ "${rc}" -eq 0 ] || return "${rc}"
+        agh_origin_repo >/dev/null || { _AGH_TOKEN=""; return "${AGH_ERROR}"; }
         out="$(_agh_git_with_token fetch "$@")" || rc=$?
     fi
     _agh_show_masked "${out}"
+    _AGH_TOKEN=""
     [ "${rc}" -ne 0 ] || return 0
     if grep -qE "${_AGH_GIT_AUTH_ERRORS}" <<<"${out}"; then
         _agh_token_rejected

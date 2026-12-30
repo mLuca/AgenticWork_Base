@@ -1,7 +1,7 @@
 ---
 id: "tpl-075"
 title: "A new key in .agenticwork.json no longer blocks syncing, and older branches say what to do"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-063"]
 touches:
@@ -16,10 +16,16 @@ touches:
   - "tests/agent-pr*.bats"
   - "tests/task-workflow.bats"
   - "tests/herdr-start.bats"
-tags: ["template-maintenance", "project-config", "agent-prs"]
+  - "tests/test_helper.bash"
+  - "tests/stub-gh.bash"
+  - "README.md"
+  - "explainer/index.html"
+  - "docs/specs/0003-project-configuration.md"
+tags: ["template-maintenance", "project-config", "agent-prs", "approved"]
 verify:
   - type: bash
     run: "bats tests/agent-config.bats tests/agent-github.bats tests/agent-flow.bats tests/agent-pr*.bats tests/task-workflow.bats tests/herdr-start.bats"
+completed_at: 2026-12-30
 ---
 
 # New Settings and Older Scripts
@@ -50,12 +56,12 @@ Out of scope:
 
 ## Acceptance Criteria
 
-* [ ] With an unknown key on an already fetched `origin/main`, `sync-main` succeeds in a public and in a private repository.
-* [ ] `pick` succeeds in the run that brings the new key and a reader that knows it, and restarts at most once.
-* [ ] A sync loads no token if `origin/main` says tier 0, whatever local `main` says, also without a local `main` and also if the same commit adds an unknown key.
-* [ ] `cleanup-merged` in an outdated main checkout, and `pr-status`, `reopen` and `verify` on an older branch, exit 1, change nothing, and print the matching way out. Following it works.
-* [ ] An unknown key with up-to-date scripts gives today's error without the hint.
-* [ ] `just check-template` passes.
+* [x] With an unknown key on an already fetched `origin/main`, `sync-main` succeeds in a public and in a private repository.
+* [x] `pick` succeeds in the run that brings the new key and a reader that knows it, and restarts at most once.
+* [x] A sync loads no token if `origin/main` says tier 0, whatever local `main` says, also without a local `main` and also if the same commit adds an unknown key.
+* [x] `cleanup-merged` in an outdated main checkout, and `pr-status`, `reopen` and `verify` on an older branch, exit 1, change nothing, and print the matching way out. Following it works.
+* [x] An unknown key with up-to-date scripts gives today's error without the hint.
+* [x] `just check-template` passes.
 
 ## Verification
 

@@ -5,17 +5,30 @@
 #   agent-config.sh get <key>           print a value from main as last synced, e.g. `get pr.max_open`
 #   agent-config.sh validate [<file>]   check the working tree's .agenticwork.json (which is optional), or <file>
 #
-# As a library it defines functions and runs nothing:
+# As a library it defines functions and only notes which version of the reader was loaded:
 #   . "$(dirname "${BASH_SOURCE[0]}")/agent-config.sh"
+#   AGC_RETRY=("<script in scripts/>" "<argument>"...)   # optional: the running command, for messages
 #   limit="$(agc_get pr.max_open)"
+#   tier="$(agc_sync_tier)"                              # only for the fetch that syncs main
 #
 # `get` never reads the working tree or the current branch, so a branch can't change the rules it is
 # checked against. A missing file or key gives the built-in default; an array prints one entry per line.
-# Both commands refuse the whole file for any unknown key, wrong type or value out of range.
+# Both commands refuse the whole file for any unknown key, wrong type or value out of range. The settings
+# come from main but the reader from this checkout, so after a merge that adds a key an older checkout
+# refuses them too. That stays an error; the message then names the cause and a way out that works.
 #
 # Functions return 1 on every error and never exit. Values go to stdout, messages to stderr.
 
 AGC_FILE=".agenticwork.json"
+AGC_RETRY=()
+
+# This file and its version, noted now: a sync can replace the file while the script is running. Without a
+# version no other reader counts as a different one, which is the strict side.
+_AGC_READER="scripts/agent-config.sh"
+_AGC_DIR="${BASH_SOURCE[0]%/*}"
+[ "${_AGC_DIR}" != "${BASH_SOURCE[0]}" ] || _AGC_DIR=.
+_AGC_DIR="$(CDPATH='' cd -- "${_AGC_DIR}" && pwd)"
+_AGC_VERSION="$(git hash-object --no-filters -- "${_AGC_DIR}/agent-config.sh" 2>/dev/null)" || _AGC_VERSION=""
 
 # The schema: every key with its type, range and built-in default, and the functions that apply it.
 # shellcheck disable=SC2016 # $name is jq's
@@ -101,39 +114,143 @@ _agc_check() {
     return 1
 }
 
-# Print the config on main as last synced; `{}` when main, or the file on it, doesn't exist.
-_agc_main_config() {
-    local ref entry
+# The ref that stands for main as last synced: origin's, else the local one; nothing without either.
+_agc_main_ref() {
+    local ref
     for ref in refs/remotes/origin/main refs/heads/main; do
-        git show-ref --verify --quiet "${ref}" || continue
-        # --full-tree: the path is relative to the root, whatever the current directory is.
-        entry="$(git ls-tree --full-tree "${ref}" -- "${AGC_FILE}")" || return 1
-        [ -n "${entry}" ] || break
-        git cat-file blob "${ref}:${AGC_FILE}" || return 1
-        return 0
+        if git show-ref --verify --quiet "${ref}"; then
+            printf '%s\n' "${ref}"
+            return 0
+        fi
     done
-    printf '{}\n'
 }
 
-# Where _agc_main_config reads from, for messages.
-_agc_main_label() {
-    local ref=refs/remotes/origin/main
-    git show-ref --verify --quiet "${ref}" || ref=refs/heads/main
-    printf '%s:%s\n' "${ref}" "${AGC_FILE}"
+# _agc_config_at <ref>: print the config on it; `{}` without a ref or without the file on it.
+_agc_config_at() {
+    local entry=""
+    # --full-tree: the path is relative to the root, whatever the current directory is.
+    if [ -n "$1" ]; then entry="$(git ls-tree --full-tree "$1" -- "${AGC_FILE}")" || return 1; fi
+    if [ -n "${entry}" ]; then git cat-file blob "$1:${AGC_FILE}"; else printf '{}\n'; fi
+}
+
+# _agc_value <valid config> <key>: print the key's value or default.
+_agc_value() {
+    jq -r --arg key "$2" "${_AGC_JQ}"' effective_key($key) | if type == "array" then .[] else . end' <<<"$1"
+}
+
+# _agc_other_reader <ref>: whether the reader on <ref> is known to differ from the running one.
+_agc_other_reader() {
+    local theirs
+    [ -n "${_AGC_VERSION}" ] && theirs="$(git rev-parse --verify --quiet "$1:${_AGC_READER}")" \
+        && [ "${theirs}" != "${_AGC_VERSION}" ]
+}
+
+# Path of the worktree that has main checked out and exists here; nothing without one.
+_agc_main_tree() {
+    local field path=""
+    while IFS= read -r -d '' field; do
+        case "${field}" in
+            "worktree "*) path="${field#worktree }" ;;
+            "branch refs/heads/main") [ ! -d "${path}" ] || printf '%s\n' "${path}" ;;
+        esac
+    done < <(git worktree list --porcelain -z)
+}
+
+# _agc_command <word>...: one line to paste into a shell, quoted only where needed.
+_agc_command() {
+    local word line=""
+    for word in "$@"; do
+        [[ "${word}" =~ ^[A-Za-z0-9_./:@%+=,-]+$ ]] || word="${word@Q}"
+        line+=" ${word}"
+    done
+    printf '%s' "${line# }"
+}
+
+# _agc_way_out <ref> <key> [sync]: after the settings on <ref> were refused, say how to go on if its reader
+# is another one. Without that the settings themselves are wrong, and there is nothing to add.
+# `sync`: the fetch of a sync was refused, so syncing first is no way out.
+_agc_way_out() {
+    local ref="$1" key="$2" sync="${3:-}" tree top
+    local -a retry=("${AGC_RETRY[@]}")
+    _agc_other_reader "${ref}" || return 0
+    [ "${#retry[@]}" -gt 0 ] || retry=(agent-config.sh get "${key}")
+    tree="$(_agc_main_tree)"
+    printf '==> Cause: these settings are read by %s, which is not the version on %s. A newer version may know them.\n' \
+        "${_AGC_DIR}/agent-config.sh" "${ref}"
+    if [ -z "${sync}" ] && [ -n "${tree}" ] && [ "${_AGC_DIR}" -ef "${tree}/scripts" ]; then
+        printf '==> Way out: sync main, then run the same command again:\n    cd %s && just sync-main\n' "$(_agc_command "${tree}")"
+    elif [ "${key}" = verify.timeout_seconds ]; then
+        printf '==> Way out: give the limit in seconds yourself, then the settings are not read:\n    just verify <id> <seconds>\n'
+    elif [[ "${key}" == agents.* ]]; then
+        printf '==> Way out: name the CLIs yourself, then the settings are not read:\n    just herdr-start <worker> <reviewer>\n    just herdr-add-worker <worker>\n'
+    elif [ -z "${sync}" ] && [ -n "${tree}" ]; then
+        printf '==> Way out: sync main and use its copy of the scripts, from the current directory:\n    (cd %s && just sync-main)\n    %s\n' \
+            "$(_agc_command "${tree}")" "$(_agc_command bash "${tree}/scripts/${retry[0]}" "${retry[@]:1}")"
+    else
+        top="$(git rev-parse --show-toplevel)" || return 0
+        # shellcheck disable=SC2016 # for the shell it is pasted into
+        printf '==> Way out: use a copy of the scripts on %s, from the current directory:\n    copy="$(mktemp -d)" && git -C %s archive %s scripts | tar -x -C "${copy}" && bash "${copy}"/scripts/%s\n' \
+            "${ref}" "$(_agc_command "${top}")" "${ref}" "$(_agc_command "${retry[@]}")"
+    fi
+}
+
+# What every read from main needs.
+_agc_ready() {
+    _agc_require_jq || return 1
+    git rev-parse --git-dir >/dev/null 2>&1 || _agc_error "not inside a git checkout."
 }
 
 # agc_get <key>: print the value of a dotted key.
 agc_get() {
-    local config label
+    local ref config
     [ "$#" -eq 1 ] || { _agc_error "usage: agent-config.sh get <key>"; return 1; }
     _agc_require_jq || return 1
     jq -ne --arg key "$1" "${_AGC_JQ}"' any(rules[]; .path | join(".") == $key)' >/dev/null \
         || { _agc_error "unknown configuration key '$1'."; return 1; }
-    git rev-parse --git-dir >/dev/null 2>&1 || { _agc_error "not inside a git checkout."; return 1; }
-    label="$(_agc_main_label)"
-    config="$(_agc_main_config)" || { _agc_error "could not read ${label}."; return 1; }
-    _agc_check "${label}" "${config}" || return 1
-    jq -r --arg key "$1" "${_AGC_JQ}"' effective_key($key) | if type == "array" then .[] else . end' <<<"${config}"
+    _agc_ready || return 1
+    ref="$(_agc_main_ref)"
+    config="$(_agc_config_at "${ref}")" || { _agc_error "could not read ${ref}:${AGC_FILE}."; return 1; }
+    _agc_check "${ref}:${AGC_FILE}" "${config}" || { _agc_way_out "${ref}" "$1" >&2; return 1; }
+    _agc_value "${config}" "$1"
+}
+
+# agc_sync_tier: print github.tier for the fetch that syncs main, and for nothing else. That fetch also has
+# to work when origin/main, fetched by something else, has settings that only its own newer reader knows:
+# otherwise nothing gets that reader here. Then the tier of local main counts, unless the refused settings
+# still say 0. Every unclear case is an error, so that no token is loaded: a tier that can't be read,
+# another version of the format, no local main, or refused settings there as well.
+agc_sync_tier() {
+    local ref config refused said="" old=refs/heads/main
+    _agc_ready || return 1
+    ref="$(_agc_main_ref)"
+    config="$(_agc_config_at "${ref}")" || { _agc_error "could not read ${ref}:${AGC_FILE}."; return 1; }
+    if refused="$(_agc_check "${ref}:${AGC_FILE}" "${config}" 2>&1)"; then
+        _agc_value "${config}" github.tier
+        return
+    fi
+    if [ "${ref}" != "${old}" ] && _agc_other_reader "${ref}"; then
+        said="$(jq -rs '
+            def field($key): if type != "object" then error("unclear") else has($key) end;
+            if length != 1 then error("unclear") else .[0] end
+            | if field("version") and .version != 1 then error("unclear") # another format can say it elsewhere
+              elif field("github") | not then "nothing"
+              elif .github | field("tier") | not then "nothing"
+              else .github.tier | if . == 0 then "0" elif . == 1 or . == 2 then "more" else error("unclear") end end
+            ' <<<"${config}" 2>/dev/null)" || said=""
+    fi
+    if [ "${said}" = 0 ]; then
+        printf '0\n'
+        return
+    fi
+    if [ -n "${said}" ] && git show-ref --verify --quiet "${old}" && config="$(_agc_config_at "${old}")" \
+        && _agc_check "${old}:${AGC_FILE}" "${config}"; then
+        printf '==> The settings on %s need newer scripts, so github.tier of local main decides about this fetch.\n' "${ref}" >&2
+        _agc_value "${config}" github.tier
+        return
+    fi
+    printf '%s\n' "${refused}" >&2
+    _agc_way_out "${ref}" github.tier sync >&2
+    return 1
 }
 
 # agc_validate [<file>]: check the working tree's config, or <file>.

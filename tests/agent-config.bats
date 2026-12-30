@@ -391,6 +391,86 @@ assert_accepted() {
     assert_output_lacks "taskmd["
 }
 
+# --- settings for a newer reader (tpl-075) ----------------------------------------
+
+# main has the scripts, then a merge adds pr.new_key with a reader that knows it. origin/main is that merge;
+# local main, checked out here, is still at the version before it.
+older_checkout() {
+    mkdir scripts
+    cp "${REPO_ROOT}/justfile" .
+    cp "${CONFIG}" scripts/
+    commit_all "scripts"
+    old="$(git rev-parse HEAD)"
+    teach_reader scripts/agent-config.sh
+    commit_config "${1:-{\"pr\": {\"new_key\": true\}\}}"
+    git update-ref refs/remotes/origin/main HEAD
+    git reset -q --hard "${old}"
+}
+
+@test "newer settings: get stays strict and names the cause and the way out" {
+    older_checkout
+    run bash scripts/agent-config.sh get pr.max_open
+    [ "${status}" -eq 1 ] || fail "${output}"
+    [ "${lines[0]}" = 'ERROR: refs/remotes/origin/main:.agenticwork.json: "pr.new_key": unknown key' ] || fail "${output}"
+    assert_output_contains "==> Cause: "
+    [ "$(way_out)" = "cd ${PWD} && just sync-main" ] || fail "${output}"
+    [ -z "$(bash scripts/agent-config.sh get pr.max_open 2>/dev/null)" ]
+    # Elsewhere: the copy of the main checkout, with the same arguments.
+    git worktree add -q -b task/y "${BATS_TEST_TMPDIR}/wt"
+    cd "${BATS_TEST_TMPDIR}/wt"
+    run bash scripts/agent-config.sh get pr.max_open
+    [ "$(way_out)" = "(cd ${REPO} && just sync-main)"$'\n'"bash ${REPO}/scripts/agent-config.sh get pr.max_open" ] || fail "${output}"
+}
+
+@test "newer settings: no hint while the reader on main is this one, is missing, or the version is unknown" {
+    older_checkout
+    git merge -q --ff-only refs/remotes/origin/main
+    commit_config '{"pr": {"typo": 1}}'
+    git update-ref refs/remotes/origin/main HEAD
+    error='ERROR: refs/remotes/origin/main:.agenticwork.json: "pr.typo": unknown key'
+    run bash scripts/agent-config.sh get pr.max_open
+    [ "${status}" -eq 1 ]
+    [ "${output}" = "${error}" ] || fail "${output}"
+    run bash -c '. "$1"; _AGC_VERSION=""; agc_get pr.max_open' _ "${CONFIG}"
+    [ "${output}" = "${error}" ] || fail "${output}"
+    git rm -q scripts/agent-config.sh
+    commit_all "no reader"
+    git update-ref refs/remotes/origin/main HEAD
+    run get pr.max_open
+    [ "${output}" = "${error}" ] || fail "${output}"
+}
+
+@test "newer settings: the version is the one that was loaded, also after a sync replaced the file" {
+    older_checkout
+    run bash -c 'cd scripts && . ./agent-config.sh && cd .. && git merge -q --ff-only refs/remotes/origin/main && agc_get pr.max_open'
+    [ "${status}" -eq 1 ] || fail "${output}"
+    assert_output_contains "==> Way out: "
+}
+
+@test "newer settings: just verify on an older branch takes an explicit limit, as its way out says" {
+    older_checkout
+    mkdir bin
+    printf '#!/usr/bin/env bash\necho "taskmd[$#]: $*"\n' > bin/taskmd
+    chmod +x bin/taskmd
+    export PATH="${REPO}/bin:${PATH}"
+    git worktree add -q -b task/y "${BATS_TEST_TMPDIR}/wt"
+    cd "${BATS_TEST_TMPDIR}/wt"
+    run just verify t-1
+    [ "${status}" -ne 0 ]
+    assert_output_contains '"pr.new_key": unknown key'
+    assert_output_lacks "taskmd["
+    command="$(way_out)"
+    [ "${command}" = "just verify <id> <seconds>" ] || fail "${output}"
+    command="${command/<id>/t-1}"
+    run bash -c "${command/<seconds>/30}"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "taskmd[4]: verify t-1 --timeout 30"
+    # In the main checkout syncing is enough.
+    cd "${REPO}"
+    run just verify t-1
+    [ "$(way_out)" = "cd ${REPO} && just sync-main" ] || fail "${output}"
+}
+
 @test "the repository's own file is valid and holds today's values" {
     run validate "${REPO_ROOT}/.agenticwork.json"
     [ "${status}" -eq 0 ] || fail "${output}"

@@ -6,7 +6,8 @@
 #   agent-flow.sh sync-main               fetch origin and fast-forward local main (never commits)
 #   agent-flow.sh start-task [--offline] <id> [base]
 #                                         sync main, then create or reuse .worktrees/task-<id>
-#   agent-flow.sh pick [--offline]        sync main, then print the id of the next task an agent may take
+#   agent-flow.sh pick [--offline]        sync main, then print the id of the next task an agent may take;
+#                                         if the sync brought new scripts, those go on, once
 #   agent-flow.sh cleanup-merged          remove the branches of merged PRs with their worktrees
 #
 # The worktree path, task id or cleanup summary is the only output on stdout; progress, reasons and git
@@ -22,6 +23,10 @@ set -euo pipefail
 die() { printf 'ERROR: %s\n' "$*" >&2; exit "${AGH_ERROR}"; }
 info() { printf '==> %s\n' "$*" >&2; }
 idle() { info "$*"; exit "${AGH_IDLE}"; }
+
+# Set by restart_pick for the script it starts, and for nothing that one starts.
+RESTARTED="${AGENT_FLOW_RESTARTED:-}"
+unset AGENT_FLOW_RESTARTED
 
 # --- worktrees and branches ------------------------------------------------------
 
@@ -296,15 +301,33 @@ in_flight_tasks() {
     done <<<"${branches}"
 }
 
+# restart_pick <scripts before the sync>: if the sync changed the scripts on main, go on with those of the
+# main checkout, because this one may not know the settings that came with them. Only once: the new script
+# syncs again and could find yet another change. It does nothing if the main checkout has another branch;
+# the loaded reader then refuses settings that it doesn't know. Call it in the main worktree root.
+restart_pick() {
+    [ -z "${RESTARTED}" ] && [ "$(scripts_on_main)" != "$1" ] || return 0
+    [ "$(git symbolic-ref --quiet HEAD)" = refs/heads/main ] && [ -f scripts/agent-flow.sh ] || return 0
+    info "New scripts on main: starting pick again with them."
+    AGENT_FLOW_RESTARTED=1 exec bash scripts/agent-flow.sh pick # no arguments: --offline syncs nothing
+}
+scripts_on_main() { git rev-parse --verify --quiet refs/heads/main:scripts || true; }
+
 cmd_pick() {
-    local offline=0 max_open template=false dir verdicts verdict id detail humans=""
+    local offline=0 scripts max_open template=false dir verdicts verdict id detail humans=""
     if [ "${1:-}" = --offline ]; then
         offline=1
         shift
     fi
     [ "$#" -eq 0 ] || die "usage: agent-flow.sh pick [--offline]"
     # Both change to the main worktree root.
-    if [ "${offline}" -eq 1 ]; then use_main_offline; else cmd_sync_main; fi
+    if [ "${offline}" -eq 1 ]; then
+        use_main_offline
+    else
+        scripts="$(scripts_on_main)"
+        cmd_sync_main
+        restart_pick "${scripts}"
+    fi
     # Read only now, so a limit that was just merged counts.
     max_open="$(agc_get pr.max_open)" || exit "$?"
     load_agent_prs "${offline}" "${max_open}"
@@ -564,6 +587,7 @@ cmd_cleanup_merged() {
 
 main() {
     local cmd="${1:-}"
+    AGC_RETRY=(agent-flow.sh "$@")
     [ "$#" -eq 0 ] || shift
     case "${cmd}" in
         sync-main) cmd_sync_main "$@" ;;

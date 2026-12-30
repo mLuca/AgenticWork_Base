@@ -464,6 +464,7 @@ cmd_close_superseded() {
 
 main() {
     local cmd="${1:-}"
+    AGC_RETRY=(agent-pr.sh "$@")
     [ "$#" -eq 0 ] || shift
     case "${cmd}" in
         publish) cmd_publish "$@" ;;
