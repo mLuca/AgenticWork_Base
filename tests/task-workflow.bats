@@ -328,6 +328,32 @@ complete_t1() {
     [ "$(cat "$(git rev-parse --git-path agenticwork-gate-passed)")" = "check-template ${ran}" ]
 }
 
+@test "handoff: the envelope asks the Reviewer for its own gate run where just publish can't get to one" {
+    unset GH_TOKEN GITHUB_TOKEN
+    printf '.env\n' >> .git/info/exclude
+    claim
+    local tier own="so repeat \`just check-template\` in your clone"
+    run --separate-stderr tw handoff t-1 1 # no token
+    assert_output_contains "${own}"
+    for tier in 2 1; do
+        git switch -q main
+        printf '{"github": {"tier": %s}}\n' "${tier}" > .agenticwork.json
+        commit_all "tier ${tier}"
+        git switch -q task/t-1-one
+        git reset -q --hard "$(git log --format=%H --grep='^claim$')"
+        printf 'GH_TOKEN=tok-secret\n' > .env
+        run --separate-stderr tw handoff t-1 1
+        [ "${status}" -eq 0 ] || fail "${stderr}"
+        [[ "${output}${stderr}" != *tok-secret* ]] || fail "the token was printed"
+        if [ "${tier}" = 2 ]; then
+            assert_output_lacks "${own}"
+            assert_output_contains "rely on that gate run unless the skill names a reason to repeat it"
+        else
+            assert_output_contains "${own}"
+        fi
+    done
+}
+
 @test "handoff: runs check-template in the template and check in a derived project" {
     claim
     tw handoff t-1 1 >/dev/null 2>&1

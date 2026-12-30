@@ -246,7 +246,7 @@ open_review() {
 
 cmd_handoff() {
     [ "$#" -ge 2 ] || die "usage: handoff <id> <round> [note]"
-    local id="$1" round="$2" note="${3:-}" loc root branch file status gate code wl msg sha keep
+    local id="$1" round="$2" note="${3:-}" loc root branch file status gate code wl msg sha keep rely
     check_round "${round}"
     loc="$(task_branch_root)" || exit 1 # not a process substitution: its failure must stop us
     root="${loc%%$'\n'*}"
@@ -291,8 +291,12 @@ cmd_handoff() {
     else
         info "Send /clear to the Reviewer first, wait until it is idle again, then send the envelope: no other review is open."
     fi
-    printf "[HANDOFF:REVIEW] task=%s branch=%s commit=%s round=%s/3 worktree=%s gate=%s passed at %s — Please activate the review-task skill: read task state via \`taskmd -d %s/tasks\`, review commit %s in your clone, rely on that gate run unless the skill names a reason to repeat it, record the verdict with \`WORKER_TREE=%s just verdict %s <approve|changes|block> %s \"<summary>\"\`, and reply to pane %s with the envelope it prints.\n" \
-        "${id}" "${branch}" "${sha}" "${round}" "${root}" "${gate}" "${code}" "${root}" "${sha}" "${root}" "${id}" "${round}" "${HERDR_PANE_ID:-<worker_pane_id>}"
+    # Without a push by just publish, the run of the Worker would stay the only one before the human's push.
+    rely="rely on that gate run unless the skill names a reason to repeat it"
+    (agh_require_write) >/dev/null 2>&1 \
+        || rely="\`just publish\` can't push here (no token, or github.tier below 2), so repeat \`just ${gate}\` in your clone"
+    printf "[HANDOFF:REVIEW] task=%s branch=%s commit=%s round=%s/3 worktree=%s gate=%s passed at %s — Please activate the review-task skill: read task state via \`taskmd -d %s/tasks\`, review commit %s in your clone, %s, record the verdict with \`WORKER_TREE=%s just verdict %s <approve|changes|block> %s \"<summary>\"\`, and reply to pane %s with the envelope it prints.\n" \
+        "${id}" "${branch}" "${sha}" "${round}" "${root}" "${gate}" "${code}" "${root}" "${sha}" "${rely}" "${root}" "${id}" "${round}" "${HERDR_PANE_ID:-<worker_pane_id>}"
 }
 
 cmd_verdict() {
