@@ -1,16 +1,17 @@
 ---
 id: "tpl-070"
 title: "captain.sh merge: review and merge exactly the checked commit, or leave no approval behind"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-069"]
 touches:
   - "scripts/captain.sh"
   - "tests/captain.bats"
-tags: ["template-maintenance", "host-modes", "github"]
+tags: ["template-maintenance", "host-modes", "github", "approved"]
 verify:
   - type: bash
     run: "bats tests/captain.bats"
+completed_at: 2026-12-30
 ---
 
 # The Only Way a Captain Merges
