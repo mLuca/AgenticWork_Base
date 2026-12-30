@@ -1,6 +1,6 @@
 # Spec 0002: Agent-Agnostic Guards (Shared Deny List, Agent Identity, Token Broker)
 
-* **Status:** Approved (2026-12-27); Phase 1 implemented (2026-12-28, `tpl-032` to `tpl-034`); Phases 2 and 3 not implemented yet; amended 2026-12-28 while planning Phase 1 (§4.3: Claude Code's `.env` patterns, where the rendered files live) and 2026-12-29 while planning Phase 2 (§4.4, §4.8 D8: tag creation gets its own ruleset; §5: a branch the human pushed)
+* **Status:** Approved (2026-12-27); Phase 1 implemented (2026-12-28, `tpl-032` to `tpl-034`); Phase 2 implemented (2026-12-30, `tpl-059` to `tpl-065`); Phase 3 not implemented yet, it waits for a trigger; amended 2026-12-28 while planning Phase 1 (§4.3: Claude Code's `.env` patterns, where the rendered files live) and 2026-12-29 while planning Phase 2 (§4.4, §4.8 D8: tag creation gets its own ruleset; §5: a branch the human pushed)
 * **Date:** 2026-12-27
 * **Related ADRs:** `docs/adr/0013-agent-agnostic-guards.md` (Accepted; amends ADR-0005, ADR-0012 Decision 8 and spec 0001 Decision D1), ADR-0002, ADR-0003, ADR-0008, ADR-0010, ADR-0012, ADR-0014 (spec 0003: Phase 2 is chosen per project)
 
@@ -312,13 +312,13 @@ Phase 1, shared deny list:
 * [x] `codex execpolicy check` reports `forbidden` for each rendered Codex rule.
 
 Phase 2, agent identity:
-* [ ] With `merge_gate: "approval"`, `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass in `pull_request` mode). In the template it creates the `Tag creation` ruleset (admin bypass in `always` mode) whatever the gate is. Its read-back checks the exact bypass list of every ruleset.
-* [ ] With `approval`, `publish` refuses to push unless at least one `pull_request` rule on `main` requires an approval with both push settings. With `human`, it checks today's rules only.
-* [ ] `setup-github`'s token instructions name the classic scopes and the 90-day expiry.
-* [ ] A PR opened by the machine user can't be merged until the human approves it, and an agent push after the approval dismisses it.
-* [ ] The human's own PRs still merge, with every required check.
-* [ ] The recipes work end to end with the machine user's token (a live run like `tpl-025`).
-* [ ] `just check-template` passes.
+* [x] With `merge_gate: "approval"`, `setup-github` creates the approval ruleset (1 approval, stale approvals dismissed, last push approved, admin bypass in `pull_request` mode). In the template it creates the `Tag creation` ruleset (admin bypass in `always` mode) whatever the gate is. Its read-back checks the exact bypass list of every ruleset.
+* [x] With `approval`, `publish` refuses to push unless at least one `pull_request` rule on `main` requires an approval with both push settings. With `human`, it checks today's rules only.
+* [x] `setup-github`'s token instructions name the classic scopes and the 90-day expiry.
+* [x] A PR opened by the machine user can't be merged until the human approves it, and an agent push after the approval dismisses it.
+* [x] The human's own PRs still merge, with every required check.
+* [ ] The recipes work end to end with the machine user's token (a live run like `tpl-025`). Open: `just reopen` and `just close-superseded` have not run with it yet (`tpl-065`, follow-up).
+* [x] `just check-template` passes.
 
 Phase 3, broker (when built):
 * [ ] `herdr-start` refuses to start while `GH_TOKEN` or `GITHUB_TOKEN` is set in the dev container or the main checkout's `.env` has an uncommented `GH_TOKEN=` line.
