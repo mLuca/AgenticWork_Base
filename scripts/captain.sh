@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Captain mode of a host assistant (docs/adr/0015-host-assistant-modes.md): the start, the end and the
-# state of a run. See the usage text below. Every host assistant is a Buddy unless a run is active.
+# state of a run, and the way into the project's dev container. See the usage text below. Every host assistant
+# is a Buddy unless a run is active.
 #
 # It runs on the host with the human's own `gh` login, and only from its own clone of GitHub's main in
 # ~/.agenticwork/<owner>/<repo>/main. The container can write to the shared checkout, so nothing from there
 # may run with that login. The host may have macOS's bash 3.2 and BSD tools, or be Git Bash on Windows: use
-# only bash 3.2, git, gh and POSIX options, and no just or jq.
+# only bash 3.2, git, gh, docker and POSIX options, and no just or jq. bash 3.2 stops at an empty array with
+# `set -u`, so there are no arrays, only "$@".
 #
 # The run key prevents mix-ups: a second assistant, or a new conversation, can't carry on a run by accident.
 # It is not a secret, and no proof that the human asked for the run. Nothing here can check that.
@@ -17,14 +19,16 @@
 # An update can replace this file while bash still reads it. So everything is in functions, and the last
 # command is one group that ends with `exit`: bash has read the whole file before it runs anything.
 #
-# Exit codes: 0 done, 1 error or refused.
+# Exit codes: 0 done, 1 error or refused. exec and herdr pass on the exit code from the container, which can be
+# 1 as well. So its own errors start with "ERROR: captain.sh:", and it says so if a code came from docker exec.
+# Everything it says itself goes to stderr.
 set -euo pipefail
 
 MAX_HOURS=87600 # ten years; far below anything that could overflow
 NEWLINE=$'\n'
 ROOT="" RUN_DIR="" REPO="" TMP_FILE=""
 
-die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+die() { printf 'ERROR: captain.sh: %s\n' "$*" >&2; exit 1; }
 info() { printf '==> %s\n' "$*" >&2; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 
@@ -40,6 +44,14 @@ Usage: bash scripts/captain.sh <command>
   stop --key <run key>
             End the run.
   status    Show the run, whether the project allows one, and the open agent PRs.
+  exec [--key <run key>] [--workspace <path>] <recipe> [<args>]
+            Run a just recipe in the project's running dev container, in the main checkout.
+  herdr [--key <run key>] [--workspace <path>] <args>
+            Run the container's herdr.
+            --key        needed while a run is active; without a run, leave it out
+            --workspace  the project's folder on the host; without it, the one given to the last start
+            These options come first: everything from the recipe on belongs to the recipe. Output and exit
+            code are those of the command. It gets no stdin.
 
 It runs only on the host, from its own clone of GitHub's main. Create that once:
 
@@ -49,7 +61,7 @@ USAGE
 }
 
 usage_error() {
-    printf 'ERROR: %s\n\n' "$1" >&2
+    printf 'ERROR: captain.sh: %s\n\n' "$1" >&2
     usage >&2
     exit 1
 }
@@ -92,6 +104,11 @@ utc() {
 
 # Git Bash would rewrite arguments that look like paths, and a jq filter can.
 github() { MSYS_NO_PATHCONV=1 gh "$@"; }
+
+# The container's paths have to arrive as they are, too. docker never gets this script's stdin: a call inside a
+# `while read` loop would take the rest of the loop's input, and one with an open pipe could wait forever. No
+# recipe or herdr command that a host assistant needs reads from it: text is passed as an argument.
+docker_cli() { MSYS_NO_PATHCONV=1 docker "$@" </dev/null; }
 
 lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
 
@@ -298,6 +315,116 @@ new_key() {
     printf '%s\n' "${key}"
 }
 
+# --- the dev container -----------------------------------------------------------
+
+# is_workspace <path>: whether it is an absolute path of one line.
+is_workspace() {
+    case "$1" in
+        *[[:cntrl:]]*) return 1 ;;
+        /* | [A-Za-z]:[\\/]* | \\\\*) ;; # POSIX, a Windows drive, a Windows network path
+        *) return 1 ;;
+    esac
+}
+
+# plain_path <path>: print one spelling for all of a folder's: /e/dev/x, E:/dev/x and e:\dev\x\ are the same.
+# Two folders that differ only in case look the same as well. If both have a container, that is two matches.
+plain_path() {
+    local path
+    path="$(printf '%s\n' "$1" | tr "\\\\" / | tr '[:upper:]' '[:lower:]')"
+    case "${path}" in [a-z]:/*) path="/${path%%:*}${path#*:}" ;; esac
+    while [ "${#path}" -gt 1 ] && [ "${path%/}" != "${path}" ]; do path="${path%/}"; done
+    printf '%s\n' "${path}"
+}
+
+# find_container <workspace>: set CONTAINER to the ID of the one running dev container of this folder, and
+# CONTAINER_NAME. Names and labels of other containers are only compared and shown. Each container is asked for
+# on its own, with the label at the end, so a label with line breaks can't pass for another container. The dot
+# after it keeps an empty label, and line breaks at its end, which $(...) would remove.
+find_container() {
+    local wanted ids id facts state name label line all="" matches="" running=0
+    CONTAINER="" CONTAINER_NAME=""
+    command -v docker >/dev/null 2>&1 || die "docker not found."
+    wanted="$(plain_path "$1")"
+    ids="$(docker_cli ps --all --quiet --no-trunc --filter label=devcontainer.local_folder)" \
+        || die "could not list the containers. Is Docker running?"
+    while IFS= read -r id; do
+        [ -n "${id}" ] || continue
+        facts="$(docker_cli container inspect --format \
+            '{{println .State.Status}}{{println .Name}}{{index .Config.Labels "devcontainer.local_folder"}}.' "${id}")" \
+            || die "could not read the state of container ${id}. If it was just removed, run this again."
+        facts="${facts%.}"
+        state="${facts%%"${NEWLINE}"*}"
+        facts="${facts#*"${NEWLINE}"}"
+        name="${facts%%"${NEWLINE}"*}"
+        name="${name#/}"
+        label="${facts#*"${NEWLINE}"}"
+        line="${NEWLINE}  ${name} (${state}): ${label//[[:cntrl:]]/?}"
+        all="${all}${line}"
+        is_workspace "${label}" && [ "$(plain_path "${label}")" = "${wanted}" ] || continue
+        # docker exec needs this state: a paused container isn't enough.
+        if [ "${state}" = running ]; then
+            running=$((running + 1))
+            matches="${matches}${line}"
+            CONTAINER="${id}" CONTAINER_NAME="${name}"
+        fi
+    done <<<"${ids}"
+    [ "${running}" -ne 0 ] || die "no running dev container for $1. Start it, or name the project's folder with --workspace. The dev containers on this host:${all:- none}"
+    [ "${running}" -eq 1 ] || die "more than one running dev container for $1. Stop all but one:${matches}"
+}
+
+# find_checkout <workspace>: set CHECKOUT to the folder where CONTAINER mounts the workspace. Other mounts can be
+# above it, so only the folder's own one counts. Its source can be spelled like the folder, or be the path in the
+# virtual machine of Docker Desktop: /run/desktop/mnt/host/e/dev/x (WSL 2) or /host_mnt/e/dev/x.
+find_checkout() {
+    local wanted mounts type source destination
+    CHECKOUT=""
+    wanted="$(plain_path "$1")"
+    mounts="$(docker_cli container inspect --format \
+        '{{range .Mounts}}{{println .Type}}{{println .Source}}{{println .Destination}}{{end}}' "${CONTAINER}")" \
+        || die "could not read the mounts of ${CONTAINER_NAME}."
+    while IFS= read -r type && IFS= read -r source && IFS= read -r destination; do
+        [ "${type}" = bind ] || continue
+        source="$(plain_path "${source}")"
+        case "${wanted}" in
+            "${source}" | "${source#/run/desktop/mnt/host}" | "${source#/host_mnt}") ;;
+            *) continue ;;
+        esac
+        [ -z "${CHECKOUT}" ] || die "the container ${CONTAINER_NAME} mounts $1 more than once: at ${CHECKOUT} and ${destination}."
+        CHECKOUT="${destination}"
+    done <<<"${mounts}"
+    [ -n "${CHECKOUT}" ] || die "the container ${CONTAINER_NAME} doesn't mount $1 itself, so its folder in there is unknown."
+}
+
+# kept_workspace: print the path that start kept; nothing unless the file is exactly what write_private writes.
+kept_workspace() {
+    local file="${RUN_DIR}/captain-workspace" path="" more=""
+    [ -f "${file}" ] && [ ! -L "${file}" ] && [ -r "${file}" ] || return 0
+    { IFS= read -r path || path=""; IFS= read -r more && path="" || true; } < "${file}"
+    [ -n "${more}" ] || ! is_workspace "${path}" || printf '%s\n' "${path}"
+}
+
+# require_key <command> <key> <text sent to the container>...: whether the caller may use the container now. An
+# active run needs its key, so that a replaced Captain can't go on dispatching. A key without an active run belongs
+# to a Captain who doesn't know that the run is over. A Buddy has no key, and needs none while there is no run.
+require_key() {
+    local command="$1" key="$2" text
+    shift 2
+    load_run
+    if run_is_active; then
+        [ -n "${key}" ] || die "a Captain run is active, so ${command} needs its key: --key <run key>, before the recipe or command."
+        key_fits "${key}" || die "this key doesn't belong to the active run. If it was yours, another run has replaced it: you are a Buddy now."
+        for text; do
+            case "${text}" in *"${RUN_KEY}"*) die "the arguments contain the key of the run. It must not get into the container." ;; esac
+        done
+    elif [ -n "${key}" ]; then
+        case "${RUN_STATE}" in
+            over) die "there is no active run: its time limit has passed. You are a Buddy now." ;;
+            damaged) die "there is no active run: its record is damaged. You are a Buddy now." ;;
+            *) die "there is no active run that this key could belong to. You are a Buddy now." ;;
+        esac
+    fi
+}
+
 # --- commands --------------------------------------------------------------------
 
 start_command() {
@@ -321,12 +448,7 @@ start_command() {
     [ "${scopes}" -le 1 ] || usage_error "start takes one scope: put it in quotes."
     problem="$(scope_problem "${scope}")"
     [ -z "${problem}" ] || usage_error "${problem}."
-    case "${workspace}" in
-        *[[:cntrl:]]*) workspace="" ;;
-        /* | [A-Za-z]:[\\/]* | \\\\*) ;; # POSIX, a Windows drive, a Windows network path
-        *) workspace="" ;;
-    esac
-    [ -n "${workspace}" ] || usage_error "--workspace needs the absolute path of the project's folder on the host."
+    is_workspace "${workspace}" || usage_error "--workspace needs the absolute path of the project's folder on the host."
 
     require_clone
     update_clone
@@ -428,6 +550,40 @@ status_command() {
     fi
 }
 
+# container_command <exec|herdr> [<option>...] <argument>...: run just or herdr in the container.
+container_command() {
+    local command="$1" program=herdr key="" workspace="" code=0
+    shift
+    [ "${command}" = herdr ] || program=just
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --key | --workspace)
+                [ "$#" -ge 2 ] && [ -n "$2" ] || usage_error "$1 needs a value."
+                if [ "$1" = --key ]; then key="$2"; else workspace="$2"; fi
+                shift 2
+                ;;
+            -*) usage_error "unknown option: ${1%%=*}" ;; # what follows could be the key
+            *) break ;;
+        esac
+    done
+    [ -n "${1:-}" ] || usage_error "${command} needs something to run."
+    [ -z "${workspace}" ] || is_workspace "${workspace}" || usage_error "--workspace needs an absolute path on the host."
+
+    require_clone
+    require_key "${command}" "${key}" "$@"
+    if [ -z "${workspace}" ]; then
+        workspace="$(kept_workspace)"
+        [ -n "${workspace}" ] || die "no usable path is kept from an earlier start. Name the project's folder on the host with --workspace."
+    fi
+    find_container "${workspace}"
+    find_checkout "${workspace}"
+    # No -t: a terminal would put carriage returns into the output. No -i: see docker_cli. No login shell is needed
+    # to find just and herdr, and no shell at all means that nothing expands the arguments.
+    docker_cli exec -w "${CHECKOUT}" "${CONTAINER}" "${program}" "$@" || code=$?
+    [ "${code}" -eq 0 ] || info "docker exec returned ${code} for '${program} $1' in ${CONTAINER_NAME}. This is not an error of captain.sh."
+    exit "${code}"
+}
+
 main() {
     [ "${AGENTIC_WORK_CONTAINER:-}" != 1 ] || die "captain.sh never runs in the container: a Captain works on the host, with the human's own gh login."
     trap '[ -z "${TMP_FILE}" ] || rm -f "${TMP_FILE}"' EXIT
@@ -438,6 +594,7 @@ main() {
         start) start_command "$@" ;;
         stop) stop_command "$@" ;;
         status) status_command "$@" ;;
+        exec | herdr) container_command "${command}" "$@" ;;
         help | -h | --help) usage ;;
         *) usage_error "unknown command: ${command}" ;;
     esac
