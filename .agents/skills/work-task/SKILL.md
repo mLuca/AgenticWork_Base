@@ -27,7 +27,7 @@ Use this skill when implementing a task from `tasks/`. Compose it with the globa
 | 0 | Success | Continue |
 | 1 | Error, or red CI, a conflict or a timeout from `pr-status` | Read the message and the envelope |
 | 2 | Nothing to do, or waiting for the human (`pick`) | Stop and report the reason |
-| 3 | Needs the host: no usable token (Tier 0), `main` not verifiably protected, or a push that changes `.github/workflows/` | Give the human the printed commands and wait. Do not work around it |
+| 3 | Needs the host: no usable token (Tier 0), a write while `github.tier` is below 2, `main` not verifiably protected (with `github.merge_gate: approval` also when the approval rule is missing), or a push that changes `.github/workflows/` | Give the human the printed commands and wait. Do not work around it |
 
 ## Procedure
 
@@ -93,7 +93,7 @@ If the task file names a PR that this one replaces, run `just close-superseded <
 
 | `pr-status` prints | What you do |
 | :--- | :--- |
-| `[CI:GREEN]` | The PR is now marked ready for review. Report its URL to the Captain or human. If the recipe says that the PR stays a draft (`pr.ready_on_green: false`), report that CI is green and that the human marks it ready; don't do it yourself. You may continue with step 1 for the next task |
+| `[CI:GREEN]` | The PR is now marked ready for review. Report its URL to the Captain or human. If the recipe says that the PR stays a draft (`pr.ready_on_green: false`), report that CI is green and that the human marks it ready; don't do it yourself. With `github.merge_gate: approval` the human approves the PR before merging, and any later push voids that approval: push nothing more unless the human asks for it. You may continue with step 1 for the next task |
 | `[CI:RED] failed=<names>` | Read the log excerpt it shows, then `just reopen <id> "<reason, with the run's URL>"` |
 | `[PR:CONFLICT]` | `just reopen <id> "conflict with main"` |
 | `[CI:TIMEOUT]` | The PR keeps its state. Report it to the human |
@@ -104,4 +104,4 @@ It also shows review comments by the repository owner, and only counts those of 
 * **`[TASK:REOPENED] next_round=<N>`**: the task is `in-progress` again. Fix it test-first. For a conflict, run `just sync-main` and then `git merge origin/main` in the worktree. Commit, then continue with step 5 for round `<N>`; after approval, complete, publish and watch CI again. This round counts toward the limit of 3.
 * **`[ESCALATE:BLOCKED]`**: Round 3 is used up. The task is `blocked`, and the PR says so. Stop and report to the human.
 
-**When `publish` exits 3** the branch is complete but not on GitHub: hand the printed commands to the human. In Tier 0 the human then also watches CI. After a host push for a workflow change, continue with `just pr-status <id>`.
+**When `publish` exits 3** the branch is complete but not on GitHub: hand the printed commands to the human. In Tier 0 the human then also watches CI. After a host push for a workflow change, continue with `just pr-status <id>`. With `github.merge_gate: approval`, tell the human that their own approval doesn't count for a branch they pushed themselves: such a PR merges through the admin bypass, once its checks pass.

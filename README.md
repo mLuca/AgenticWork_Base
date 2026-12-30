@@ -12,7 +12,7 @@ A reusable, agent-agnostic project template and DevContainer base for structured
 | **4. Durable Design Memory** | Git-tracked `docs/architecture.md`, append-only `docs/adr/`, and feature `docs/specs/` |
 | **5. Task Planning & Parallel Tracks** | [`driangle/taskmd`](https://github.com/driangle/taskmd) (one Markdown file per task in `tasks/` with `dependencies`, `touches`, and `verify:`) |
 | **6. Agent-Agnostic Core & CI** | Canonical `AGENTS.md` + `.agents/skills/` + `.githooks/pre-push` + `.github/workflows/ci.yml`, with thin adapters for **`agy`**, **`claude`**, and **`codex`** |
-| **7. Agent GitHub Layer** | `just` recipes that take a task from pick-up to a ready PR; the human merges. Only these recipes read the single-repository token (see below, [ADR-0012](./docs/adr/0012-agent-published-draft-prs.md)) |
+| **7. Agent GitHub Layer** | `just` recipes that take a task from pick-up to a ready PR; the human merges. Only these recipes read the agents' GitHub token (see below, [ADR-0012](./docs/adr/0012-agent-published-draft-prs.md)) |
 
 **The agent GitHub layer in detail**
 
@@ -22,14 +22,16 @@ A reusable, agent-agnostic project template and DevContainer base for structured
 | `scripts/agent-flow.sh` | `just sync-main`, `just pick`, `just start-task`, `just cleanup-merged` |
 | `scripts/agent-pr.sh` | `just publish`, `just pr-status`, `just close-superseded` |
 | `scripts/task-workflow.sh` | `just handoff`, `just verdict`, `just record-verdict`, `just reopen` (task state) |
-| `scripts/setup-github.sh` | `just setup-github`: run by the human on the host; applies the rulesets in `.github/rulesets/` |
+| `scripts/setup-github.sh` | `just setup-github`: run by the human on the host; applies the rulesets in `.github/rulesets/` and explains the token, both for the declared `github.tier` and `github.merge_gate` |
 | `scripts/agent-config.sh` | Reads and validates `.agenticwork.json`, the [project settings](#project-settings-agenticworkjson) the recipes use |
 
 * **Token:** it lives only in the main checkout's `.env`. The recipes read it on each run and hand it only to the `gh` and `git` processes they start, so no pane has it in its environment. This is not a hard wall: an agent could read the file, which `AGENTS.md` and the deny rules of Claude Code and `agy` forbid. Codex has rules for commands (`gh`, `git push`) but can't deny file reads, and even with Claude Code's rule a recursive `grep` prints the file's lines.
 * **Push allow list:** only `task/*`, `plan/*` and `fix/*` branches, fast-forward only. Never `main`, never a tag, never a force push.
-* **Fail-closed rule check:** `just publish` pushes only after GitHub confirms that `main` requires a PR and the approval check and blocks force pushes and deletion. If that cannot be confirmed, nothing is pushed.
+* **Fail-closed rule check:** `just publish` pushes only after GitHub confirms that `main` requires a PR and the approval check and blocks force pushes and deletion. With `github.merge_gate: approval`, `main` must also require your approval. If that cannot be confirmed, nothing is pushed.
 * **Exit codes:** 0 success, 1 error, 2 idle (nothing to do, or waiting for you), 3 needs host (run the printed commands yourself).
-* **The merge is a rule, not a wall:** the token could merge a PR whose checks pass. ADR-0012 records this risk and the upgrade path, a separate agent identity with a required approval.
+* **Who merges:** always you, never an agent. How hard that is depends on `github.merge_gate` ([ADR-0013](./docs/adr/0013-agent-agnostic-guards.md), [ADR-0014](./docs/adr/0014-project-configuration.md)):
+  * **`human` (default): a rule, not a wall.** The Tier 2 token belongs to your own account, so it could merge a PR whose checks pass.
+  * **`approval`: a wall.** The token belongs to a separate machine user, and GitHub refuses to merge an agent's PR until you have approved its last push.
 
 See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0015`) for the full design rationale and security boundaries.
 
@@ -89,7 +91,7 @@ Releases of the template itself are tagged `vX.Y.Z`, a separate namespace from `
 2. Add your language toolchain (Python, Rust, Go, .NET, etc.) to `.devcontainer/Dockerfile` and keep `ARG BASE_IMAGE_TAG` pinned to the base image version you built (bump it deliberately when you adopt a newer base image).
 3. Open the project in your IDE's **Reopen in Container** workflow (or DevContainer CLI).
    * `.devcontainer/post-create.sh` automatically wires global Superpowers skills, Herdr integrations (`antigravity-cli`, `claude`, `codex`), container-safe autonomous defaults (with best-effort `agy` deny rules; those for Claude Code and Codex are root-owned files in the image), and the `.claude/skills -> ../.agents/skills` symlink. **Windows hosts:** creating that symlink on the bind-mounted folder needs **Developer Mode** (Settings → System → For developers), or a clone in the WSL2 filesystem. Without it, post-create still completes but prints a boxed `WARNING` (Claude Code then does not load the repo skills); enable Developer Mode and rebuild, or rerun `bash .devcontainer/post-create.sh`.
-   * The base image activates the tracked `.githooks/pre-push` guard through `includeIf` rules in its root-owned `/etc/gitconfig`, for repositories under `/workspaces/` and `/tmp/herdr-review/` **inside the container only** (ADR-0009). Other repositories cloned in the container keep their own hooks, your host `.git/config` is never modified, and host pushes are unaffected. The hook is a soft guardrail (`git push --no-verify` bypasses it). The hard boundary is **credentials**: the container holds no write token by default (provided VS Code's credential forwarding is off, see step 3), and a `Contents: write` token belongs in `.env` only when `main` has server-side protection (step 5).
+   * The base image activates the tracked `.githooks/pre-push` guard through `includeIf` rules in its root-owned `/etc/gitconfig`, for repositories under `/workspaces/` and `/tmp/herdr-review/` **inside the container only** (ADR-0009). Other repositories cloned in the container keep their own hooks, your host `.git/config` is never modified, and host pushes are unaffected. The hook is a soft guardrail (`git push --no-verify` bypasses it). The hard boundary is **credentials**: the container holds no write token by default (provided VS Code's credential forwarding is off, see step 3), and a token that can write belongs in `.env` only when `main` has server-side protection (step 5).
 
 ### 3. Authenticate Your Agent CLIs (Once per Project)
 
@@ -116,21 +118,39 @@ git config --file ~/.config/git/config user.email "you@example.com"
 ```
 If VS Code still copies your host `~/.gitconfig`, the first container creation seeds the volume from it automatically.
 
-> **Keep account-wide GitHub logins out of the container.** Do **not** mount a shared `~/.config/gh` volume (an account-wide OAuth token breaks project isolation), and keep full `gh` auth on your host. "No token" only means "no GitHub credentials" if VS Code's credential forwarding is switched off (above) or VS Code is not attached while agents run. A `Contents: write` token belongs in `.env` only when `main` has **server-side** protection. GitHub Free **private** repositories cannot enable it (the API returns HTTP 403), so there a write token would let an agent push to `main` directly; `just publish` refuses in that case. All tiers are documented in [.env.example](./.env.example) and [ADR-0005](./docs/adr/0005-github-token-tiers-and-pin-automation.md).
+> **Keep account-wide GitHub logins out of the container.** Do **not** mount a shared `~/.config/gh` volume (an account-wide OAuth token breaks project isolation), and keep full `gh` auth on your host. "No token" only means "no GitHub credentials" if VS Code's credential forwarding is switched off (above) or VS Code is not attached while agents run. A token that can write belongs in `.env` only when `main` has **server-side** protection. GitHub Free **private** repositories cannot enable it (the API returns HTTP 403), so there a write token would let an agent push to `main` directly; `just publish` refuses in that case. All tiers are documented in [.env.example](./.env.example) and [ADR-0005](./docs/adr/0005-github-token-tiers-and-pin-automation.md).
 
 ### 4. Run Onboarding Task `001`
 
-Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md): run `just init-project` to delete the template-only files (template tasks, `tests/`, `template.just`, …; see [ADR-0007](./docs/adr/0007-template-project-split-and-init.md)), replace the fail-loud placeholders in `justfile` (`just check`), enable the `project-checks` job in `.github/workflows/ci.yml`, run `just setup-github` on the host (step 5), review the [project settings](#project-settings-agenticworkjson), and fill in `AGENTS.md` and `docs/architecture.md`.
+Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md): run `just init-project` to delete the template-only files (template tasks, `tests/`, `template.just`, …; see [ADR-0007](./docs/adr/0007-template-project-split-and-init.md)), replace the fail-loud placeholders in `justfile` (`just check`), enable the `project-checks` job in `.github/workflows/ci.yml`, review the [project settings](#project-settings-agenticworkjson), choose `github.tier` and `github.merge_gate` there and only then run `just setup-github` on the host (step 5), and fill in `AGENTS.md` and `docs/architecture.md`.
 
 *(Inside `AgenticWork_Base` itself the gate is `just check-template`: task files, shellcheck, JSON config, hadolint, the image and CI pins, a drift check that keeps [explainer/index.html](./explainer/index.html) on the current Ubuntu release and `base-image/VERSION`, a docs drift check (`just check-docs-drift`: the ADR index, stale "Proposed" ADRs, and the ADR range and the [settings table](#project-settings-agenticworkjson) in this file), and the bats suite in `tests/`. `just pick` skips task `001` there; `just next-template` / `just tracks-template` show the queue.)*
 
 ### 5. Let Agents Publish Their Own PRs (Optional, Once per Project)
 
-By default the container has no GitHub token (**Tier 0**): agents commit locally, and you push, open PRs and merge from the host. With a single-repository token (**Tier 2**), agents push their own branches, open draft PRs and watch CI, and you only review and merge ([ADR-0012](./docs/adr/0012-agent-published-draft-prs.md)):
+By default the container has no GitHub token (**Tier 0**): agents commit locally, and you push, open PRs and merge from the host. With a token that can write (**Tier 2**), agents push their own branches, open draft PRs and watch CI, and you only review and merge ([ADR-0012](./docs/adr/0012-agent-published-draft-prs.md)):
 
-1. **After `just init-project` is committed and pushed** (before that, the script would also apply the template's own rulesets, whose checks a new project does not have): on the **host**, with your own `gh` login: `just setup-github --dry-run`, then `just setup-github` (without `just`, for example in Git Bash on Windows: `bash scripts/setup-github.sh`). It protects `main` with the tracked rulesets in `.github/rulesets/`, turns on automatic deletion of merged branches, and prints how to create the token. Exit 3 means your plan has no rulesets (a private repository on GitHub Free): stay on Tier 0.
-2. Create the fine-grained token exactly as printed: this repository only, at most 90 days, **Contents** and **Pull requests** read and write, **Actions** read, and no access to **Workflows** and **Administration**.
-3. Copy [.env.example](./.env.example) to `.env` in the main checkout and set `GH_TOKEN` there. Leave the `--env-file` line in `devcontainer.json` commented out: only the `just` recipes read the token, no agent pane has it in its environment, and changing it needs no rebuild.
+1. **Choose `github.tier` and `github.merge_gate`** in [.agenticwork.json](#project-settings-agenticworkjson), then commit and push, together with the result of `just init-project` or after it. Do this before the next step: `just init-project` keeps the template's file, and `just setup-github` applies whatever it declares.
+   * **`github.tier`** is the most the recipes may do, whatever the token allows: `2` (default) publishes, `1` only reads PRs and CI, `0` never uses a token.
+   * **`github.merge_gate`** decides what GitHub requires for a merge into `main`:
+
+     | | `human` (default) | `approval` |
+     | :--- | :--- | :--- |
+     | **Choose it for** | A project with one account, such as a personal prototype | Public or shared projects (recommended) |
+     | **GitHub requires** | A PR with green checks | The same, plus your approval of the last push |
+     | **Could the agents' token merge?** | Yes, a PR whose checks pass. Only the agents' rules forbid it | Not before you have approved the PR |
+     | **Tier 2 token** | Fine-grained, of your own account | Classic, of a machine user: a second GitHub account that you control and only the agents use |
+     | **The token reaches** | This repository | Every repository the machine user can write to, so invite it only to projects run with agents |
+
+     `approval` is meant for Tier 2. On Tiers 0 and 1 you open every PR yourself, and GitHub doesn't let you approve your own.
+2. **Protect `main`,** after `just init-project` and the two settings are committed and pushed (before `init-project`, the script would also apply the template's own rulesets, whose checks a new project does not have): on the **host**, with your own `gh` login: `just setup-github --dry-run`, then `just setup-github` (without `just`, for example in Git Bash on Windows: `bash scripts/setup-github.sh`). It protects `main` with the tracked rulesets in `.github/rulesets/`, turns on automatic deletion of merged branches, and prints how to create the token for your tier and gate. Exit 3 means your plan has no rulesets (a private repository on GitHub Free): Tier 2 and `approval` are not possible, so stay on Tier 0 or 1.
+3. **Create the token exactly as printed,** expiring in at most 90 days:
+   * **Tier 2 with `human`:** a fine-grained token for this repository only, with **Contents** and **Pull requests** read and write, **Actions** read, and no access to **Workflows** and **Administration**.
+   * **Tier 2 with `approval`:** give the machine user write access to the repository, never admin, and accept the invitation as that account. Signed in as that account, create a classic token with only the scope `public_repo` (public repository) or `repo` (private). Never `workflow`, `admin:*` or `delete_repo`.
+   * **Tier 1:** a fine-grained token for this repository only, with **Contents**, **Pull requests** and **Actions** read. **Tier 0:** no token.
+4. Copy [.env.example](./.env.example) to `.env` in the main checkout and set `GH_TOKEN` there. Leave the `--env-file` line in `devcontainer.json` commented out: only the `just` recipes read the token, no agent pane has it in its environment, and changing it needs no rebuild.
+
+**Changing the tier or gate later:** merge the change to `.agenticwork.json`, run `git pull --ff-only` on the host, run `just setup-github` again, and replace the token in `.env` as it prints. After a change to `approval`, `just publish` exits 3 until the new ruleset is active. After a change back to `human`, the script only names the approval ruleset; `just setup-github --yes` deletes it.
 
 ---
 
@@ -182,9 +202,17 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
 4. **Publish (Worker):** After approval, the Worker runs **`just publish <id>`** (checks the protection of `main`, re-runs the gate, pushes, opens a draft PR) and **`just pr-status <id>`**, which waits for GitHub CI and marks the PR ready for review once it is green (unless `pr.ready_on_green` is `false`). Red CI, a merge conflict, or changes you request on the PR go through **`just reopen <id> "<reason>"`**: the PR becomes a draft again and the next review round starts, still within the limit of 3. While a ready PR waits for you, the Worker may take the next task; `just pick` stops at `pr.max_open` open agent PRs (2 by default) and skips tasks that touch the same files.
 5. **Merge (Human Gate):** Review the PR once it is marked ready, and merge it (with `pr.ready_on_green: false`, the Worker tells you when CI is green, and you mark it ready yourself). Look closely at the files its body lists under **Gate changes**: they decide what the checks on this PR prove. The merge is what lands `completed` on `main`: `main` only ever holds `pending` and `completed` tasks, and nobody sets `completed` there by hand ([ADR-0006](./docs/adr/0006-task-state-and-merge-completion.md)). The `task-approvals` CI job (`just check-task-approvals`) fails any change that sets a task `completed` without the `approved` tag; the only exemption is human-gate tasks that were already tagged `human` before the change (they have no Reviewer).
 
+   With `github.merge_gate: human`, that is all. With **`approval`**, GitHub also requires an approval, and how you merge depends on who pushed:
+
+   | PR | How you merge it |
+   | :--- | :--- |
+   | **An agent's PR** | Approve it, then merge it. A push after your approval voids it, and you have to approve again |
+   | **Your own PR** | You can't approve your own PR. Merge it through the bypass that GitHub offers admins on the PR page. Every required check still applies |
+   | **An agent's branch that you pushed,** for example because it changes a file in `.github/workflows/` | Through the bypass as well: your approval doesn't count for your own push |
+
    Afterwards there is nothing to do on the host. `just cleanup-merged` removes the worktree, the branches and the Reviewer clone's leftovers, and `just pick` starts from a freshly synced `main`. Run `cleanup-merged` only inside the container, because worktrees are registered with container paths. The Captain then promotes `FOLLOW-UP:` worklog entries into new tasks on a `plan/<slug>` branch.
 
-**Without a token (Tier 0)** the loop is the same, but every recipe that needs GitHub prints the exact commands for you to run on the host and exits 3. You push the approved branch, open the PR, and check CI before merging: until then the only gate was the local one the Worker and Reviewer ran. A public repository can still be fetched from the container. In a **private** one `just sync-main` exits 3 as well, so after every merge run `git pull --ff-only` on the host; the agents then use `just pick --offline` and `just start-task --offline <id>`.
+**Without a token, or with `github.tier: 0` (Tier 0),** the loop is the same, but every recipe that needs GitHub prints the exact commands for you to run on the host and exits 3. You push the approved branch, open the PR, and check CI before merging: until then the only gate was the local one the Worker and Reviewer ran. A public repository can still be fetched from the container. In a **private** one `just sync-main` exits 3 as well, so after every merge run `git pull --ff-only` on the host; the agents then use `just pick --offline` and `just start-task --offline <id>`.
 
 ---
 

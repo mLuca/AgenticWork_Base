@@ -180,7 +180,7 @@ close-superseded id pr:
 # GitHub Setup (ADR-0012; human, on the host)
 # ==============================================================================
 
-# Human, on the host: apply .github/rulesets/, enable branch deletion on merge, explain the agents' token ([--dry-run])
+# Human, on the host: apply .github/rulesets/, enable branch deletion on merge, explain the agents' token, all as .agenticwork.json declares ([--dry-run]; [--yes] confirms deleting the approval ruleset)
 [positional-arguments]
 setup-github *args:
     @bash ./scripts/setup-github.sh "$@"

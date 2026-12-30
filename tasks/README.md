@@ -50,7 +50,7 @@ just close-superseded <id> <pr>          # Close a PR the task file names as rep
 
 `pick` stops while `pr.max_open` agent PRs are open (2 by default). This and the other defaults above are set in `.agenticwork.json`, which the recipes read from `main` (ADR-0014).
 
-Exit codes: 0 success, 1 error, 2 nothing to do or waiting for the human, 3 the human must run the printed commands on the host. Exit 3 is normal without a GitHub token (Tier 0, see `.env.example`). In a private repository without a token, the human runs `git pull --ff-only` on the host and the agents add `--offline` to `pick` and `start-task`.
+Exit codes: 0 success, 1 error, 2 nothing to do or waiting for the human, 3 the human must run the printed commands on the host. Exit 3 is normal without a GitHub token (Tier 0, see `.env.example`) and for every write while `github.tier` is below 2. In a private repository without a token, the human runs `git pull --ff-only` on the host and the agents add `--offline` to `pick` and `start-task`.
 
 ## Task State & Worklogs
 
@@ -61,7 +61,7 @@ Exit codes: 0 success, 1 error, 2 nothing to do or waiting for the human, 3 the 
 
 ## Status Lifecycle
 
-`pending` → `in-progress` (Worker claimed on its branch) → `in-review` (`just handoff`: gate passed, handed off) → `in-review` + tag `approved` (Reviewer approved) → `completed` + tag `approved` (`just record-verdict <id> complete`, the branch's final commit) → `just publish` and `just pr-status` (draft PR, ready on green CI). Only the human merges. Merging the PR makes it `completed` on `main` at that moment, so dependents stay blocked until then. `changes` verdicts return the task to `in-progress`, and so does `just reopen` after red CI, a conflict or a change request on the PR; the 3-round circuit breaker (or an external blocker) sets `blocked`.
+`pending` → `in-progress` (Worker claimed on its branch) → `in-review` (`just handoff`: gate passed, handed off) → `in-review` + tag `approved` (Reviewer approved) → `completed` + tag `approved` (`just record-verdict <id> complete`, the branch's final commit) → `just publish` and `just pr-status` (draft PR, ready on green CI). Only the human merges; with `github.merge_gate: approval` (ADR-0013, ADR-0014) GitHub also requires the human's approval first. Merging the PR makes it `completed` on `main` at that moment, so dependents stay blocked until then. `changes` verdicts return the task to `in-progress`, and so does `just reopen` after red CI, a conflict or a change request on the PR; the 3-round circuit breaker (or an external blocker) sets `blocked`.
 
 CI rejects any change that sets `completed` without the `approved` tag. Human-gate tasks (tagged `human` before the change, e.g. "build and tag the base image") have no Reviewer and are exempt.
 
