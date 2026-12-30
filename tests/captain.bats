@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# scripts/captain.sh: the start, stop and status of a Captain run, and exec and herdr (spec 0004 §4.2, §4.6, §5;
-# ADR-0015). GitHub is a local bare repository plus a fake `gh` that applies the script's real --jq filters.
+# scripts/captain.sh: the start, stop and status of a Captain run, exec and herdr, and check-pr (spec 0004 §4.2,
+# §4.5, §4.6, §5; ADR-0015). GitHub is a local bare repository plus a fake `gh` that applies the script's real --jq filters.
 # Docker is a fake that fills in the script's real --format templates.
 
 bats_require_minimum_version 1.5.0
@@ -54,15 +54,27 @@ set -euo pipefail
 all="$*"
 echo "${all//$'\n'/ }" >> "${CALLS}"
 [ ! -e "${HUB}/gh-fails" ] || { cat "${HUB}/gh-fails" >&2; exit 1; }
-filter=.
-while [ "$#" -gt 0 ]; do [ "$1" != --jq ] || filter="$2"; shift; done
+filter=. pages=first
+while [ "$#" -gt 0 ]; do
+    case "$1" in --jq) filter="$2" ;; --paginate) pages=all ;; esac
+    shift
+done
 case "${all}" in
+    "repo view acme/widgets --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed "*) file=repo.json ;;
+    "pr view 5 -R acme/widgets --json "*) file=pr.json ;;
+    "api user --jq "*) file=user.json ;;
+    "api --paginate repos/acme/widgets/commits/"*"/check-runs?per_page=100 "* | "api --paginate repos/acme/widgets/commits/"*"/status?per_page=100 "*)
+        file="${all#*/commits/}"
+        file="${file%%\?*}"
+        file="${file/\//-}.json" # <commit>-check-runs.json, <commit>-status.json
+        ;;
     "repo view acme/widgets --json viewerPermission "*) file=repo.json ;;
     "api --paginate repos/acme/widgets/rules/branches/main"*) file=rules.json ;;
     "pr list -R acme/widgets --state open "*) file=prs.json ;;
     *) echo "fake gh: no route for ${all}" >&2; exit 99 ;;
 esac
-"${REAL_JQ}" -rc "${filter}" "${HUB}/${file}"
+# A file can hold several documents: the pages of the answer. The filter runs on each, as in the real gh.
+if [ "${pages}" = all ]; then "${REAL_JQ}" -rc "${filter}" "${HUB}/${file}"; else "${REAL_JQ}" -nrc "input | ${filter}" "${HUB}/${file}"; fi
 STUB
     chmod +x "${STUB_GH_DIR}/bin/gh"
 }
@@ -1104,6 +1116,782 @@ main" ] || fail "$(ls -A "${RUNS}")"
     captain exec --workspace /e/dev/widgets pick
     [ "$(git -C "${CLONE}" rev-parse HEAD)" = "${before}" ]
     [ "$(ls -A "${RUNS}")" = main ] || fail "$(ls -A "${RUNS}")"
+}
+
+# --- check-pr: the conditions for a merge --------------------------------------------
+
+# task <file> <id> <status> [<tag>...]: a task file of the seed
+task() {
+    local path="${SEED}/tasks/$1" id="$2" status="$3"
+    shift 3
+    mkdir -p "$(dirname "${path}")"
+    printf -- '---\nid: "%s"\ntitle: "Task"\nstatus: %s\ntags: [%s]\n---\n\n# Task\n' "${id}" "${status}" "$(IFS=,; echo "$*")" > "${path}"
+}
+
+# project [<gate path>...]: a main with tasks, and a run in progress. t-1-b has a longer id than t-1, h-1 is for a human.
+project() {
+    config true approval "$@"
+    task t-1.md t-1 pending x
+    task t-1-b.md t-1-b pending x
+    task sub/h-1.md h-1 pending human x
+    task done.md t-9 completed approved
+    mkdir -p "${SEED}/src"
+    echo one > "${SEED}/src/a.txt"
+    push_main "project"
+    echo '{"login":"human"}' > "${HUB}/user.json"
+    echo '{"viewerPermission":"ADMIN","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true}' > "${HUB}/repo.json"
+    green_on "$(in_seed rev-parse main)"
+    started
+}
+
+in_seed() { git -C "${SEED}" "$@"; }
+branch() { in_seed checkout -q -f -B "$1" main; }
+
+FIRST="Workflow & Tooling Checks"
+SECOND="Completed tasks carry the approved tag"
+# run_of <name> [<state> [<started> [<app id> [<id>]]]]: a check run as GitHub's API shows it. A dash as the start means none.
+run_of() {
+    "${REAL_JQ}" -nc --arg name "$1" --arg state "${2:-success}" --arg started "${3:-2026-01-01T10:00:00Z}" --argjson app "${4:-15368}" --argjson id "${5:-1}" '
+        ($state | IN("queued", "in_progress")) as $open
+        | {id: $id, name: $name, app: {id: $app}, status: (if $open then $state else "completed" end),
+           conclusion: (if $open then null else $state end), started_at: (if $started == "-" then null else $started end)}'
+}
+# runs_on <commit>: the check runs from stdin become the answer for this commit, on one page. No commit statuses.
+runs_on() {
+    "${REAL_JQ}" -sc '{total_count: length, check_runs: .}' > "${HUB}/$1-check-runs.json"
+    echo '{"statuses":[]}' > "${HUB}/$1-status.json"
+}
+all_green() { run_of "${FIRST}"; run_of "${SECOND}"; }
+green_on() { all_green | runs_on "$1"; }
+
+# open_pr: commit everything on the seed's branch and open it as PR 5 by the agents' account, with green checks. Sets SHA.
+open_pr() {
+    (cd "${SEED}" && git add -A && git commit -q --allow-empty -m "work")
+    SHA="$(in_seed rev-parse HEAD)"
+    in_seed push -q -f "${HUB}/widgets.git" HEAD:refs/pull/5/head
+    "${REAL_JQ}" -n --arg sha "${SHA}" --arg branch "$(in_seed symbolic-ref --short HEAD)" \
+        '{state: "OPEN", isDraft: false, baseRefName: "main", isCrossRepository: false, headRefOid: $sha, mergeable: "MERGEABLE",
+          author: {login: "agents"}, headRefName: $branch}' > "${HUB}/pr.json"
+    green_on "${SHA}"
+}
+# pr_is <jq filter>: change what GitHub says about the PR
+pr_is() {
+    "${REAL_JQ}" "$1" "${HUB}/pr.json" > "${HUB}/pr.new"
+    mv "${HUB}/pr.new" "${HUB}/pr.json"
+}
+# task_pr: a branch that completes t-1, approved
+task_pr() {
+    branch task/t-1-do-it
+    task t-1.md t-1 completed approved
+    echo two > "${SEED}/src/a.txt"
+    open_pr
+}
+
+check_pr() { captain check-pr 5 "${SHA}" --key "${KEY}" "$@"; }
+assert_only_reads() {
+    local writes
+    writes="$(grep -vE '^(repo view|pr view|pr list|api user|api --paginate) ' "${CALLS}" || true)"
+    writes+="$(grep -E ' (-X|--method|-f|-F|--field|--raw-field|--input)([ =]|$)' "${CALLS}" || true)"
+    [ -z "${writes}" ] || fail "gh was asked for more than reading:" "${writes}"
+}
+mergeable() {
+    run --separate-stderr check_pr "$@"
+    [ "${status}" -eq 0 ] || fail "expected exit 0, got ${status}" "${stderr}"
+    assert_only_reads
+}
+# not_mergeable <condition> <text> [<option>...]: exit 2 with the condition and the reason, and nothing on stdout
+not_mergeable() {
+    local condition="$1" text="$2"
+    shift 2
+    run --separate-stderr check_pr "$@"
+    [ "${status}" -eq 2 ] || fail "expected exit 2 for ${condition}, got ${status}" "${output}" "${stderr}"
+    [ -z "${output}" ] || fail "stdout:" "${output}"
+    output="${stderr}"
+    assert_output_contains "ERROR: captain.sh: PR #5 may not be merged (${condition}): "
+    assert_output_contains "${text}"
+    assert_only_reads
+}
+# unreadable <text> [<option>...]: exit 1
+unreadable() {
+    local text="$1"
+    shift
+    refused "${text}" check_pr "$@"
+    assert_output_lacks "may be merged"
+    assert_only_reads
+}
+
+@test "check-pr passes for an agent's approved task, and prints author, method and gate changes" {
+    project
+    task_pr
+    refs="$(git -C "${HUB}/widgets.git" for-each-ref)"
+    mergeable
+    [ "${output}" = "PR #5 (task/t-1-do-it) may be merged at ${SHA}.
+Author: agents
+Merge method: merge
+Gate changes: none" ] || fail "${output}"
+    [ -z "${stderr}" ] || fail "${stderr}"
+    [ "$(git -C "${HUB}/widgets.git" for-each-ref)" = "${refs}" ]
+    [ "$(git -C "${CLONE}" symbolic-ref HEAD)" = refs/heads/main ]
+    [ -z "$(git -C "${CLONE}" status --porcelain)" ]
+    [ "$(grep -c '^pr view' "${CALLS}")" -eq 1 ] || fail "the PR was read more than once"
+}
+
+@test "check-pr refuses unusable arguments before anything is called" {
+    project
+    task_pr
+    : > "${CALLS}"
+    before="$(git -C "${CLONE}" rev-parse HEAD)"
+    in_seed checkout -q main
+    echo x > "${SEED}/src/new"
+    push_main "newer"
+    for pr in "" 0 05 5x '#5' -5 5/files 12345678901 https://github.com/acme/widgets/pull/5; do
+        refused "ERROR: captain.sh: " captain check-pr "${pr}" "${SHA}" --key "${KEY}"
+    done
+    for sha in "" "${SHA:0:39}" "${SHA}0" "${SHA:0:12}" main "${SHA:0:39}g" "${SHA:0:39}A"; do
+        refused "40 characters" captain check-pr 5 "${sha}" --key "${KEY}"
+    done
+    refused "one PR and one commit" captain check-pr 5 "${SHA}" 6 --key "${KEY}"
+    refused "needs --key" captain check-pr 5 "${SHA}"
+    refused "needs a value" captain check-pr 5 "${SHA}" --key
+    refused "needs a value" check_pr --reviewer
+    refused "needs a name" check_pr --reviewer " "
+    refused "one line" check_pr --reviewer $'a\nb'
+    refused "unknown option: --force" check_pr --force
+    refused "unknown option: --kex" captain check-pr 5 "${SHA}" "--kex=${KEY}"
+    assert_output_lacks "${KEY}"
+    assert_no_gh
+    [ "$(git -C "${CLONE}" rev-parse HEAD)" = "${before}" ]
+}
+
+@test "check-pr brings the clone up to date first, and stops if that changes the script" {
+    project
+    task_pr
+    in_seed checkout -q main
+    echo '# newer' >> "${SEED}/scripts/captain.sh"
+    push_main "a newer script"
+    : > "${CALLS}"
+    unreadable "changed captain.sh itself"
+    assert_no_gh
+    if git -C "${CLONE}" cat-file -e "${SHA}" 2>/dev/null; then fail "the PR was fetched"; fi
+}
+
+@test "condition run: a wrong key, a run that is over, a damaged record and no run" {
+    project
+    task_pr
+    : > "${CALLS}"
+    right="${KEY}"
+    KEY=0123456789abcdef0123456789abcdef
+    not_mergeable run "doesn't belong to the active run"
+    KEY="${right}"
+    now_is "$(($(date +%s) + 7200))"
+    sed -i "s/^ends=.*/ends=$(($(cat "${HUB}/now") - 1))/" "${RECORD}"
+    not_mergeable run "time limit"
+    echo x >> "${RECORD}"
+    not_mergeable run "damaged"
+    mv "${RECORD}" "${BATS_TEST_TMPDIR}/record"
+    not_mergeable run "no active run"
+    assert_no_gh
+}
+
+@test "conditions project, login and approval rule are those of a start" {
+    project
+    task_pr
+    echo '{"viewerPermission":"WRITE"}' > "${HUB}/repo.json"
+    not_mergeable login "WRITE"
+    echo '{"viewerPermission":"ADMIN"}' > "${HUB}/repo.json"
+    "${REAL_JQ}" .rules "${REPO_ROOT}/.github/rulesets/main.json" > "${HUB}/rules.json"
+    not_mergeable "approval rule" "requires an approval"
+    in_seed checkout -q main
+    config false approval
+    push_main "no Captain any more"
+    not_mergeable project "captain.allowed is false"
+    config true human
+    push_main "another gate"
+    not_mergeable project "github.merge_gate is human"
+}
+
+@test "conditions of the PR itself: state, draft, base, fork, branch, head and mergeable" {
+    project
+    task_pr
+    cp "${HUB}/pr.json" "${HUB}/good.json"
+    while IFS='|' read -r change condition text; do
+        cp "${HUB}/good.json" "${HUB}/pr.json"
+        pr_is "${change}"
+        not_mergeable "${condition}" "${text}" --reviewer codex
+    done <<'CASES'
+.state = "MERGED"|state|MERGED
+.state = "CLOSED"|state|CLOSED
+.isDraft = true|draft|draft
+.baseRefName = "release"|base|release
+.isCrossRepository = true|fork|fork
+.headRefName = "dependabot/npm/x"|branch|dependabot/npm/x
+.headRefName = "main"|branch|main
+.headRefName = "task/"|branch|task/
+.headRefName = "x/task/t-1-a"|branch|x/task/t-1-a
+.headRefOid = "0123456789012345678901234567890123456789"|head|0123456789012345678901234567890123456789
+.mergeable = "CONFLICTING"|mergeable|CONFLICTING
+.mergeable = "UNKNOWN"|mergeable|Run this again
+.mergeable = "NEW"|mergeable|NEW
+CASES
+}
+
+@test "a push between GitHub's answer and the fetch is caught" {
+    project
+    task_pr
+    echo three > "${SEED}/src/a.txt"
+    in_seed commit -qam "pushed later"
+    in_seed push -q "${HUB}/widgets.git" HEAD:refs/pull/5/head
+    not_mergeable head "$(in_seed rev-parse HEAD)"
+}
+
+@test "an answer about the PR that can't be read stops with exit code 1" {
+    project
+    task_pr
+    cp "${HUB}/pr.json" "${HUB}/good.json"
+    for change in 'del(.headRefOid)' '.headRefOid = "abc"' '.isDraft = null' '.isCrossRepository = null' '.author = null' \
+        '.headRefName = null' '.mergeable = null' '.state = ""' '.headRefName = "task/t-1-a\nmore"' '{}'; do
+        cp "${HUB}/good.json" "${HUB}/pr.json"
+        pr_is "${change}"
+        unreadable "GitHub's answer about PR #5"
+    done
+    echo 'oops' > "${HUB}/pr.json"
+    unreadable "could not read PR #5"
+    cp "${HUB}/good.json" "${HUB}/pr.json"
+    echo '{}' > "${HUB}/user.json"
+    unreadable "your gh login"
+    echo '{"login":"human"}' > "${HUB}/user.json"
+    git -C "${HUB}/widgets.git" update-ref -d refs/pull/5/head
+    unreadable "could not fetch PR #5"
+}
+
+# The list of spec 0004 §4.5, with a file in each folder
+PROTECTED="AGENTS.md
+.agenticwork.json
+.agents/guards.json
+.agents/skills/captain/SKILL.md
+.claude/settings.json
+.github/rulesets/main.json
+.github/workflows/ci.yml
+base-image/guards/hook.sh
+scripts/captain.sh
+scripts/render-guards.sh
+scripts/setup-github.sh"
+
+# protected_project: a main that has all of them
+protected_project() {
+    local path
+    while IFS= read -r path; do
+        mkdir -p "${SEED}/$(dirname "${path}")"
+        [ -e "${SEED}/${path}" ] || printf 'one\ntwo\nthree\n%s\n' "${path}" > "${SEED}/${path}"
+    done <<<"${PROTECTED}"
+    project
+}
+
+@test "each protected path is refused if it is changed" {
+    protected_project
+    while IFS= read -r path; do
+        branch plan/x
+        echo more >> "${SEED}/${path}"
+        open_pr
+        not_mergeable "protected files" "  ${path}" --reviewer codex
+    done <<<"${PROTECTED}"
+}
+
+@test "each protected path is refused if it is deleted" {
+    protected_project
+    while IFS= read -r path; do
+        branch plan/x
+        in_seed rm -q -- "${path}"
+        open_pr
+        not_mergeable "protected files" "  ${path}" --reviewer codex
+    done <<<"${PROTECTED}"
+}
+
+@test "each protected path is refused if it is renamed" {
+    protected_project
+    while IFS= read -r path; do
+        branch plan/x
+        in_seed mv -- "${path}" src/elsewhere
+        open_pr
+        not_mergeable "protected files" "  ${path}" --reviewer codex
+    done <<<"${PROTECTED}"
+}
+
+@test "a protected path is refused in other upper and lower case, and with an odd name" {
+    protected_project
+    for path in agents.MD .GitHub/Workflows/new.yml Scripts/Captain.sh $'.github/workflows/a\nb "\xc3\xbc".yml' ".github/workflows/with space.yml"; do
+        branch plan/x
+        mkdir -p "$(dirname "${SEED}/${path}")"
+        echo x > "${SEED}/${path}"
+        open_pr
+        not_mergeable "protected files" "  ${path//$'\n'/?}" --reviewer codex
+    done
+}
+
+@test "a link in the place of a folder above a protected path is refused" {
+    project
+    branch plan/x
+    ln -s src "${SEED}/.claude"
+    open_pr
+    not_mergeable "protected files" "  .claude" --reviewer codex
+}
+
+@test "names that only look like a protected path are fine" {
+    project
+    branch plan/x
+    mkdir -p "${SEED}/docs" "${SEED}/.github/workflows-old"
+    touch "${SEED}/docs/AGENTS.md" "${SEED}/AGENTS.md.txt" "${SEED}/.github/workflows-old/x" "${SEED}/scripts/captain.shx"
+    open_pr
+    mergeable --reviewer codex
+}
+
+@test "a protected file is found behind more than 100 others" {
+    project
+    branch plan/x
+    mkdir "${SEED}/many"
+    for i in {1..350}; do echo "${i}" > "${SEED}/many/${i}"; done
+    open_pr
+    mergeable --reviewer codex
+    echo x > "${SEED}/scripts/setup-github.sh"
+    open_pr
+    not_mergeable "protected files" "scripts/setup-github.sh" --reviewer codex
+}
+
+@test "what main changed since the branch left it is not the PR's change" {
+    project
+    task_pr
+    in_seed checkout -q main
+    echo rules > "${SEED}/AGENTS.md"
+    push_main "the human changed the rules"
+    green_on "$(in_seed rev-parse main)"
+    mergeable
+}
+
+@test "with several commits where the branch left main, a protected change can't hide behind one of them" {
+    echo old > "${SEED}/AGENTS.md"
+    project
+    in_seed checkout -q -b side
+    echo side > "${SEED}/src/side.txt"
+    in_seed add -A
+    in_seed commit -qm "side"
+    in_seed checkout -q main
+    echo new > "${SEED}/AGENTS.md"
+    in_seed commit -qam "new rules"
+    in_seed branch rules
+    in_seed merge -q --no-ff -m "main merges side" side
+    in_seed push -q "${HUB}/widgets.git" main
+    green_on "$(in_seed rev-parse main)"
+    # The branch merges the same two commits, but keeps the old rules.
+    for order in "rules side" "side rules"; do
+        in_seed checkout -q -f -B plan/x "${order% *}"
+        in_seed merge -q --no-commit --no-ff "${order#* }"
+        echo old > "${SEED}/AGENTS.md"
+        open_pr
+        [ "$(in_seed merge-base --all main HEAD | wc -l)" -eq 2 ]
+        not_mergeable "protected files" "AGENTS.md" --reviewer codex
+    done
+}
+
+@test "a shallow clone is refused" {
+    project
+    task_pr
+    git -C "${CLONE}" rev-parse HEAD > "${CLONE}/.git/shallow"
+    unreadable "shallow clone"
+}
+
+@test "nothing of the branch runs, and its attributes don't count" {
+    project
+    pwned="${BATS_TEST_TMPDIR}/pwned"
+    for name in diff.evil.command diff.evil.textconv filter.evil.smudge filter.evil.clean merge.evil.driver diff.external; do
+        git -C "${CLONE}" config "${name}" "touch ${pwned}; cat"
+    done
+    branch task/t-1-do-it
+    task t-1.md t-1 completed approved
+    printf '* diff=evil filter=evil merge=evil\n' > "${SEED}/.gitattributes"
+    mkdir -p "${SEED}/.githooks"
+    printf '#!/bin/sh\ntouch "%s"\n' "${pwned}" > "${SEED}/.githooks/post-checkout"
+    open_pr
+    mergeable
+    assert_output_contains "  .githooks/post-checkout"
+    [ ! -e "${pwned}" ] || fail "a program ran"
+    [ ! -e "${CLONE}/.gitattributes" ] || fail "the branch was checked out"
+}
+
+@test "condition human task: completing one is refused on every kind of branch, also if it moves" {
+    project
+    for name in plan/x fix/x task/h-1-x; do
+        branch "${name}"
+        task sub/h-1.md h-1 completed human approved
+        open_pr
+        not_mergeable "human task" "h-1 (tasks/sub/h-1.md)" --reviewer codex
+    done
+    # Without the tag, moved, and next to an approved task
+    branch task/t-1-x
+    task t-1.md t-1 completed approved
+    in_seed rm -q tasks/sub/h-1.md
+    task $'other/m\xc3\xb6ved "it".md' h-1 completed approved
+    open_pr
+    not_mergeable "human task" $'h-1 (tasks/other/m\xc3\xb6ved "it".md)' --reviewer codex
+    # With another id in the same file
+    branch plan/x
+    task sub/h-1.md t-77 completed approved
+    open_pr
+    not_mergeable "human task" "t-77 (tasks/sub/h-1.md)" --reviewer codex
+}
+
+@test "a human task may change without being completed, or be completed on main already" {
+    project
+    branch plan/x
+    task sub/h-1.md h-1 blocked human y
+    open_pr
+    mergeable --reviewer codex
+    in_seed checkout -q main
+    task sub/h-1.md h-1 completed human
+    push_main "the human completed it"
+    green_on "$(in_seed rev-parse main)"
+    branch plan/x
+    task sub/h-1.md h-1 completed human y
+    open_pr
+    mergeable --reviewer codex
+}
+
+@test "a changed task whose id or status can't be read stops with exit code 1" {
+    project
+    for text in 'id: h-1\nstatus: done' '"id": h-1\nstatus: completed' 'id: h-1\n"status": completed' 'title: x'; do
+        branch plan/x
+        printf -- '---\n%b\n---\n' "${text}" > "${SEED}/tasks/sub/h-1.md"
+        open_pr
+        unreadable "can't tell the id and status" --reviewer codex
+    done
+}
+
+@test "condition review: a task must be completed and approved at the commit" {
+    project
+    for state in "in-review approved" "completed x" "pending x"; do
+        branch task/t-1-do-it
+        # shellcheck disable=SC2086 # status and tag
+        task t-1.md t-1 ${state}
+        open_pr
+        not_mergeable review "task t-1" --reviewer codex
+    done
+    branch task/t-1-do-it
+    in_seed rm -q tasks/t-1.md
+    open_pr
+    not_mergeable review "missing" --reviewer codex
+}
+
+@test "a task branch belongs to the task of main with the longest matching id" {
+    project
+    branch task/t-1-b-do-it
+    task t-1.md t-1 completed approved
+    open_pr
+    not_mergeable review "task t-1-b is pending"
+    # Removing the longer one doesn't hand the branch to the other.
+    in_seed rm -q tasks/t-1-b.md
+    open_pr
+    not_mergeable review "task t-1-b is missing"
+    for name in task/t-2-x task/t task/-x; do
+        branch "${name}"
+        task t-1.md t-1 completed approved
+        open_pr
+        not_mergeable review "main has no task"
+    done
+}
+
+@test "a task id that exists twice stops with exit code 1" {
+    project
+    branch task/t-1-do-it
+    task t-1.md t-1 completed approved
+    task copy.md t-1 completed approved
+    open_pr
+    unreadable "more than one task t-1"
+}
+
+@test "a task that main has as completed needs a reviewer: its approval was for an earlier PR" {
+    project
+    branch task/t-9-again
+    echo two > "${SEED}/src/a.txt"
+    open_pr
+    not_mergeable review "completed on main already"
+    mergeable --reviewer codex
+}
+
+@test "plan and fix branches, and every PR by the login's own account, need --reviewer" {
+    project
+    for name in plan/x fix/x; do
+        branch "${name}"
+        open_pr
+        not_mergeable review "--reviewer"
+        mergeable --reviewer codex
+    done
+    task_pr
+    pr_is '.author.login = "Human"'
+    not_mergeable review "your own account"
+    mergeable --reviewer "codex 5"
+    assert_output_contains "Author: Human (your own account)"
+}
+
+@test "condition checks: only success of every required check is green" {
+    project
+    task_pr
+    for state in failure cancelled timed_out skipped neutral action_required stale queued in_progress; do
+        { run_of "${FIRST}"; run_of "${SECOND}" "${state}"; } | runs_on "${SHA}"
+        not_mergeable checks "${SECOND}"
+        assert_output_lacks "${FIRST}"
+    done
+}
+
+@test "a missing check is not green, whatever similar names there are" {
+    project
+    task_pr
+    run_of other | runs_on "${SHA}"
+    not_mergeable checks "\"${FIRST}\": missing"
+    { run_of "${FIRST}"; run_of "${SECOND} "; run_of "${SECOND}\\"; run_of "x ${SECOND}"; } | runs_on "${SHA}"
+    not_mergeable checks "\"${SECOND}\": missing"
+    # Green on main only
+    runs_on "${SHA}" < /dev/null
+    not_mergeable checks "missing"
+}
+
+@test "a check of the right name by another app, or a commit status, doesn't count" {
+    project
+    task_pr
+    { run_of "${FIRST}"; run_of "${SECOND}" success 2026-01-01T10:00:00Z 999; } | runs_on "${SHA}"
+    "${REAL_JQ}" -n --arg c "${SECOND}" '{statuses: [{id: 1, state: "success", context: $c, updated_at: "2026-01-01T10:00:00Z"}]}' > "${HUB}/${SHA}-status.json"
+    not_mergeable checks "\"${SECOND}\": missing"
+    # And one that failed doesn't stop the right one.
+    { all_green; run_of "${SECOND}" failure 2026-01-01T11:00:00Z 999; } | runs_on "${SHA}"
+    mergeable
+}
+
+# ext_status <state> <commit>: a commit status of the check `ext`
+ext_status() {
+    "${REAL_JQ}" -n --arg s "$1" '{statuses: [{id: 1, state: $s, context: "ext", updated_at: "2026-01-01T10:00:00Z"}]}' > "${HUB}/$2-status.json"
+}
+
+@test "a required check of any app: each app's latest result and commit statuses count" {
+    project
+    task_pr
+    "${REAL_JQ}" 'map(if .type == "required_status_checks" then .parameters.required_status_checks = [{context: "ext"}] else . end)' "${HUB}/rules.json" > "${HUB}/ext.json"
+    cp "${HUB}/ext.json" "${HUB}/rules.json"
+    not_mergeable checks '"ext": missing'
+    ext_status success "${SHA}"
+    mergeable
+    for state in pending failure error; do
+        ext_status "${state}" "${SHA}"
+        not_mergeable checks '"ext"'
+    done
+    run_of ext failure 2026-01-01T09:00:00Z 7 | runs_on "${SHA}"
+    ext_status success "${SHA}"
+    not_mergeable checks '"ext": failed'
+    runs_on "${SHA}" < /dev/null
+    ext_status success "${SHA}"
+    ext_status failure "$(in_seed rev-parse main)"
+    not_mergeable main '"ext"'
+}
+
+@test "only the latest run of a check counts, whatever its place and page" {
+    project
+    task_pr
+    early=2026-01-01T09:00:00Z same=2026-01-01T10:00:00Z late=2026-01-01T11:00:00Z
+    # Rerun to green
+    { run_of "${SECOND}" failure "${early}"; all_green; } | runs_on "${SHA}"
+    mergeable
+    { all_green; run_of "${SECOND}" failure "${early}"; } | runs_on "${SHA}"
+    mergeable
+    # Rerun to red, still running, still queued
+    for rerun in "failure ${late}" "in_progress ${late}" "queued -"; do
+        # shellcheck disable=SC2086 # state and start
+        { run_of "${SECOND}" ${rerun}; all_green; } | runs_on "${SHA}"
+        not_mergeable checks "${SECOND}"
+    done
+    # With the same start, the higher id is the later one.
+    { run_of "${FIRST}"; run_of "${SECOND}" failure "${same}" 15368 10; run_of "${SECOND}" success "${same}" 15368 9; } | runs_on "${SHA}"
+    not_mergeable checks "${SECOND}"
+    # The later result is on the second page.
+    all_green | runs_on "${SHA}"
+    run_of "${SECOND}" failure "${late}" | "${REAL_JQ}" -sc '{check_runs: .}' >> "${HUB}/${SHA}-check-runs.json"
+    not_mergeable checks "${SECOND}"
+    # A page that can't be read is no answer.
+    all_green | runs_on "${SHA}"
+    echo '{"message":"oops"}' >> "${HUB}/${SHA}-check-runs.json"
+    unreadable "could not read the checks"
+}
+
+@test "an empty list of required checks is refused, and one on a later page counts" {
+    project
+    task_pr
+    cp "${HUB}/rules.json" "${HUB}/all.json"
+    "${REAL_JQ}" 'map(select(.type != "required_status_checks"))' "${HUB}/all.json" > "${HUB}/rules.json"
+    not_mergeable checks "require no checks"
+    "${REAL_JQ}" 'map(if .type == "required_status_checks" then .parameters.required_status_checks = [] else . end)' "${HUB}/all.json" > "${HUB}/rules.json"
+    not_mergeable checks "require no checks"
+    cp "${HUB}/all.json" "${HUB}/rules.json"
+    echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"page two","integration_id":15368}]}}]' >> "${HUB}/rules.json"
+    not_mergeable checks '"page two": missing'
+}
+
+@test "condition main: a failed required check there is refused, and --repairs-main skips only that" {
+    project
+    task_pr
+    main="$(in_seed rev-parse main)"
+    { all_green; run_of "${SECOND}" failure 2026-01-01T11:00:00Z; } | runs_on "${main}"
+    not_mergeable main "${SECOND}"
+    mergeable --repairs-main
+    run_of "${SECOND}" failure | runs_on "${SHA}"
+    not_mergeable checks "${SECOND}" --repairs-main
+    green_on "${SHA}"
+    pr_is '.isDraft = true'
+    not_mergeable draft "draft" --repairs-main
+    pr_is '.isDraft = false | .author.login = "human"'
+    not_mergeable review "--reviewer" --repairs-main
+    pr_is '.author.login = "agents"'
+    # Rerun to green, and a failed check that nobody requires
+    { run_of "${SECOND}" failure 2026-01-01T09:00:00Z; all_green; run_of other failure; } | runs_on "${main}"
+    mergeable
+    [ -z "${stderr}" ] || fail "${stderr}"
+}
+
+@test "a check that is running or missing on main doesn't stop the merge, but isn't shown as green" {
+    project
+    task_pr
+    main="$(in_seed rev-parse main)"
+    run_of "${FIRST}" in_progress | runs_on "${main}"
+    mergeable
+    output="${stderr}"
+    assert_output_contains "WARNING: not every required check is green on main"
+    assert_output_contains "\"${FIRST}\": pending"
+    assert_output_contains "\"${SECOND}\": missing"
+    echo '{}' > "${HUB}/${main}-check-runs.json"
+    unreadable "could not read the checks of ${main}"
+    mergeable --repairs-main
+}
+
+@test "the merge method is the first that every rule and the repository allow" {
+    project
+    task_pr
+    cp "${HUB}/rules.json" "${HUB}/all.json"
+    while IFS='|' read -r rules merge squash rebase method; do
+        "${REAL_JQ}" "${rules}" "${HUB}/all.json" > "${HUB}/rules.json"
+        echo "{\"viewerPermission\":\"ADMIN\",\"mergeCommitAllowed\":${merge},\"squashMergeAllowed\":${squash},\"rebaseMergeAllowed\":${rebase}}" > "${HUB}/repo.json"
+        if [ -z "${method}" ]; then not_mergeable "merge method" "no merge method"; continue; fi
+        mergeable
+        assert_output_contains "Merge method: ${method}"
+    done <<'CASES'
+.|true|true|true|merge
+.|false|true|true|squash
+.|false|false|true|rebase
+.|false|false|false|
+. + [{"type":"required_linear_history"}]|true|true|true|squash
+. + [{"type":"pull_request","parameters":{"allowed_merge_methods":["rebase"]}}]|true|true|true|rebase
+. + [{"type":"pull_request","parameters":{"allowed_merge_methods":["rebase"]}}]|true|true|false|
+. + [{"type":"pull_request","parameters":{"allowed_merge_methods":[]}}]|true|true|true|
+map(del(.parameters.allowed_merge_methods))|true|true|true|merge
+CASES
+    cp "${HUB}/all.json" "${HUB}/rules.json"
+    echo '{"viewerPermission":"ADMIN"}' > "${HUB}/repo.json"
+    unreadable "which merge methods"
+}
+
+@test "gate changes: the built-in paths and those of the project's main, with their names as they are" {
+    project 'deploy/' $'gr\xc3\xb6\xc3\x9fe [x]*' 'a, b]'
+    branch task/t-1-do-it
+    task t-1.md t-1 completed approved
+    mkdir -p "${SEED}/tests" "${SEED}/deploy" "${SEED}/a, b]" "${SEED}/deployment"
+    touch "${SEED}/Justfile" "${SEED}/tests/x y.bats" "${SEED}/deploy/run" "${SEED}/deployment/no" \
+        "${SEED}/a, b]/c" "${SEED}/"$'gr\xc3\xb6\xc3\x9fe [x]*' "${SEED}/"$'gr\xc3\xb6\xc3\x9fe xx'
+    open_pr
+    mergeable
+    [ "${output#*Merge method: merge}" = $'\nGate changes:\n  Justfile\n  a, b]/c\n  deploy/run\n  gr\xc3\xb6\xc3\x9fe [x]*\n  tests/x y.bats' ] || fail "${output}"
+}
+
+# gate_paths_on_main <JSON members of pr>: main gets these settings
+gate_paths_on_main() {
+    in_seed checkout -q -f main
+    printf '{"version": 1, "pr": {%s},\n "github": {"merge_gate": "approval"}, "captain": {"allowed": true}}\n' "$1" > "${SEED}/.agenticwork.json"
+    push_main "gate paths: $1"
+    green_on "$(in_seed rev-parse main)"
+}
+
+@test "pr.gate_paths that can't be read safely stop with exit code 1" {
+    project
+    task_pr
+    while IFS= read -r paths; do
+        gate_paths_on_main "${paths}"
+        unreadable ".agenticwork.json on main"
+    done <<'LINES'
+"gate_paths": ["a\"b"]
+"gate_paths": ["d\u0065ploy"]
+"gate_p\u0061ths": ["deploy"]
+"gate_paths": "deploy"
+"gate_paths": ["a", 1]
+"gate_paths": ["a" "b"]
+"gate_paths": ["a",]
+"gate_paths": ["a"
+"gate_paths": null
+"gate_paths": [["a"]]
+"gate_paths": ["a"], "gate_paths": []
+"gate_paths": [""]
+"gate_paths": ["/a"]
+"gate_paths": ["a/../b"]
+"gate_paths": ["./a"]
+"gate_paths": ["a//"]
+LINES
+}
+
+@test "pr.gate_paths may be missing, empty, spread over lines or contain its own name" {
+    project
+    task_pr
+    for paths in '' '"gate_paths": []' '"gate_paths": [ ]' $'"gate_paths":\n[\n"src",\n  "x"\n]' '"gate_paths": ["gate_paths", "src/a.txt"]'; do
+        gate_paths_on_main "${paths}"
+        mergeable
+        case "${paths}" in
+            *src*) assert_output_contains "  src/a.txt" ;;
+            *) assert_output_contains "Gate changes: none" ;;
+        esac
+    done
+}
+
+@test "a failing gh stops check-pr with exit code 1, whichever call it is" {
+    project
+    task_pr
+    mv "${STUB_GH_DIR}/bin/gh" "${STUB_GH_DIR}/bin/gh-works"
+    cat > "${STUB_GH_DIR}/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+n="$(($(cat "${HUB}/count") + 1))"
+echo "${n}" > "${HUB}/count"
+"${0}-works" "$@" || exit
+[ "${n}" -ne "$(cat "${HUB}/fail-at")" ] || exit 1 # like a request that fails after the first page
+STUB
+    chmod +x "${STUB_GH_DIR}/bin/gh"
+    echo 0 > "${HUB}/fail-at"
+    echo 0 > "${HUB}/count"
+    mergeable
+    calls="$(cat "${HUB}/count")"
+    [ "${calls}" -ge 9 ] || fail "only ${calls} calls"
+    for ((i = 1; i <= calls; i++)); do
+        echo "${i}" > "${HUB}/fail-at"
+        echo 0 > "${HUB}/count"
+        unreadable "could not read"
+        [ "$(cat "${HUB}/count")" -eq "${i}" ] || fail "it went on after call ${i} had failed"
+    done
+}
+
+@test "the lists and the frontmatter parser are those of the other scripts" {
+    ours="$(sed -n '/^GATE_PATHS="/,/"$/p' "${REPO_ROOT}/scripts/captain.sh" | sed 's/^GATE_PATHS=//' | tr -d '"')"
+    theirs="$(sed -n 's/^GATE_PATHS=(\(.*\))$/\1/p' "${REPO_ROOT}/scripts/agent-pr.sh" | tr ' ' '\n')"
+    [ -n "${ours}" ]
+    [ "${ours}" = "${theirs}" ] || fail "GATE_PATHS differ:" "${ours}" "---" "${theirs}"
+    for script in captain task-workflow; do
+        for name in frontmatter fm_scalar fm_tags has_tag; do
+            sed -n "/^${name}() {\$/,/^}\$/p" "${REPO_ROOT}/scripts/${script}.sh"
+        done > "${BATS_TEST_TMPDIR}/${script}"
+        [ "$(grep -c '^}$' "${BATS_TEST_TMPDIR}/${script}")" -eq 4 ] || fail "a function is missing in ${script}.sh"
+        sed -n "/^AWK_YAML='\$/,/^'\$/p" "${REPO_ROOT}/scripts/${script}.sh" > "${BATS_TEST_TMPDIR}/yaml"
+        [ -s "${BATS_TEST_TMPDIR}/yaml" ] || fail "AWK_YAML is missing in ${script}.sh"
+        cat "${BATS_TEST_TMPDIR}/yaml" >> "${BATS_TEST_TMPDIR}/${script}"
+    done
+    diff "${BATS_TEST_TMPDIR}/captain" "${BATS_TEST_TMPDIR}/task-workflow"
 }
 
 # --- bash 3.2 ------------------------------------------------------------------------
