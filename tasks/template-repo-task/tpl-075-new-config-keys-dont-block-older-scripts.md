@@ -1,7 +1,7 @@
 ---
 id: "tpl-075"
 title: "A new key in .agenticwork.json no longer blocks syncing, and older branches say what to do"
-status: in-progress
+status: in-review
 priority: high
 dependencies: ["tpl-063"]
 touches:
