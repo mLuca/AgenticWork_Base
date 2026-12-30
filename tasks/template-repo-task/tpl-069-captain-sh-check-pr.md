@@ -1,7 +1,7 @@
 ---
 id: "tpl-069"
 title: "captain.sh check-pr: decide whether a Captain may merge a reviewed commit, without changing anything"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-068"]
 touches:
