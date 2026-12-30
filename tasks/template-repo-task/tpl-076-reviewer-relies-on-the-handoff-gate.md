@@ -33,10 +33,14 @@ verify:
 `just handoff` runs the gate and refuses if it fails, so the Worker's run is enforced already. The Reviewer then runs the same gate on the same code, and often once more through `just verify`, because most `verify:` blocks list the gate as well.
 
 In scope:
-* **`just handoff`** states in the envelope which commit passed which gate, for example `gate=check-template passed at <sha>`, instead of asking the Reviewer to verify it. The worklog entry stays the record.
-* **`review-task`:** the Reviewer doesn't repeat the gate. It checks that the worklog has the entry of this round, and that nothing outside `tasks/` changed between the commit that passed and the one under review. It runs the gate itself only if one of the two doesn't hold, or if it has a concrete doubt. Running single tests to check a finding is always fine.
+* **`just handoff`** states in the envelope which commit passed which gate, for example `gate=check-template passed at <sha>`, instead of asking the Reviewer to verify it. The worklog entry stays the record. Both name the full commit SHA.
+* **`review-task`:** the Reviewer doesn't repeat the gate. It checks that the worklog has the entry of this round, and that nothing outside `tasks/` changed between the commit that passed and the one under review. Running single tests to check a finding is always fine. It runs the gate itself in its clone only if:
+  * one of the two checks fails, or it has a concrete doubt;
+  * the project's CI doesn't run the gate as a required check, or `github.tier` is below 2 or there is no token. Then `just publish` stops before its own gate, and no other independent run is left.
+* **Tests that CI skips:** if the change touches what only the container can test (in the template: the real Herdr, Codex' guards and the git identity), the Reviewer runs those test files in its clone.
 * **`just verify` in the review:** only the commands that the gate doesn't cover.
-* **`plan-tasks`:** a `verify:` block no longer lists the gate, because `just handoff` runs it. Remove it from the blocks of pending tasks; completed ones stay as they are.
+* **`plan-tasks`:** a `verify:` block no longer lists the gate, because `just handoff` runs it. Remove it from the blocks of the pending `tpl-*` tasks. Completed tasks and `tasks/001`, whose subject is the gate itself, stay as they are.
+* **`work-task`:** no extra full gate right before `just handoff`, which runs it anyway, and no more mention of the Reviewer's gate in the background.
 * **Fast Lane:** without a task there is no handoff recipe. The Worker names the commit that passed in its message, and `just publish` runs the gate before anything is pushed.
 * `AGENTS.md`, `README.md` and the explainer, where they say that the Reviewer runs the gate.
 
@@ -49,11 +53,11 @@ Out of scope:
 
 * [ ] The envelope names the gate and the commit that passed. A test compares that commit with the one the gate ran on.
 * [ ] No handoff envelope is printed when the gate fails (existing behavior, covered by a test).
-* [ ] `review-task` names both checks and the cases in which the Reviewer runs the gate itself.
-* [ ] No `verify:` block of a pending task lists the gate, and `plan-tasks` says why.
+* [ ] `review-task` names both checks and every case in which the Reviewer runs the gate itself.
+* [ ] No `verify:` block of a pending `tpl-*` task lists the gate, and `plan-tasks` says why.
 * [ ] `just check-template` passes.
 
 ## Verification
 
 * `bats tests/task-workflow.bats`
-* `grep -rn "check-template" .agents/skills/review-task/SKILL.md` shows it only for the exceptions.
+* `grep -nE 'just check(-template)?' .agents/skills/review-task/SKILL.md` shows the gate only for the exceptions.

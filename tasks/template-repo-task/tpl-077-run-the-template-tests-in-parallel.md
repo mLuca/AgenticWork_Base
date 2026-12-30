@@ -11,7 +11,7 @@ touches:
 tags: ["template-maintenance", "workflow", "tests"]
 verify:
   - type: bash
-    run: "just test-template"
+    run: "bats tests/test-template.bats"
 ---
 
 # A Faster Template Gate
@@ -35,7 +35,7 @@ The next longest are `agent-flow.bats` with 59 s and `task-workflow.bats` with 4
 In scope:
 * **`test-template`** runs several files at a time, by default as many as there are cores but at most 8, with a variable to change it. The tools of the image are enough; `bats --jobs` would need GNU parallel, which the image doesn't have.
 * **The result stays as strict and readable:** every file runs even if another fails, a failed or crashed file fails the recipe, the output of a failed file is shown whole, and the end shows how many tests ran. A file that runs no test is an error.
-* **Split `agent-pr.bats`** by recipe, so that one file no longer sets the total time.
+* **Split `agent-pr.bats`** by recipe into `agent-pr*.bats`, so that one file no longer sets the total time.
 * **Independence:** find and fix what tests share, such as fixed paths in `/tmp`, ports or the Herdr stub. No test is removed, skipped or loosened to make this work.
 * **`tests/init-project.bats` in the main checkout:** its setup fails there with `dubious ownership`, because the test's git configuration doesn't trust the folder mounted from the host. It should pass there as well.
 
@@ -47,10 +47,11 @@ Out of scope:
 * [ ] The number of tests is the same as before, or higher because of new ones.
 * [ ] Five runs in a row pass in the dev container, and one of them while a second gate runs.
 * [ ] A test shows that one failing file, and one that crashes, fail the run without hiding the others.
-* [ ] In the dev container `just test-template` takes less than 90 seconds; the worklog has the time before and after, also for CI.
+* [ ] In the dev container `just test-template` takes less than 90 seconds; the worklog has the time before and after. The Worker reports CI's time together with the PR.
 * [ ] `just check-template` passes in the main checkout and in a worktree.
 
 ## Verification
 
+* `tests/test-template.bats` (new) for the runner itself
 * `time just test-template`
 * `just check-template`
