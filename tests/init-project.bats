@@ -6,14 +6,21 @@ setup() {
     load test_helper
     PROJ="${BATS_TEST_TMPDIR}/my-project"
     mkdir -p "${PROJ}"
-    # shellcheck disable=SC2016 # $1 belongs to the inner sh
-    (cd "${REPO_ROOT}" && git ls-files -z -co --exclude-standard \
-        | xargs -0 -I{} sh -c '[ -e "$1" ] && printf "%s\0" "$1"' _ {}) \
-        | (cd "${REPO_ROOT}" && tar --null -T - -cf -) | tar -xf - -C "${PROJ}"
+    copy_template "${PROJ}"
     cd "${PROJ}" || return 1
     git_init
     commit_all "copy of the template"
     git remote add origin https://github.com/someone/my-project.git
+}
+
+# copy_template <folder>: the current working tree of the template, without ignored files.
+# A folder mounted from the host belongs to another user there, and git refuses that without the user's
+# configuration, which the tests don't read. So this one command trusts this one folder.
+copy_template() {
+    # shellcheck disable=SC2016 # $1 belongs to the inner sh
+    (cd "${REPO_ROOT}" && git -c safe.directory="${REPO_ROOT}" ls-files -z -co --exclude-standard \
+        | xargs -0 -I{} sh -c '[ -e "$1" ] && printf "%s\0" "$1"' _ {}) \
+        | (cd "${REPO_ROOT}" && tar --null -T - -cf -) | tar -xf - -C "$1"
 }
 
 init_project() {
@@ -41,6 +48,17 @@ leftovers() {
         -o -path '.github/*/template-*' \
         -o -path 'tasks/*' -name 'tpl-*' \
         -o -path scripts/template \) -print | sort
+}
+
+@test "the copy also works when the template's folder belongs to another user" {
+    mkdir "${BATS_TEST_TMPDIR}/copy"
+    unset GIT_CONFIG_COUNT # CI's own exception for this folder
+    export GIT_TEST_ASSUME_DIFFERENT_OWNER=1
+    run git -C "${REPO_ROOT}" ls-files
+    [ "${status}" -ne 0 ] || fail "git doesn't refuse the folder, so this test shows nothing"
+    assert_output_contains "dubious ownership"
+    copy_template "${BATS_TEST_TMPDIR}/copy"
+    [ -f "${BATS_TEST_TMPDIR}/copy/template.just" ] || fail "nothing was copied"
 }
 
 @test "removes every template-only path and keeps the project scaffold" {

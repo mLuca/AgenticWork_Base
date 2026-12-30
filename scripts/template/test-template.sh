@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Runs the template's bats files, several at a time (tpl-077). Template only; `just init-project` deletes
+# this folder.
+#
+#   bash scripts/template/test-template.sh <folder>      (also `just test-template`, for tests/)
+#
+#   TEST_JOBS   files at a time; by default as many as there are cores, at most 8
+#
+# Every file is a bats run of its own, so files must not share anything outside their temporary folders.
+# (`bats --jobs` needs GNU parallel, which the image doesn't have.) Every file runs, whatever happens to
+# the others. A file fails if bats fails, if fewer tests ran than it has, or if it has none; the whole
+# output of the failed files comes at the end.
+# Exit codes: 0 all tests of all files passed, 1 otherwise, 130 or 143 after Ctrl-C or SIGTERM.
+set -euo pipefail
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+[ "$#" -eq 1 ] || die "usage: test-template.sh <folder with bats files>"
+command -v bats >/dev/null 2>&1 || die "bats not found in PATH (run inside devcontainer)."
+
+JOBS="${TEST_JOBS:-}"
+if [ -z "${JOBS}" ]; then
+    JOBS="$(nproc)"
+    [ "${JOBS}" -le 8 ] || JOBS=8
+fi
+[[ "${JOBS}" =~ ^[1-9][0-9]*$ ]] || die "TEST_JOBS must be a whole number from 1, not '${JOBS}'."
+
+shopt -s nullglob
+files=("$1"/*.bats)
+[ "${#files[@]}" -gt 0 ] || die "no bats files in $1."
+# The long files first, because one that starts last would run alone at the end: those with bats' tag `slow`
+# (`# bats file_tags=slow`), then the others by size.
+mapfile -t files < <(ls -S -- "${files[@]}")
+slow=() others=()
+for file in "${files[@]}"; do
+    if grep -qE '^# bats file_tags=(.*[, ])?slow *(,|$)' "${file}"; then slow+=("${file}"); else others+=("${file}"); fi
+done
+files=("${slow[@]}" "${others[@]}")
+
+LOGS="$(mktemp -d)"
+declare -A running=() started=()   # by process ID: the file, and when it started
+failed=()
+tests=0 skipped=0
+
+# Every bats run is a process group of its own (`set -m`), so a stopped run can end all of its processes.
+stop() {
+    local pid i
+    trap '' INT TERM
+    echo "==> Stopped; ending the running tests." >&2
+    # SIGINT first: with it bats still runs the teardown of the current tests.
+    for pid in "${!running[@]}"; do kill -INT -- "-${pid}" 2>/dev/null || true; done
+    for ((i = 0; i < 100; i++)); do
+        for pid in "${!running[@]}"; do
+            kill -0 -- "-${pid}" 2>/dev/null || unset "running[${pid}]"
+        done
+        [ "${#running[@]}" -gt 0 ] || break
+        sleep 0.1
+    done
+    for pid in "${!running[@]}"; do kill -KILL -- "-${pid}" 2>/dev/null || true; done
+    exit "$1"
+}
+trap 'rm -rf "${LOGS}"' EXIT
+trap 'stop 130' INT
+trap 'stop 143' TERM
+set -m
+
+# log_of <file>
+log_of() { printf '%s/%s.log' "${LOGS}" "$(basename "$1")"; }
+
+# finished <process ID> <exit code>: judge the file's run and print its line.
+finished() {
+    local file="${running[$1]}" seconds=$((SECONDS - started[$1])) log planned ran problem=""
+    unset "running[$1]"
+    log="$(log_of "${file}")"
+    planned="$(sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' "${log}" | head -n 1)"
+    ran="$(grep -cE '^(not )?ok [0-9]' "${log}" || true)"
+    tests=$((tests + ran))
+    skipped=$((skipped + $(grep -cE '^ok [0-9]+ .*# skip' "${log}" || true)))
+    if [ "${planned:-0}" -eq 0 ] && [ "${ran}" -eq 0 ]; then
+        problem="no tests ran, bats exit code $2"
+    elif [ "${ran}" -ne "${planned:-0}" ]; then
+        problem="${ran} of ${planned:-0} tests ran, bats exit code $2"
+    elif [ "$2" -ne 0 ]; then
+        problem="bats exit code $2"
+    fi
+    if [ -n "${problem}" ]; then
+        failed+=("${file}")
+        echo "    FAILED ${file} (${problem}, ${seconds} s)"
+    else
+        echo "    ok     ${file} (${ran} tests, ${seconds} s)"
+    fi
+}
+
+echo "==> ${#files[@]} bats files, ${JOBS} at a time (TEST_JOBS)"
+next=0
+while [ "${next}" -lt "${#files[@]}" ] || [ "${#running[@]}" -gt 0 ]; do
+    if [ "${next}" -lt "${#files[@]}" ] && [ "${#running[@]}" -lt "${JOBS}" ]; then
+        file="${files[next]}"
+        next=$((next + 1))
+        bats --formatter tap "${file}" > "$(log_of "${file}")" 2>&1 < /dev/null &
+        running[$!]="${file}"
+        started[$!]="${SECONDS}"
+        continue
+    fi
+    rc=0
+    wait -n -p pid "${!running[@]}" || rc=$?
+    finished "${pid}" "${rc}"
+done
+
+for file in "${files[@]}"; do
+    grep -hE '^ok [0-9]+ .*# skip' "$(log_of "${file}")" | sed "s|^|    skipped in ${file}: |" || true
+done
+for file in "${failed[@]}"; do
+    printf '\n==> Output of %s\n' "${file}"
+    cat "$(log_of "${file}")"
+done
+[ "${#failed[@]}" -eq 0 ] || echo
+echo "==> ${tests} tests in ${#files[@]} files, ${skipped} skipped, ${SECONDS} s; ${#failed[@]} failed files${failed[*]:+: ${failed[*]}}"
+[ "${#failed[@]}" -eq 0 ]

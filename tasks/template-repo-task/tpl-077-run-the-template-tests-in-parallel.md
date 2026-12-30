@@ -1,17 +1,18 @@
 ---
 id: "tpl-077"
 title: "Run the bats files of just check-template in parallel"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-065"]
 touches:
   - "template.just"
   - "scripts/template/"
   - "tests/"
-tags: ["template-maintenance", "workflow", "tests"]
+tags: ["template-maintenance", "workflow", "tests", "approved"]
 verify:
   - type: bash
     run: "bats tests/test-template.bats"
+completed_at: 2026-12-30
 ---
 
 # A Faster Template Gate
