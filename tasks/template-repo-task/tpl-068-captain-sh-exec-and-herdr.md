@@ -1,7 +1,7 @@
 ---
 id: "tpl-068"
 title: "captain.sh exec and herdr: run recipes and Herdr commands in the project's dev container"
-status: in-progress
+status: in-review
 priority: medium
 dependencies: ["tpl-067"]
 touches:
