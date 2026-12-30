@@ -33,7 +33,7 @@ In scope:
   * The clone isn't the state folder or around it. A subfolder of it, like the suggested `main`, is fine.
 * **Every other command** runs only from the noted clone. Without a usable note, or from another place, it refuses and says how to register.
 * **No git in a place that isn't trusted yet:** in a checkout that the container can write to, even `git status` can start a program (ADR-0008). So the order is: `.git` is a real folder; read the origin from `.git/config` as a file, without looking for a repository and without includes; accept only today's spellings of `https://github.com/<owner>/<repo>` (no SSH, no login in the URL), with valid names; then compare with the note, or for `register` check the place. Only after that come `git status` and the rest.
-* **`start`** checks the place again, with its own `--workspace`. After it has written the record, it also checks that the note still names this clone, because a `register` can run at the same moment. If it doesn't, it removes its record and fails.
+* **`start`** checks the place again, with its own `--workspace`. After it has written the record, it also checks that the note still names this clone, because a `register` can run at the same moment. If it doesn't, it fails, and removes the record only if that still holds its own key.
 * **`status`** shows the place of the clone.
 * **Usage text:** how to create and register a clone, with `~/.agenticwork/<owner>/<repo>/main` as the suggestion.
 
