@@ -1,7 +1,7 @@
 ---
 id: "tpl-070"
 title: "captain.sh merge: review and merge exactly the checked commit, or leave no approval behind"
-status: in-progress
+status: in-review
 priority: medium
 dependencies: ["tpl-069"]
 touches:
