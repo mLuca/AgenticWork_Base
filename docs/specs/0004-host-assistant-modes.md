@@ -1,6 +1,6 @@
 # Spec 0004: Host Assistant Modes (Buddy and Captain)
 
-* **Status:** Approved (2026-12-29, after two reviews by a second agent); being implemented. Amended 2026-12-30: the human chooses where the Captain's clone is (§4.2, §4.6, decision M9)
+* **Status:** Approved (2026-12-29, after two reviews by a second agent); being implemented. Amended 2026-12-30: the human chooses where the Captain's clone is (§4.2, §4.6, decision M9). Amended 2026-12-31: every file that a CLI loads as rules or settings, and the container's setup, are protected as well (§4.5)
 * **Date:** 2026-12-29
 * **Related ADRs:** `docs/adr/0015-host-assistant-modes.md` (Accepted; amends ADR-0006, ADR-0012 Decision 8, ADR-0013 Decision 2 and ADR-0014 Decisions 4 and 5), ADR-0005, ADR-0008, spec 0002 (Phase 2 is a precondition), spec 0003
 
@@ -109,8 +109,11 @@ The only way a Captain approves or merges. Raw `gh pr merge`, `gh pr review --ap
 3. Its head is `<sha>`, GitHub reports it `MERGEABLE`, and every required check is green on that commit.
 4. **Someone other than the author reviewed it.** For `task/*`, the task is `completed` with the tag `approved` at `<sha>`. For `plan/*` and `fix/*`, `--reviewer` is required and names the agent that reviewed exactly `<sha>`: the Reviewer pane, or a second assistant on the host, ideally another CLI. The script can only check that the name is given and record it; that the review took place is the Captain's word.
 5. **It touches no protected file:**
-   * the Captain's own limits: `scripts/captain.sh`, its skill, `AGENTS.md`, `.agenticwork.json`;
-   * the guards: `.agents/guards.json`, `scripts/render-guards.sh`, `base-image/guards/`, `.claude/settings.json`;
+   * the Captain's own limits: `scripts/captain.sh`, its skill, `.agenticwork.json`;
+   * rules for the agents, in every folder, because CLIs also load them from subfolders: `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`;
+   * settings of the CLIs, in every folder: `.claude/`, `.codex/`, `.gemini/`, `.mcp.json`, and the four folders that Antigravity reads: `.agents/`, `.agent/`, `_agents/`, `_agent/`. Only the project's own skills in the root's `.agents/skills/` are exempt, except for the Captain's. All of these can hold hooks and servers that a CLI started in the Captain's clone runs with the human's login;
+   * the guards: `scripts/render-guards.sh`, `base-image/guards/`, and `.agents/guards.json`, which the line above covers;
+   * the container's setup: `.devcontainer/` and `.devcontainer.json`. It decides what the container can reach on the host, and can name commands that run on the host;
    * GitHub's side: `scripts/setup-github.sh`, `.github/rulesets/`, `.github/workflows/`.
 
    The human merges those PRs. The files come from the commits, in the Captain's clone (`git --literal-pathspecs diff --name-only --no-renames origin/main...<sha>`), because GitHub's file list can be incomplete.
