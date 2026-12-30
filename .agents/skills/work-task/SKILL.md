@@ -34,19 +34,22 @@ Use this skill when implementing a task from `tasks/`. Compose it with the globa
 ### 1. Get a Task and a Worktree
 Run these from the **main checkout**, not from an old task worktree:
 ```bash
-just cleanup-merged        # removes what was merged since; keeps anything dirty, unmerged or in use
+cd "$WORKER_REPO_ROOT"     # the main checkout; an old worktree may be gone
+just cleanup-merged        # only without an assigned ID: removes what was merged since; keeps anything dirty, unmerged or in use
 just pick                  # only without an assigned ID: prints the next task ID, or exits 2 with the reason
 just start-task <id>       # syncs main, creates or reuses .worktrees/task-<id>, prints its path last
 cd .worktrees/task-<id>
 ```
-* Your context may be new: the Captain sends `/clear` before each new task, never within one. Rely on the task file and the worklog, not on what you remember of other tasks. If your shell is still in an old worktree, change to the main checkout first.
+* Your context may be new: the Captain sends `/clear` before each new task, never within one. Rely on the task file and the worklog, not on what you remember of other tasks.
 * Work on the task ID the **Captain** assigned you. Only a single standalone Worker may use `just pick`; it already skips `human` tasks, tasks in flight, overlapping `touches:`, and task `001` in `AgenticWork_Base`, and it stops while `pr.max_open` agent PRs are open (`.agenticwork.json`, 2 by default).
 * If the task file names a base branch (for example a Dependabot branch), pass it: `just start-task <id> origin/<branch>`.
 * **Private repository without a token (Tier 0):** `main` cannot be fetched in the container, so these recipes exit 3. Ask the human to run `git pull --ff-only` on the host, then use `just pick --offline` and `just start-task --offline <id>`. Never choose `--offline` without that confirmation: it uses `main` as it is.
 * Read the full task file, its linked `docs/specs/` file, `docs/architecture.md`, and any referenced ADRs in `docs/adr/`.
 
 ### 2. Claim on the Task Branch
-In the worktree, mark the task in progress, log the claim, and **commit it right away** so `just active` shows it to everyone:
+**If the task is already published** (its status in the worktree is `completed`, and you were assigned its PR with a reason), don't claim it: run `just reopen <id> "<reason>"` in the worktree and go on as step 7 describes.
+
+Otherwise, in the worktree, mark the task in progress, log the claim, and **commit it right away** so `just active` shows it to everyone:
 ```bash
 taskmd set <id> --status in-progress
 taskmd worklog <id> --add "Worker (<cli>) claimed task on branch task/<id>-<slug>"

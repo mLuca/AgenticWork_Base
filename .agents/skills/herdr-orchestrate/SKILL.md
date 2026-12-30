@@ -130,11 +130,12 @@ Send the same message to the Worker pane (so it commits the `blocked` status wit
 ## Captain Loop
 
 One **Captain** (the human or a dedicated captain pane) is the single dispatcher when more than one Worker runs (ADR-0006). A single Worker/Reviewer pair needs no Captain: the Worker runs the same recipes itself (`work-task` step 1). From the **main checkout**, inside the container:
-1. `just cleanup-merged` removes the worktrees, branches and Reviewer-clone leftovers of merged PRs. It keeps and lists everything dirty, unmerged or in use. Never run it (or `git worktree prune`) on the host: worktrees are registered with container paths, which do not exist there.
-2. `just pick` syncs `main` and prints the next eligible task ID. It skips tasks tagged `human`, tasks in flight, and tasks whose `touches:` overlap an in-flight task, so two open PRs never edit the same paths. Exit 2 means nothing is eligible, or **`pr.max_open` agent PRs are already open** (the limit in `.agenticwork.json`, 2 by default): report the reason and wait for the human.
-3. Choose a free Worker and send it `/clear`, under the conditions [below](#a-fresh-context-for-each-worker-task).
-4. Assign that **one explicit task ID** in the Worker's prompt and wait until `just active` shows its claim before you pick again: `pick` can only skip what already has a branch. Parallel Workers never pick for themselves. The Worker creates its worktree with `just start-task <id>`; never run two Workers in the same working tree.
-5. Repeat for the next free Worker. `taskmd tracks` (`just tracks-template` in `AgenticWork_Base`) previews which tasks can run side by side, and `just active` shows what is in flight.
+1. Choose a free Worker: its previous PR is green, merged or closed, and the other conditions [below](#a-fresh-context-for-each-worker-task) hold.
+2. `just cleanup-merged` removes the worktrees, branches and Reviewer-clone leftovers of merged PRs. It keeps and lists everything dirty, unmerged or in use. Never run it (or `git worktree prune`) on the host: worktrees are registered with container paths, which do not exist there.
+3. `just pick` syncs `main` and prints the next eligible task ID. It skips tasks tagged `human`, tasks in flight, and tasks whose `touches:` overlap an in-flight task, so two open PRs never edit the same paths. Exit 2 means nothing is eligible, or **`pr.max_open` agent PRs are already open** (the limit in `.agenticwork.json`, 2 by default): report the reason and wait for the human.
+4. Send that Worker `/clear` and wait until it is idle again.
+5. Assign that **one explicit task ID** in the Worker's prompt and wait until `just active` shows its claim before you pick again: `pick` can only skip what already has a branch. Parallel Workers never pick for themselves. The Worker creates its worktree with `just start-task <id>`; never run two Workers in the same working tree.
+6. Repeat for the next free Worker. `taskmd tracks` (`just tracks-template` in `AgenticWork_Base`) previews which tasks can run side by side, and `just active` shows what is in flight.
 
 **Private repository without a token (Tier 0):** `pick`, `start-task` and `sync-main` exit 3, because the container cannot fetch. After each merge, ask the human to run `git pull --ff-only` on the host, then use `just pick --offline` and `just start-task --offline <id>`. `just cleanup-merged` still removes branches that `origin/main` contains as last fetched, and lists the rest. In a public repository without a token, run `just sync-main` before it.
 
@@ -142,24 +143,26 @@ One **Captain** (the human or a dedicated captain pane) is the single dispatcher
 
 A Worker should not carry file contents and decisions from one task into the next. Send it `/clear` before every task except the first after its CLI started, and only if all of this holds:
 * Its previous PR reached `[CI:GREEN]`, or is merged or closed. The pane state alone proves nothing: a Worker that waits for a verdict is `idle` too.
-* The pane is `idle` or `done`.
+* The pane is `idle` or `done` in `herdr pane list`.
 * Nothing the Worker started is still running there. Its CLI shows background commands on the screen: `herdr agent read <worker_pane_id> --source visible`.
 
-**Never send it within a task:** review rounds, red CI and `just reopen` need what the Worker remembers.
+**Never send it within a task:** review rounds, red CI and `just reopen` need what the Worker remembers. A Worker that stopped on `[ESCALATE:BLOCKED]` keeps its context until the human has decided about that task.
 
 ```bash
+# Step 4
 herdr agent wait <worker_pane_id> --until idle --until done --timeout 300000
 herdr agent prompt <worker_pane_id> "/clear"
 herdr agent wait <worker_pane_id> --until idle --until done --timeout 300000
+# Step 5
 herdr agent prompt <worker_pane_id> "<assignment>"
 ```
 
-After `/clear` the Worker knows nothing about its role, and its shell can still be in the folder of its last worktree, which `just cleanup-merged` may have removed. So the assignment stands on its own. Leave out backticks, `$` and double quotes, which the shell would interpret:
+After `/clear` the Worker knows nothing about its role, and its shell can still be in the folder of its last worktree, which `just cleanup-merged` may have removed. So the assignment stands on its own. Leave out backticks, `$`, backslashes and double quotes, which the shell would interpret, and for a CLI that has just started also the words about the cleared context:
 ```text
 You are a Worker in pane <worker_pane_id>; your context was just cleared on purpose. The Captain assigns you task <id>. Follow AGENTS.md and the work-task skill: go to the main checkout <abs path>, run just start-task <id> there, then work only in its worktree. The Reviewer is in pane <reviewer_pane_id>. Points to watch: <what the task file does not say, or none>. At the end, report the PR URL <to pane captain_pane_id, or here>, then stop and take no other task.
 ```
 
-If a PR needs changes after its Worker was cleared (a request by the human, or a conflict), assign that task again in the same way, once a Worker is free. Add the PR and the reason, for which the Worker runs `just reopen`; the task file and the worklog hold the rest.
+If a PR needs changes after its Worker was cleared (a request by the human, or a conflict), assign that task again to a free Worker, without `just pick`. Say in the assignment that the task is already published, and add the PR and the reason: the Worker then runs `just reopen` instead of claiming the task (`work-task` step 2). The task file and the worklog hold the rest.
 
 **When `/clear` is not enough:** after a container rebuild, a CLI update (unless that CLI was restarted in its pane), or a change to agent settings or guards, and when a pane stays stuck, the human restarts the workspace while no Worker is within a task (`README.md`, "Stopping and restarting").
 
@@ -167,4 +170,4 @@ If a PR needs changes after its Worker was cleared (a request by the human, or a
 
 1. Add each further Worker with **`just herdr-add-worker [<cli>]`**, from any terminal in the container. It splits a pane `worker-2`, `worker-3`, … off the `worker` pane, starts the CLI in the main checkout with the right peer variables, and prints a prompt to send with a task ID from the Captain. It stops without creating a pane if the workspace, the `worker` or `reviewer` pane, or the Reviewer's agent is missing. The Worker changes to its worktree after `just start-task`.
 2. Keep **one dedicated Reviewer pane** (ideally using a different CLI/model than the Workers) processing `in-review` tasks sequentially, each in a fresh context (`/clear` before round 1, see above); it reads each Worker's tree path from the handoff.
-3. Check `herdr pane list` to monitor `working` / `idle` / `blocked` states before sending new messages to a pane—do not interrupt a pane while its state is `working`.
+3. Check `herdr pane list` to monitor `working` / `idle` / `done` / `blocked` states before sending new messages to a pane—do not interrupt a pane while its state is `working`.
