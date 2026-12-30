@@ -1,7 +1,7 @@
 ---
 id: "tpl-067"
 title: "captain.sh: start, stop and status of a Captain run, only from its own clone of GitHub's main"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-066"]
 touches:
