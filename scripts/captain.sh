@@ -34,13 +34,12 @@ DOCKER_SECONDS=30 # how long docker may take for an answer about the containers
 ROOT="" RUN_DIR="" REPO="" NOTED="" TMP_FILE="" LOCK=""
 PR="" # the number of the pull request, only for check-pr and merge
 
-# Files that set the Captain's own limits (spec 0004 §4.5). The human merges every PR that touches one. An entry
-# stands for the file or folder itself and for everything in it.
-PROTECTED_PATHS="AGENTS.md
-.agenticwork.json
-.agents/guards.json
-.agents/skills/captain
-.claude/settings.json
+# What a Captain may not merge (spec 0004 §4.5), together with AGENT_FILES: its own limits, the guards, the container's
+# setup and GitHub's side. The human merges every PR that touches one. An entry stands for the file or folder at this
+# place itself and for everything in it.
+PROTECTED_PATHS=".agenticwork.json
+.devcontainer
+.devcontainer.json
 .github/rulesets
 .github/workflows
 base-image/guards
@@ -48,17 +47,34 @@ scripts/captain.sh
 scripts/render-guards.sh
 scripts/setup-github.sh"
 
-# The same list as GATE_PATHS in scripts/agent-pr.sh; tests/captain.bats compares them. The project adds its own
-# with pr.gate_paths.
+# GATE_PATHS, AGENT_FILES and matching_files are the same as in scripts/agent-pr.sh; tests/captain.bats compares them,
+# and checks that every protected file is a gate change. The project adds its own with pr.gate_paths.
 GATE_PATHS="justfile
 template.just
 scripts
 tests
 .github
 .githooks
+.agenticwork.json
+.devcontainer
+.devcontainer.json
+base-image/guards"
+
+# Rules and settings that a CLI loads, as names of files and folders. They count in every folder, because CLIs also load
+# them from subfolders. All are gate changes, and protected, except for the project's own skills: see matching_files.
+AGENT_FILES="AGENTS.md
+AGENTS.override.md
+CLAUDE.md
+CLAUDE.local.md
+GEMINI.md
+.claude
+.codex
+.gemini
+.mcp.json
 .agents
-.claude/settings.json
-.agenticwork.json"
+.agent
+_agents
+_agent"
 
 die() { printf 'ERROR: captain.sh: %s\n' "$*" >&2; exit 1; }
 # refuse <condition> <text>: a condition doesn't hold. For check-pr and merge that is an answer, with an exit code of its own.
@@ -1014,17 +1030,30 @@ changed_files() {
     done | LC_ALL=C tr '\000\001-\037\177' '\n[?*]' | LC_ALL=C sort -u
 }
 
-# matching_files <paths>: print the files of stdin that are one of the paths, are in one, or stand in the place of a
-# folder above one, as a link would. Case is ignored, because the file systems of macOS and Windows ignore it.
+# matching_files <paths> <names> [skills-exempt]: print the files of stdin, one per line, that
+#   - are one of the paths, are in one, or stand in the place of a folder above one, as a link would, or
+#   - have one of the names as a file or folder anywhere in their path. With skills-exempt, the folder .agents at the
+#     root doesn't count for a file inside .agents/skills/<name>/, unless the name is captain.
+# Upper and lower case count as the same, because the file systems of macOS and Windows ignore it. Only the exemption
+# needs its exact spelling. One awk reads everything, because Git Bash starts processes slowly.
 matching_files() {
-    WANTED="$1" LC_ALL=C awk '
-        BEGIN { count = split(tolower(ENVIRON["WANTED"]), wanted, "\n") }
+    WANTED="$1" NAMES="$2" EXEMPT="${3:-}" LC_ALL=C awk '
+        BEGIN {
+            count = split(tolower(ENVIRON["WANTED"]), wanted, "\n")
+            n = split(tolower(ENVIRON["NAMES"]), list, "\n")
+            for (i = 1; i <= n; i++) names[list[i]] = 1
+        }
+        $0 == "" { next }
         {
             file = tolower($0)
             for (i = 1; i <= count; i++) {
-                if (file == "" || wanted[i] == "") continue
+                if (wanted[i] == "") continue
                 if (file == wanted[i] || index(file, wanted[i] "/") == 1 || index(wanted[i], file "/") == 1) { print; next }
             }
+            parts = split($0, part, "/")
+            skill = parts > 3 && part[1] == ".agents" && part[2] == "skills" && tolower(part[3]) != "captain"
+            for (i = (ENVIRON["EXEMPT"] == "skills-exempt" && skill) ? 2 : 1; i <= parts; i++)
+                if (tolower(part[i]) in names) { print; next }
         }'
 }
 
@@ -1032,8 +1061,8 @@ indented() { sed 's/^/  /'; }
 
 require_unprotected() {
     local found
-    found="$(matching_files "${PROTECTED_PATHS}" <<<"${CHANGED}")" || die "could not search the changed files."
-    [ -z "${found}" ] || refuse "protected files" "it changes files that set the Captain's own limits, so the human merges it:
+    found="$(matching_files "${PROTECTED_PATHS}" "${AGENT_FILES}" skills-exempt <<<"${CHANGED}")" || die "could not search the changed files."
+    [ -z "${found}" ] || refuse "protected files" "it changes files that set the Captain's own limits, steer the agents or set up the container, so the human merges it:
 $(indented <<<"${found}")"
 }
 
@@ -1245,7 +1274,7 @@ choose_method() {
 find_gate_changes() {
     local own
     own="$(project_gate_paths)" || exit 1
-    PR_GATES="$(matching_files "${GATE_PATHS}${NEWLINE}${own}" <<<"${CHANGED}")" || die "could not search the changed files."
+    PR_GATES="$(matching_files "${GATE_PATHS}${NEWLINE}${own}" "${AGENT_FILES}" <<<"${CHANGED}")" || die "could not search the changed files."
 }
 
 # check_pr <run key>: return only if PR_SHA of PR may be merged now. It changes nothing on GitHub.

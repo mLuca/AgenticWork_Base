@@ -91,7 +91,9 @@ setup() {
     git update-ref refs/remotes/origin/main HEAD
     git switch -q -c "${BRANCH}"
     gate=(justfile template.just scripts/a.sh tests/a.bats .github/workflows/ci.yml .githooks/pre-push .agents/skills/x/SKILL.md .claude/settings.json .agenticwork.json)
-    others=(.claude/other.json docs/.agenticwork.json docs/scripts/a.md scripts-old/b.sh src/justfile README.md)
+    gate+=(.claude/other.json Scripts/b.sh .devcontainer/x .devcontainer.json base-image/guards/x sub/.agents/skills/x/SKILL.md)
+    others=(docs/.agenticwork.json docs/scripts/a.md scripts-old/b.sh src/justfile README.md base-image/x sub/.devcontainer/x
+        docs/CLAUDE.md.txt src/claude/x)
     git rm -q justfile
     for f in "${gate[@]:1}" "${others[@]}"; do
         mkdir -p "$(dirname "${f}")"
@@ -151,6 +153,95 @@ setup() {
     run --separate-stderr pr publish t-1
     [ "${status}" -eq 0 ] || fail "${stderr}"
     assert_gates scripts/x.sh tests/x.bats .github/x.yml '[a-z]x/y'
+}
+
+@test "publish: every file that captain.sh protects is a gate change" {
+    completed_task
+    # The files come from the lists of captain.sh itself, so a new entry is covered at once.
+    # shellcheck source=/dev/null
+    . <(sed -n '/^\(PROTECTED_PATHS\|AGENT_FILES\)="/,/"$/p' "${REPO_ROOT}/scripts/captain.sh")
+    mapfile -t files < <(
+        while IFS= read -r entry; do printf '%s\n' "${entry}/x" "${entry^^}"; done <<<"${PROTECTED_PATHS}"
+        while IFS= read -r entry; do printf '%s\n' "${entry}/x" "sub/${entry}" "sub/dir/${entry^^}/y"; done <<<"${AGENT_FILES}"
+    )
+    [ "${#files[@]}" -gt 50 ] || fail "only ${#files[@]} files"
+    change "${files[@]}"
+    github_ready
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    assert_gates "${files[@]}"
+}
+
+@test "publish: an entry of pr.gate_paths matches only from the root and in its own case" {
+    main_config '{"pr": {"gate_paths": ["conf/lint", "Makefile"]}}'
+    completed_task
+    change Makefile makefile sub/Makefile conf/lint/a conf/Lint/a sub/conf/lint/a
+    github_ready
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    assert_gates Makefile conf/lint/a
+}
+
+@test "publish: odd file names neither hide a gate change nor make one" {
+    main_config '{"pr": {"gate_paths": ["own dir", "a?b"]}}'
+    completed_task
+    gate=(./-x/AGENTS.md 'scripts/a "b"' 'scripts/c\d' 'scripts/[x]*' $'\xc3\xbc x/CLAUDE.md' '"q"/.mcp.json' 'a\b/GEMINI.md' $'own dir/\xc3\xb6 "\\')
+    change "${gate[@]}" $'scripts/e\nf' $'a\nb/CLAUDE.md' $'own dir/\t' \
+        $'x\nAGENTS.md' $'AGENTS.md\nx' $'x\nscripts/y' $'a\nb/x' '"CLAUDE.md"' 'CLAUDE.md\x' ' AGENTS.md' $'\xc3\xbcCLAUDE.md'
+    github_ready
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    # A control character is shown as a question mark, so that every file stays on one line.
+    assert_gates "${gate[@]#./}" 'scripts/e?f' 'a?b/CLAUDE.md' 'own dir/?'
+}
+
+@test "publish: a deleted file, a link and an ignored submodule in the place of a folder are gate changes" {
+    change sub/CLAUDE.md
+    git update-ref refs/remotes/origin/main HEAD
+    completed_task
+    git rm -q sub/CLAUDE.md
+    ln -s src .codex
+    printf '[submodule "x"]\n\tpath = .gemini\n\turl = ./x\n\tignore = all\n' > .gitmodules
+    git add .gitmodules .codex
+    git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),.gemini"
+    git commit -qm "links"
+    mkdir .gemini
+    github_ready
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    assert_gates sub/CLAUDE.md .codex .gemini
+}
+
+@test "publish: if the changed files can't be listed or searched, it stops before the push" {
+    main_config '{"pr": {"gate_paths": ["conf"]}}'
+    completed_task
+    github_ready
+    # The comparison fails: first in awk, then in each call of git diff.
+    printf '#!/bin/sh\nexit 2\n' > "${STUB_GH_DIR}/bin/awk"
+    chmod +x "${STUB_GH_DIR}/bin/awk"
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${stderr}"
+    [[ "${stderr}" == *"could not compare ${BRANCH} with origin/main"* ]] || fail "${stderr}"
+    assert_nothing_published
+    rm "${STUB_GH_DIR}/bin/awk"
+    cp "${STUB_GH_DIR}/bin/git" "${BATS_TEST_TMPDIR}/git-works"
+    for n in 1 2; do
+        echo 0 > "${BATS_TEST_TMPDIR}/count"
+        cat > "${STUB_GH_DIR}/bin/git" <<STUB
+#!/usr/bin/env bash
+case " \$* " in
+    *" --name-only "*origin/main...HEAD*)
+        n="\$((\$(cat "${BATS_TEST_TMPDIR}/count") + 1))"
+        echo "\${n}" > "${BATS_TEST_TMPDIR}/count"
+        [ "\${n}" -ne ${n} ] || exit 128 ;;
+esac
+exec "${BATS_TEST_TMPDIR}/git-works" "\$@"
+STUB
+        run --separate-stderr pr publish t-1
+        [ "${status}" -eq 1 ] || fail "exit ${status} for call ${n}" "${stderr}"
+        [[ "${stderr}" == *"could not compare ${BRANCH} with origin/main"* ]] || fail "${stderr}"
+        assert_nothing_published
+    done
 }
 
 @test "publish: a branch cannot change its own gate paths" {
