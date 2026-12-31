@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Captain mode of a host assistant (docs/adr/0015-host-assistant-modes.md): the start, the end and the
-# state of a run, the way into the project's dev container, and the conditions for a merge. See the usage text
+# state of a run, the way into the project's dev container, and the only way a Captain merges. See the usage text
 # below. Every host assistant is a Buddy unless a run is active.
 #
 # It runs on the host with the human's own `gh` login, and only from its own clone of GitHub's main in
@@ -19,7 +19,8 @@
 # An update can replace this file while bash still reads it. So everything is in functions, and the last
 # command is one group that ends with `exit`: bash has read the whole file before it runs anything.
 #
-# Exit codes: 0 done, 1 error or refused, 2 a condition of check-pr doesn't hold. exec and herdr pass on the exit
+# Exit codes: 0 done, 1 error or refused, 2 a condition of check-pr or merge doesn't hold, or GitHub refused the merge
+# and nothing is left behind. 129, 130 and 143: merge was interrupted. exec and herdr pass on the exit
 # code from the container, which can be 1 or 2 as well. So its own errors start with "ERROR: captain.sh:", and it
 # says so if a code came from docker exec.
 # Everything it says itself goes to stderr.
@@ -28,7 +29,7 @@ set -euo pipefail
 MAX_HOURS=87600 # ten years; far below anything that could overflow
 NEWLINE=$'\n'
 ROOT="" RUN_DIR="" REPO="" TMP_FILE=""
-PR="" # the number of the pull request, only for check-pr
+PR="" # the number of the pull request, only for check-pr and merge
 
 # Files that set the Captain's own limits (spec 0004 §4.5). The human merges every PR that touches one. An entry
 # stands for the file or folder itself and for everything in it.
@@ -57,7 +58,7 @@ tests
 .agenticwork.json"
 
 die() { printf 'ERROR: captain.sh: %s\n' "$*" >&2; exit 1; }
-# refuse <condition> <text>: a condition doesn't hold. For check-pr that is an answer, with an exit code of its own.
+# refuse <condition> <text>: a condition doesn't hold. For check-pr and merge that is an answer, with an exit code of its own.
 refuse() {
     [ -n "${PR}" ] || die "$2"
     printf 'ERROR: captain.sh: PR #%s may not be merged (%s): %s\n' "${PR}" "$1" "$2" >&2
@@ -93,6 +94,12 @@ Usage: bash scripts/captain.sh <command>
             --reviewer      who else reviewed exactly this commit. Needed for plan/* and fix/* branches, for a PR
                             by your own account, and for a task that was completed before
             --repairs-main  the PR repairs main, so failed checks of main don't count
+  merge <pr> <sha> --key <run key> [--reviewer <name>] [--repairs-main] --review "<text>"
+            Check the same conditions, leave a review and merge exactly this commit. A PR by your own account gets a
+            comment and is merged with the admin bypass, because GitHub accepts no approval by the author. Every
+            other PR gets an approval, which is withdrawn if the merge fails.
+            --review        what you checked and found. It is published on the PR as it is
+            Exit code 0: merged; 2: not merged, and no approval is left; 1: an error, so read what it says.
 
 It runs only on the host, from its own clone of GitHub's main. Create that once:
 
@@ -149,8 +156,22 @@ utc() {
         "$((seconds / 3600))" "$((seconds % 3600 / 60))"
 }
 
+# without_hints: drop gh's hints to coding agents from stdin: a line that starts with "hint:", and the indented lines
+# after it. Every other line stays.
+without_hints() { awk '/^hint:/ { hint = 1; next } hint && /^[ \t]/ { next } { hint = 0; print }'; }
+
+# github <argument>...: run gh. Its stdout and stdin are the caller's. Its stderr counts only if it fails: then the
+# reason goes to stderr without the hints, which gh also writes after a success. So never read an answer with 2>&1.
 # Git Bash would rewrite arguments that look like paths, and a jq filter can.
-github() { MSYS_NO_PATHCONV=1 gh "$@"; }
+github() {
+    local says reason code=0
+    { says="$(MSYS_NO_PATHCONV=1 gh "$@" 2>&1 1>&3 3>&-)" || code=$?; } 3>&1
+    if [ "${code}" -ne 0 ] && [ -n "${says}" ]; then
+        reason="$(without_hints <<<"${says}")" || reason=""
+        printf '%s\n' "${reason:-${says}}" >&2 # a hint is better than no reason at all
+    fi
+    return "${code}"
+}
 
 # The container's paths have to arrive as they are, too. docker never gets this script's stdin: a call inside a
 # `while read` loop would take the rest of the loop's input, and one with an open pipe could wait forever. No
@@ -592,7 +613,7 @@ has_tag() {
 #
 # check_pr sets PR_* for whoever merges afterwards.
 PR_SHA="" PR_REVIEWER="" REPAIRS_MAIN=0
-PR_BRANCH="" PR_AUTHOR="" PR_OWN="" PR_METHOD="" PR_GATES=""
+PR_BRANCH="" PR_AUTHOR="" PR_OWN="" PR_LOGIN="" PR_METHOD="" PR_GATES=""
 MAIN="" CHANGED="" RULES=""
 
 # load_pr: read the PR, once, and check what GitHub says about it. Nothing later asks for its head again.
@@ -609,7 +630,7 @@ load_pr() {
         && is_word "${base}" && is_word "${PR_AUTHOR}" && is_word "${PR_BRANCH}"; } \
         || die "GitHub's answer about PR #${PR} is incomplete."
     { login="$(github api user --jq .login)" && is_word "${login}"; } || die "could not read the name of your gh login."
-    PR_OWN=no
+    PR_LOGIN="${login}" PR_OWN=no
     [ "$(lower "${PR_AUTHOR}")" != "$(lower "${login}")" ] || PR_OWN=yes
 
     [ "${state}" = OPEN ] || refuse state "it is ${state}, not open."
@@ -766,13 +787,14 @@ require_review() {
 
 # load_rules: set RULES to one line for each required check on main, "check <app id> <name>", with 0 if any app may
 # report it, and one for each rule about the merge method, "methods <method>...". Names are JSON strings, so each is
-# one line, and two different ones never look the same.
+# one line, and two different ones never look the same. "queue" stands for a merge queue.
 load_rules() {
     RULES="$(github api --paginate "repos/${REPO}/rules/branches/main" --jq '.[]
         | if .type == "required_status_checks" then
             .parameters.required_status_checks[] | "check \(.integration_id // 0) \(.context | tojson)"
           elif .type == "pull_request" then .parameters.allowed_merge_methods // empty | "methods \(join(" "))"
           elif .type == "required_linear_history" then "methods squash rebase"
+          elif .type == "merge_queue" then "queue"
           else empty end')" || die "could not read the branch rules of main on ${REPO}."
 }
 
@@ -855,6 +877,13 @@ require_sound_main() {
     [ -z "${open}" ] || warn "not every required check is green on main, commit ${MAIN}, but none has failed:${open}"
 }
 
+# require_no_queue: with a merge queue, gh pr merge would turn on auto-merge instead of merging this commit.
+require_no_queue() {
+    case "${NEWLINE}${RULES}${NEWLINE}" in
+        *"${NEWLINE}queue${NEWLINE}"*) refuse "merge queue" "main has a merge queue, and a Captain merges only directly. The human merges it." ;;
+    esac
+}
+
 # choose_method: set PR_METHOD to the first method that the repository and every rule of main allow.
 choose_method() {
     local settings method allowed rest kind methods
@@ -896,9 +925,234 @@ check_pr() {
     require_review
     find_gate_changes
     load_rules
+    require_no_queue
     choose_method
     require_checks
     if [ "${REPAIRS_MAIN}" -eq 0 ]; then require_sound_main; fi
+}
+
+# --- the merge -------------------------------------------------------------------
+
+# After check_pr nothing is decided anew: every write names PR_SHA, so GitHub refuses it for any other commit, and the
+# PR is read again only to find out what became of the merge.
+#
+# From the first write on, STAGE is set. Whatever ends the script then, on_exit first settles what is open: a merge
+# that isn't confirmed must leave no valid approval, because the agents' account could merge with it. Only kill -9 or
+# a crash of the host can prevent that.
+STAGE="" REVIEW="" REVIEW_ID="" MERGE_CALL=none
+WHY="captain.sh was interrupted." # why the PR isn't merged
+WITHDRAW_ERROR=""
+# The start of every review. withdraw_approval finds a Captain's approvals by it, because the human uses the same
+# account. It stands in a jq string, so it has no quotes or backslashes.
+CAPTAIN_MARK="**A Captain wrote this review, not the human whose account it is shown under.**"
+
+# GitHub's answers can lag behind a write.
+pause() { sleep 2; }
+
+# as_code <text of one line>: print it as Markdown code, in which nothing is a mention, a link or formatting. The
+# fence has to be longer than any row of backticks in the text.
+as_code() {
+    local fence='`' pad=""
+    while :; do
+        case "$1" in *"${fence}"*) fence="${fence}\`" ;; *) break ;; esac
+    done
+    # Markdown removes one space on each side again.
+    case "$1" in *'`'* | ' '* | *' ') pad=" " ;; esac
+    printf '%s%s%s%s%s\n' "${fence}" "${pad}" "$1" "${pad}" "${fence}"
+}
+
+# review_text: print the text for GitHub. --review comes last and unchanged, so an open code block or comment in it
+# can't hide the rest.
+review_text() {
+    local file
+    printf '%s A Captain is a host assistant that the human has asked to work through approved specs (ADR-0015).\n\n' "${CAPTAIN_MARK}"
+    printf -- '- Reviewed commit: %s\n' "${PR_SHA}"
+    if [ -n "${PR_REVIEWER}" ]; then
+        printf -- '- Also reviewed by: %s, as the Captain states\n' "$(as_code "${PR_REVIEWER}")"
+    else
+        printf -- '- Also reviewed by: the Reviewer of the task, whose verdict is the tag %s at this commit\n' "$(as_code approved)"
+    fi
+    printf -- '- Scope of the run: %s\n' "$(as_code "${RUN_SCOPE}")"
+    [ "${REPAIRS_MAIN}" -eq 0 ] || printf -- '- Failed checks of main were not considered, because this PR is meant to repair main.\n'
+    if [ -n "${PR_GATES}" ]; then
+        printf -- '- Gate changes:\n'
+        while IFS= read -r file; do printf '  - %s\n' "$(as_code "${file}")"; done <<<"${PR_GATES}"
+    else
+        printf -- '- Gate changes: none\n'
+    fi
+    printf '\n---\n\n%s' "${REVIEW}"
+}
+
+# post_review <APPROVE|COMMENT> <text>: leave a review of PR_SHA and set REVIEW_ID. Returns 1 with WHY if that isn't
+# confirmed; GitHub may have it all the same. gh's reason is on stderr by then. The text goes through stdin, so no shell and no option of gh reads it.
+post_review() {
+    local answer state=APPROVED id
+    [ "$1" = APPROVE ] || state=COMMENTED
+    if ! answer="$(printf '%s' "$2" | github api --method POST "repos/${REPO}/pulls/${PR}/reviews" \
+        -f commit_id="${PR_SHA}" -f event="$1" -F body=@- --jq '"\(.id) \(.state) \(.commit_id)"')"; then
+        WHY="the review could not be posted. The reason that gh gave is above."
+        return 1
+    fi
+    id="${answer%% *}"
+    if ! is_digits "${id}" || [ "${answer}" != "${id} ${state} ${PR_SHA}" ]; then
+        WHY="GitHub's answer to the review is not what was asked for."
+        return 1
+    fi
+    REVIEW_ID="${id}"
+}
+
+# merge_commit: merge PR_SHA. Returns 1 with WHY if gh fails.
+# gh sends the same request with and without --admin. Without it, gh itself stops if GitHub reports the PR as blocked,
+# and it may be the only one to stop: GitHub knows that this login may bypass the approval. So the merge of an agents'
+# PR has to go through gh pr merge and not through the API.
+# With -R gh leaves the clone and the branches alone, and without a terminal or stdin it asks nothing.
+merge_commit() {
+    local try=1 says
+    set -- pr merge "${PR}" -R "${REPO}" "--${PR_METHOD}" --match-head-commit "${PR_SHA}"
+    [ "${PR_OWN}" != yes ] || set -- "$@" --admin
+    MERGE_CALL=sent
+    while ! says="$(GH_PROMPT_DISABLED=1 github "$@" 2>&1 >/dev/null </dev/null)"; do
+        # gh's advice to use --auto or --admin is not for a Captain.
+        WHY="$(sed -e '/^To have the pull request merged after /d' -e '/^To use administrator privileges /d' <<<"${says}")"
+        WHY="${WHY:-gh gave no reason.}"
+        [ "${PR_OWN}" = no ] && [ "${try}" -lt 4 ] || return 1
+        # GitHub can need a moment until the approval counts. In both cases nothing was merged.
+        case "${says}" in
+            *"the base branch policy prohibits the merge"* | *"approving review is required"*) ;;
+            *) return 1 ;;
+        esac
+        try=$((try + 1))
+        pause
+    done
+    MERGE_CALL=succeeded
+    WHY="gh reported no error, but the PR is still open."
+}
+
+# merge_state: print what became of the PR: merged (at PR_SHA), other (merged at another commit), closed, open, or
+# unknown if GitHub gives no usable answer.
+merge_state() {
+    local try facts state=unknown
+    for try in 1 2 3; do
+        [ "${try}" -eq 1 ] || pause
+        state=unknown
+        facts="$(github pr view "${PR}" -R "${REPO}" --json state,headRefOid --jq '"\(.state) \(.headRefOid)"')" || continue
+        is_sha "${facts#* }" || continue
+        case "${facts}" in
+            "MERGED ${PR_SHA}") state=merged; break ;;
+            "MERGED "*) state=other; break ;;
+            "CLOSED "*) state=closed; break ;;
+            "OPEN "*) state=open; [ "${MERGE_CALL}" = succeeded ] || break ;; # otherwise the answer may be late
+        esac
+    done
+    printf '%s\n' "${state}"
+}
+
+# captain_approvals: print the IDs of the valid approvals of this PR that a Captain gave with this login.
+captain_approvals() {
+    local found id login
+    found="$(github api --paginate "repos/${REPO}/pulls/${PR}/reviews?per_page=100" --jq '.[]
+        | select(.state == "APPROVED" and (.body // "" | startswith("'"${CAPTAIN_MARK}"'"))) | "\(.id) \(.user.login)"')" || return 1
+    while read -r id login; do
+        if is_digits "${id}" && [ "$(lower "${login}")" = "$(lower "${PR_LOGIN}")" ]; then printf '%s\n' "${id}"; fi
+    done <<<"${found}"
+}
+
+dismiss() {
+    WITHDRAW_ERROR="$(github api --method PUT "repos/${REPO}/pulls/${PR}/reviews/$1/dismissals" --silent -f event=DISMISS \
+        -f message="Withdrawn by captain.sh, because the merge of this commit was not confirmed." 2>&1 >/dev/null </dev/null)"
+}
+
+# withdraw_approval: dismiss every valid approval by a Captain. Returns 1 if one may still be valid. A dismissal that
+# fails is no error in itself, because a push may have voided the approval already (HTTP 422). The list decides.
+withdraw_approval() {
+    local try ids id left done=" "
+    for try in 1 2 3 4; do
+        [ "${try}" -eq 1 ] || pause
+        case "${done}" in
+            *" ${REVIEW_ID} "*) ;;
+            *) if [ -n "${REVIEW_ID}" ] && dismiss "${REVIEW_ID}"; then done="${done}${REVIEW_ID} "; fi ;;
+        esac
+        if ! ids="$(captain_approvals)"; then
+            if [ -n "${REVIEW_ID}" ]; then
+                case "${done}" in *" ${REVIEW_ID} "*) return 0 ;; esac
+            fi
+            continue
+        fi
+        left=0
+        for id in ${ids}; do
+            case "${done}" in *" ${id} "*) continue ;; esac # the list may be late
+            if dismiss "${id}"; then done="${done}${id} "; else left=1; fi
+        done
+        [ "${left}" -eq 0 ] || continue
+        # Without an answer to the review it can still arrive, so an empty list counts only at the third look.
+        if [ -n "${REVIEW_ID}" ] || [ "${done}" != " " ] || [ "${try}" -ge 3 ]; then return 0; fi
+    done
+    return 1
+}
+
+# settle_merge <exit code if the PR isn't merged>: find out what became of the merge, withdraw the approval unless the
+# commit is merged, and report. Returns the exit code. It can be called again if it was interrupted.
+settle_merge() {
+    local code="$1" state withdrawn="" url="https://github.com/${REPO}/pull/${PR}"
+    state="$(merge_state)"
+    if [ "${state}" != merged ]; then
+        if [ "${PR_OWN}" = no ]; then
+            info "The merge is not confirmed. Withdrawing the approval, please wait."
+            withdrawn=yes
+            withdraw_approval || withdrawn=no
+        fi
+        # A call that timed out may have merged in the meantime.
+        state="$(merge_state)"
+        [ "${state}" != merged ] || [ -z "${withdrawn}" ] || warn "GitHub merged PR #${PR} only after the script had begun to withdraw the approval."
+    fi
+    STAGE=""
+    case "${state}" in
+        merged)
+            info "PR #${PR} is merged at ${PR_SHA}."
+            return 0
+            ;;
+        unknown)
+            code=1
+            problem "it is unknown whether PR #${PR} was merged, because GitHub gives no usable answer. Look at ${url} before you do anything else. The merge ended with: ${WHY}"
+            ;;
+        other)
+            code=1
+            problem "PR #${PR} was merged at another commit, not at the reviewed ${PR_SHA}, and not by this call. Look at ${url}"
+            ;;
+        *)
+            if [ "${MERGE_CALL}" = succeeded ]; then
+                code=1
+                WHY="${WHY} It may be in a merge queue, or have auto-merge turned on: look at ${url}"
+            fi
+            problem "PR #${PR} was not merged: ${WHY}"
+            ;;
+    esac
+    case "${withdrawn}" in
+        yes) info "The approval is withdrawn: no approval by a Captain is valid on PR #${PR}." ;;
+        no)
+            code=1
+            problem "the approval may still be valid, so PR #${PR} could be merged with it. Withdrawing it failed: ${WITHDRAW_ERROR:-the reviews could not be read.}
+Tell the human now. To remove it, open ${url}, and choose \"Dismiss review\" in the menu next to the approval, in the box above the merge button.${REVIEW_ID:+ Or run:
+  gh api --method PUT repos/${REPO}/pulls/${PR}/reviews/${REVIEW_ID}/dismissals -f event=DISMISS -f message=Withdrawn}"
+            ;;
+    esac
+    return "${code}"
+}
+
+problem() { printf 'ERROR: captain.sh: %s\n' "$*" >&2; }
+
+# on_exit: runs at every end of the script, also after a signal.
+# shellcheck disable=SC2329 # called by the trap in main
+on_exit() {
+    local code=$?
+    set +e
+    [ -z "${TMP_FILE}" ] || rm -f "${TMP_FILE}"
+    if [ -n "${STAGE}" ]; then
+        # No second Ctrl-C and no closed terminal may stop this. gh inherits it.
+        trap '' HUP INT TERM PIPE
+        settle_merge 1
+    fi
+    exit "${code}"
 }
 
 # --- commands --------------------------------------------------------------------
@@ -1060,8 +1314,10 @@ container_command() {
     exit "${code}"
 }
 
-check_pr_command() {
-    local key="" pr="" sha=""
+# pr_command <check-pr|merge> <argument>...
+pr_command() {
+    local command="$1" key="" pr="" sha=""
+    shift
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --key | --reviewer)
@@ -1076,10 +1332,16 @@ check_pr_command() {
                 shift 2
                 ;;
             --repairs-main) REPAIRS_MAIN=1; shift ;;
+            --review)
+                [ "${command}" = merge ] || usage_error "unknown option: --review"
+                [ "$#" -ge 2 ] || usage_error "--review needs a value."
+                REVIEW="$2"
+                shift 2
+                ;;
             -*) usage_error "unknown option: ${1%%=*}" ;; # what follows could be the key
             *)
                 if [ -z "${pr}" ]; then pr="$1"; elif [ -z "${sha}" ]; then sha="$1"; else
-                    usage_error "check-pr takes one PR and one commit."
+                    usage_error "${command} takes one PR and one commit."
                 fi
                 shift
                 ;;
@@ -1088,10 +1350,22 @@ check_pr_command() {
     case "${pr}" in 0*) usage_error "the PR must be a plain number." ;; esac
     is_digits "${pr}" && [ "${#pr}" -le 10 ] || usage_error "the PR must be a plain number."
     is_sha "${sha}" || usage_error "the commit must be the full ID of 40 characters, 0-9 and a-f."
-    [ -n "${key}" ] || usage_error "check-pr needs --key <run key>."
+    [ -n "${key}" ] || usage_error "${command} needs --key <run key>."
+
+    if [ "${command}" = merge ]; then
+        case "${REVIEW}" in
+            *[![:space:]]*) ;;
+            *) usage_error "merge needs --review with what you checked and found." ;;
+        esac
+    fi
 
     PR="${pr}" PR_SHA="${sha}"
     check_pr "${key}"
+    if [ "${command}" = merge ]; then merge_pr; else show_pr; fi
+}
+
+# show_pr: what check-pr prints if the PR may be merged.
+show_pr() {
     echo "PR #${PR} (${PR_BRANCH}) may be merged at ${PR_SHA}."
     if [ "${PR_OWN}" = yes ]; then echo "Author: ${PR_AUTHOR} (your own account)"; else echo "Author: ${PR_AUTHOR}"; fi
     echo "Merge method: ${PR_METHOD}"
@@ -1103,9 +1377,31 @@ check_pr_command() {
     fi
 }
 
+# merge_pr: review and merge what check_pr has just passed.
+merge_pr() {
+    local text event=APPROVE code=0
+    [ "${PR_OWN}" = no ] || event=COMMENT
+    text="$(review_text; echo .)" || die "could not write the review."
+    text="${text%.}" # it kept the line breaks at the end
+    case "${text}" in *"${RUN_KEY}"*) die "the review contains the key of the run. It must not get to GitHub. Nothing was written." ;; esac
+
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap '' PIPE # a message that nobody reads must not end the script
+    STAGE=open
+    if ! post_review "${event}" "${text}"; then
+        code=1
+    else
+        merge_commit || code=2
+    fi
+    settle_merge "${code}" || exit "$?"
+    echo "PR #${PR} (${PR_BRANCH}) is merged at ${PR_SHA}."
+}
+
 main() {
     [ "${AGENTIC_WORK_CONTAINER:-}" != 1 ] || die "captain.sh never runs in the container: a Captain works on the host, with the human's own gh login."
-    trap '[ -z "${TMP_FILE}" ] || rm -f "${TMP_FILE}"' EXIT
+    trap on_exit EXIT
     [ "$#" -gt 0 ] || usage_error "no command given."
     local command="$1"
     shift
@@ -1114,7 +1410,7 @@ main() {
         stop) stop_command "$@" ;;
         status) status_command "$@" ;;
         exec | herdr) container_command "${command}" "$@" ;;
-        check-pr) check_pr_command "$@" ;;
+        check-pr | merge) pr_command "${command}" "$@" ;;
         help | -h | --help) usage ;;
         *) usage_error "unknown command: ${command}" ;;
     esac
