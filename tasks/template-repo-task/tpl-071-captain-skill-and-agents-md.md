@@ -1,7 +1,7 @@
 ---
 id: "tpl-071"
 title: "Define Buddy and Captain in AGENTS.md and add the captain skill"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-070", "tpl-078", "tpl-079"]
 touches:
