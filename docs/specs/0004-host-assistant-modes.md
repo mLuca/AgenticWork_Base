@@ -254,6 +254,7 @@ It needs bash 3.2, `git`, `gh` and `docker` on the host, like the other host scr
 ## 8. Verification Plan
 
 * **bats** for every refusal and the successful path of `register`, `start`, `merge`, `exec` and `herdr`, with `gh`, `git` remotes and `docker` stubbed.
+* **Live, before Captain mode is allowed anywhere:** without a valid approval, `gh pr merge` without `--admin` is refused for the login that may bypass the approval. The merge of an agents' PR (§4.5) relies on that, and GitHub's documentation leaves it open. The human runs this check.
 * **Live, in the template:** a Captain takes a small approved scope from planning to merged PRs with no human step. During that run it is also shown that:
   * a PR with a protected file is refused and left to the human;
   * a push after the review makes the merge fail;
