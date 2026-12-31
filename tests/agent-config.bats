@@ -550,4 +550,5 @@ older_checkout() {
     assert_get verify.timeout_seconds 600
     assert_get github.tier 2
     assert_get github.merge_gate approval
+    assert_get captain.allowed true
 }

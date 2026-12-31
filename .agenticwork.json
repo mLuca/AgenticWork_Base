@@ -8,5 +8,6 @@
     "gate_paths": ["base-image"]
   },
   "verify": { "timeout_seconds": 600 },
-  "github": { "tier": 2, "merge_gate": "approval" }
+  "github": { "tier": 2, "merge_gate": "approval" },
+  "captain": { "allowed": true }
 }
