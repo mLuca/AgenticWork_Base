@@ -1,16 +1,17 @@
 ---
 id: "tpl-078"
 title: "captain.sh register: the human chooses where the Captain's clone is"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-069"]
 touches:
   - "scripts/captain.sh"
   - "tests/captain.bats"
-tags: ["template-maintenance", "host-modes"]
+tags: ["template-maintenance", "host-modes", "approved"]
 verify:
   - type: bash
     run: "bats tests/captain.bats"
+completed_at: 2026-12-31
 ---
 
 # The Place of the Captain's Clone
