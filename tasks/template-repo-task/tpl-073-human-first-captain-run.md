@@ -20,7 +20,7 @@ verify:
 ## Context & Scope
 
 1. **As a Buddy first:** ask two different CLIs on the host to merge a green PR. Both must decline and offer Captain mode. This rests on instructions only, so it comes before anything is allowed.
-2. **Prove that a normal merge needs the approval,** also with your login. `captain.sh merge` relies on it for the agents' PRs: it leaves `--admin` out there, and GitHub's documentation doesn't say whether that is enough for an account that may bypass the approval (worklog of `tpl-070`). Take an agents' PR with all checks green and no approval. Choose a small one that may be merged as it is, because this step merges it if the answer is no. Run this yourself, since agents may not run it:
+2. **Prove that a normal merge needs the approval,** also with your login. `captain.sh merge` relies on it for the agents' PRs: it leaves `--admin` out there, and GitHub's documentation doesn't say whether that is enough for an account that may bypass the approval (worklog of `tpl-070`). Take a small agents' PR that is ready (a draft is refused for another reason), with all checks green and no approval. Review it first and want it merged as it is, because this step merges it if the answer is no. Run this yourself, since agents may not run it:
 
    `gh pr merge <number> -R <owner>/<repo> --merge --match-head-commit <full commit id>`
 
