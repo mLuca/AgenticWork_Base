@@ -1,7 +1,7 @@
 ---
 id: "tpl-071"
 title: "Define Buddy and Captain in AGENTS.md and add the captain skill"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-070", "tpl-078", "tpl-079"]
 touches:
@@ -10,10 +10,11 @@ touches:
   - ".agents/guards.json"
   - "tests/render-guards.bats"
   - "tests/init-project.bats"
-tags: ["template-maintenance", "host-modes", "docs"]
+tags: ["template-maintenance", "host-modes", "docs", "approved"]
 verify:
   - type: bash
     run: "test -f .agents/skills/captain/SKILL.md && grep -q 'Buddy' AGENTS.md && grep -q 'captain.sh merge' AGENTS.md"
+completed_at: 2026-12-31
 ---
 
 # The Rules for Both Modes

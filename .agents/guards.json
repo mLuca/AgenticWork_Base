@@ -79,7 +79,7 @@
     {
       "id": "gh-pr-merge",
       "scope": ["host"],
-      "why": "Only the human merges PRs (AGENTS.md section 6). In the container, gh covers it.",
+      "why": "Agents never merge PRs (AGENTS.md section 6). The one exception is scripts/captain.sh merge, during a Captain run on the host that the human asked for (ADR-0015). In the container, gh covers it.",
       "commands": [["gh", "pr", "merge*"]]
     }
   ]

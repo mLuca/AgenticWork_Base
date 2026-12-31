@@ -72,6 +72,7 @@ leftovers() {
         .githooks/pre-push scripts/task-workflow.sh scripts/herdr-start.sh scripts/herdr-stop.sh scripts/update-cli.sh \
         scripts/validate-jsonc.js \
         .agenticwork.json scripts/agent-config.sh \
+        .agents/skills/captain/SKILL.md docs/adr/0015-host-assistant-modes.md \
         tasks/001-configure-project-toolchain.md tasks/README.md docs/adr; do
         [ -e "${path}" ] || fail "missing after init-project: ${path}"
     done
@@ -150,6 +151,69 @@ leftovers() {
     run just validate-config
     [ "${status}" -eq 0 ]
     assert_output_contains ".agenticwork.json is valid"
+}
+
+@test "AGENTS.md and the skills that a project keeps name no spec that init-project deletes" {
+    local found
+    init_project > /dev/null
+    found="$(grep -rnE '(spec |docs/specs/)000[1-9]' AGENTS.md .agents/skills || true)"
+    [ -z "${found}" ] || fail "cite the ADR instead:" "${found}"
+}
+
+# --- the captain skill, as a project has it: only the script and ADR-0015 are left to explain it ---
+
+SKILL=.agents/skills/captain/SKILL.md
+
+captain_usage() { env -u AGENTIC_WORK_CONTAINER bash scripts/captain.sh --help; }
+
+# Print "<command> <option>..." for each call in the skill. The options of exec and herdr end at the recipe or command.
+skill_calls() {
+    grep -oE 'captain\.sh [a-z][a-z-]*[^`]*' "${SKILL}" | sed -E 's/<[^>]*>/VALUE/g; s/[][]//g' | awk '{
+        call = $2
+        for (i = 3; i <= NF; i++) {
+            if ($i ~ /^--[a-z]/) { call = call " " $i; if ($2 ~ /^(exec|herdr)$/) i++ }
+            else if ($2 ~ /^(exec|herdr)$/) break
+        }
+        print call
+    }'
+}
+
+@test "the captain skill uses only commands and options of captain.sh, and all of its commands" {
+    local usage name options option synopsis calls
+    init_project > /dev/null
+    usage="$(captain_usage)"
+    calls="$(skill_calls)"
+    while read -r name options; do
+        synopsis="$(grep -E "^  ${name} " <<<"${usage}")" || fail "captain.sh has no command '${name}'"
+        for option in ${options}; do
+            grep -qE -- "${option}([] ]|\$)" <<<"${synopsis}" || fail "'${name}' has no option ${option}:" "${synopsis}"
+        done
+    done <<<"${calls}"
+    for name in register start stop status exec herdr check-pr merge; do
+        grep -qE "^${name}( |\$)" <<<"${calls}" || fail "the skill doesn't show ${name}"
+    done
+}
+
+@test "the check of the captain skill finds a wrong command and a wrong option" {
+    init_project > /dev/null
+    # shellcheck disable=SC2016 # Markdown
+    printf '%s\n' '`captain.sh approve 5`' '`captain.sh stop --key <run key> --force`' '`captain.sh herdr --key <run key> agent read <pane> --lines 9`' > "${SKILL}"
+    [ "$(skill_calls)" = $'approve\nstop --key --force\nherdr --key' ] || fail "$(skill_calls)"
+}
+
+@test "the captain skill explains every condition that check-pr and merge can name" {
+    local named explained
+    init_project > /dev/null
+    named="$(sed -nE 's/.*[^a-z_]refuse ("([a-z ]+)"|([a-z]+)) ["$].*/\2\3/p' scripts/captain.sh | sort -u)"
+    [ "$(wc -l <<<"${named}")" -gt 10 ] || fail "could not read the conditions:" "${named}"
+    # The first column of the table can have several.
+    explained="$(sed -nE 's/^\| (`[a-z ]+`(, `[a-z ]+`)*) \|.*/\1/p' "${SKILL}" | tr ',' '\n' | sed -E 's/^ *`|`$//g' | sort -u)"
+    diff <(echo "${named}") <(echo "${explained}") || fail "< only in the script, > only in the skill"
+}
+
+@test "the captain skill names no CLI" {
+    run grep -niE 'claude|codex|agy|antigravity|gemini|copilot' "${SKILL}"
+    [ "${status}" -eq 1 ] || fail "${output}"
 }
 
 @test "refuses when origin points at AgenticWork_Base (https and ssh forms)" {

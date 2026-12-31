@@ -10,7 +10,7 @@ description: >-
 
 # Execute a `taskmd` Task (Worker Role)
 
-Use this skill when implementing a task from `tasks/`. Compose it with the global Superpowers craft skills (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`). The lifecycle follows ADR-0006 and ADR-0012: `main` only holds `pending` and `completed` tasks, every state change in between happens on your task branch, you publish the approved branch yourself, and only the human merges.
+Use this skill when implementing a task from `tasks/`. Compose it with the global Superpowers craft skills (`test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`). The lifecycle follows ADR-0006 and ADR-0012: `main` only holds `pending` and `completed` tasks, every state change in between happens on your task branch, you publish the approved branch yourself, and you never approve or merge a PR: the human does, or a host Captain (an assistant on the host in Captain mode, ADR-0015). In this skill, "Captain" alone means the dispatcher who assigns tasks.
 
 <HARD-GATE>
 1. Never commit to local `main`. Always work in the task's own worktree on a `task/<id>-<slug>` branch, both created by `just start-task`, even when you are the only Worker.
@@ -101,12 +101,12 @@ If the task file names a PR that this one replaces, run `just close-superseded <
 
 | `pr-status` prints | What you do |
 | :--- | :--- |
-| `[CI:GREEN]` | The PR is now marked ready for review. Report its URL to the Captain or human. If the recipe says that the PR stays a draft (`pr.ready_on_green: false`), report that CI is green and that the human marks it ready; don't do it yourself. With `github.merge_gate: approval` the human approves the PR before merging, and any later push voids that approval: push nothing more unless the human asks for it. Then see "Before the next task" below |
+| `[CI:GREEN]` | The PR is now marked ready for review. Report its URL to the Captain or human. If the recipe says that the PR stays a draft (`pr.ready_on_green: false`), report that CI is green and that the human marks it ready; don't do it yourself. With `github.merge_gate: approval` the PR is approved from the human's account before the merge, and any later push voids that approval: push nothing more unless the human asks for it. Then see "Before the next task" below |
 | `[CI:RED] failed=<names>` | Read the log excerpt it shows, then `just reopen <id> "<reason, with the run's URL>"` |
 | `[PR:CONFLICT]` | `just reopen <id> "conflict with main"` |
 | `[CI:TIMEOUT]` | The PR keeps its state. Report it to the human |
 
-It also shows review comments by the repository owner, and only counts those of other accounts. When the human requests changes on the PR, use `just reopen <id> "<summary of the request>"` as well.
+It also shows review comments by the repository owner, and only counts those of other accounts. When the human or a host Captain requests changes on the PR, use `just reopen <id> "<summary of the request>"` as well.
 
 `just reopen` removes `approved`, turns the PR back into a draft and prints what comes next:
 * **`[TASK:REOPENED] next_round=<N>`**: the task is `in-progress` again. Fix it test-first. For a conflict, run `just sync-main` and then `git merge origin/main` in the worktree. Commit, then continue with step 5 for round `<N>`; after approval, complete, publish and watch CI again. This round counts toward the limit of 3.
