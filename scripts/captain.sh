@@ -3,8 +3,8 @@
 # state of a run, the way into the project's dev container, and the only way a Captain merges. See the usage text
 # below. Every host assistant is a Buddy unless a run is active.
 #
-# It runs on the host with the human's own `gh` login, and only from its own clone of GitHub's main in
-# ~/.agenticwork/<owner>/<repo>/main. The container can write to the shared checkout, so nothing from there
+# It runs on the host with the human's own `gh` login, and only from its own clone of GitHub's main, in the place that
+# the human chose and `register` noted. The container can write to the shared checkout, so nothing from there
 # may run with that login. The host may have macOS's bash 3.2 and BSD tools, or be Git Bash on Windows: use
 # only bash 3.2, git, gh, docker and POSIX options, and no just or jq. bash 3.2 stops at an empty array with
 # `set -u`, so there are no arrays, only "$@".
@@ -12,9 +12,11 @@
 # The run key prevents mix-ups: a second assistant, or a new conversation, can't carry on a run by accident.
 # It is not a secret, and no proof that the human asked for the run. Nothing here can check that.
 #
-# Next to the clone are two files:
+# The state folder ~/.agenticwork/<owner>/<repo>, in lower case, has three files, wherever the clone is:
+#   captain-clone      the full path of the clone, noted by register. Without it, nothing else runs.
 #   captain-run        the record of the run, one key=value line per field; see load_run
 #   captain-workspace  the workspace path given last. It is separate, because it survives the end of a run.
+# and captain-lock, a folder that exists only while register or start writes them.
 #
 # An update can replace this file while bash still reads it. So everything is in functions, and the last
 # command is one group that ends with `exit`: bash has read the whole file before it runs anything.
@@ -28,7 +30,8 @@ set -euo pipefail
 
 MAX_HOURS=87600 # ten years; far below anything that could overflow
 NEWLINE=$'\n'
-ROOT="" RUN_DIR="" REPO="" TMP_FILE=""
+DOCKER_SECONDS=30 # how long docker may take for an answer about the containers
+ROOT="" RUN_DIR="" REPO="" NOTED="" TMP_FILE="" LOCK=""
 PR="" # the number of the pull request, only for check-pr and merge
 
 # Files that set the Captain's own limits (spec 0004 §4.5). The human merges every PR that touches one. An entry
@@ -71,6 +74,10 @@ usage() {
     cat <<'USAGE'
 Usage: bash scripts/captain.sh <command>
 
+  register --workspace <path>
+            Note the clone that this script is in as the Captain's. It replaces the clone noted before, but deletes
+            nothing. Refused while a run is active.
+            --workspace  the project's folder on the host, as an absolute path
   start "<scope>" --workspace <path> [--hours <n>] [--replace]
             Start a run and print its key. Only when the human asks for it, for named approved specs.
             --workspace  the project's folder on the host, as an absolute path
@@ -78,13 +85,13 @@ Usage: bash scripts/captain.sh <command>
             --replace    end a run that is still active
   stop --key <run key>
             End the run.
-  status    Show the run, whether the project allows one, and the open agent PRs.
+  status    Show the run, the place of the clone, whether the project allows one, and the open agent PRs.
   exec [--key <run key>] [--workspace <path>] <recipe> [<args>]
             Run a just recipe in the project's running dev container, in the main checkout.
   herdr [--key <run key>] [--workspace <path>] <args>
             Run the container's herdr.
             --key        needed while a run is active; without a run, leave it out
-            --workspace  the project's folder on the host; without it, the one given to the last start
+            --workspace  the project's folder on the host; without it, the one given last to register or start
             These options come first: everything from the recipe on belongs to the recipe. Output and exit
             code are those of the command. It gets no stdin.
   check-pr <pr> <sha> --key <run key> [--reviewer <name>] [--repairs-main]
@@ -101,10 +108,13 @@ Usage: bash scripts/captain.sh <command>
             --review        what you checked and found. It is published on the PR as it is
             Exit code 0: merged; 2: not merged, and no approval is left; 1: an error, so read what it says.
 
-It runs only on the host, from its own clone of GitHub's main. Create that once:
+It runs only on the host, from its own clone of GitHub's main. The human chooses where that is. No container may mount
+the folder, and it must not be the project's folder, in it or around it. Create and register the clone once:
 
   git clone https://github.com/<owner>/<repo> ~/.agenticwork/<owner>/<repo>/main
-  bash ~/.agenticwork/<owner>/<repo>/main/scripts/captain.sh status
+  bash ~/.agenticwork/<owner>/<repo>/main/scripts/captain.sh register --workspace <path>
+
+To move it, do the same with another folder. ~/.agenticwork/<owner>/<repo> itself keeps the state, wherever the clone is.
 USAGE
 }
 
@@ -182,46 +192,114 @@ lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # --- the clone -------------------------------------------------------------------
 
-# require_clone: set ROOT, RUN_DIR and REPO, or refuse to run from here. The place comes first and without
-# git: in a checkout that the container can write to, even `git status` could start a program.
-require_clone() {
-    local owner name expected part url
-    [ -n "${HOME:-}" ] || die "HOME is not set."
-    ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)" || die "could not find the folder of this script."
-    RUN_DIR="${ROOT%/*}"
-    name="${RUN_DIR##*/}"
-    owner="${RUN_DIR%/*}"
-    owner="${owner##*/}"
-    expected="${HOME}/.agenticwork"
-    # -ef compares the folders, not their names: Git Bash and macOS have several spellings for one folder.
-    [ -n "${owner}" ] && [ "${ROOT}" -ef "${expected}/${owner}/${name}/main" ] || wrong_place
-    # A link could lead from there to the shared checkout.
-    for part in "" "/${owner}" "/${owner}/${name}" "/${owner}/${name}/main"; do
-        [ ! -L "${expected}${part}" ] || wrong_place
-    done
-    REPO="${owner}/${name}"
-    # In a linked worktree .git is a file, and the configuration is that of the other checkout.
-    [ -d "${ROOT}/.git" ] && [ ! -L "${ROOT}/.git" ] || die "${ROOT} is not a clone of its own. Create it with:
-  git clone https://github.com/${REPO} ~/.agenticwork/${REPO}/main"
+# In a checkout that the container can write to, even `git status` or `git config` can start a program that its
+# configuration names (ADR-0008). So there is no git at all before the place is known to be out of its reach:
+#   find_clone     only reads files, and tells which project this is
+#   require_note   the human has registered this place; or
+#   require_place  the place is allowed, for register and start
+#   enter_clone    from here on git may run
 
+# require_clone: what every command but register and start needs.
+require_clone() {
+    find_clone
+    require_note
+    enter_clone
+}
+
+# place_error <text>: refuse this place, and say how to get a clone that works.
+place_error() {
+    local repo="${REPO:-<owner>/<repo>}"
+    die "$1
+The human chooses where the Captain's clone is. To create one, in a folder that no container mounts:
+  git clone https://github.com/${repo} ~/.agenticwork/${repo}/main
+To have captain.sh run from a clone, call its own script once:
+  bash <clone>/scripts/captain.sh register --workspace <the project's folder on the host>"
+}
+
+# find_clone: set ROOT, REPO and RUN_DIR, the state folder. It only reads.
+find_clone() {
+    local home part
+    [ -n "${HOME:-}" ] || die "HOME is not set."
+    home="$(real_dir "${HOME}")" || die "could not find the home folder ${HOME}."
+    ROOT="$(real_dir "$(dirname -- "${BASH_SOURCE[0]}")/..")" || die "could not find the folder of this script."
+    is_workspace "${ROOT}" || die "the path of this script's folder can't be noted: it has a control character."
+    # In a linked worktree .git is a file, and the configuration is that of the other checkout.
+    [ -d "${ROOT}/.git" ] && [ ! -L "${ROOT}/.git" ] || place_error "${ROOT} is not a clone of its own."
+    # The URL isn't printed, because it could contain a token.
+    REPO="$(repo_of "$(origin_url)")"
+    [ -n "${REPO}" ] || place_error "the origin of ${ROOT} is not a plain https://github.com/<owner>/<repo>. Another host, SSH and a login in the URL are not accepted. Correct it, or create the clone again."
+    RUN_DIR="${home%/}/.agenticwork/${REPO}"
+    # A link could lead from there into the shared checkout.
+    for part in "${RUN_DIR%/*/*}" "${RUN_DIR%/*}" "${RUN_DIR}"; do
+        [ ! -L "${part}" ] || die "${part} is a link, but the state of the runs has to be in a real folder there. Remove the link."
+    done
+}
+
+# real_dir <path>: print the full path of a folder, without links.
+real_dir() { (CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P); }
+
+# origin_url: print each URL of the remote origin that .git/config itself has, without includes. This reads only the
+# usual way to write it; enter_clone compares the result with what git reads.
+origin_url() {
+    local file="${ROOT}/.git/config"
+    [ -f "${file}" ] && [ ! -L "${file}" ] && [ -r "${file}" ] || return 0
+    LC_ALL=C awk '
+        { sub(/\r$/, "") }
+        /^[ \t]*\[/ {
+            inside = match($0, /^[ \t]*\[[Rr][Ee][Mm][Oo][Tt][Ee][ \t]+"origin"\]/)
+            $0 = substr($0, RSTART + RLENGTH)
+        }
+        inside && sub(/^[ \t]*[Uu][Rr][Ll][ \t]*=[ \t]*/, "") { sub(/[ \t]+$/, ""); print }' "${file}"
+}
+
+# repo_of <URL>: print "<owner>/<repo>" in lower case, because GitHub ignores case. Nothing if it isn't a plain https URL
+# of a repository on GitHub.
+repo_of() {
+    local url repo owner name
+    url="$(LC_ALL=C lower "$1")"
+    url="${url%/}"
+    url="${url%.git}"
+    repo="${url#https://github.com/}"
+    owner="${repo%%/*}"
+    name="${repo#*/}"
+    [ "${url}" = "https://github.com/${owner}/${name}" ] || return 0
+    case "${owner}" in "" | *[!abcdefghijklmnopqrstuvwxyz0123456789_-]*) return 0 ;; esac
+    case "${name}" in "" | . | .. | *[!abcdefghijklmnopqrstuvwxyz0123456789._-]*) return 0 ;; esac
+    printf '%s\n' "${repo}"
+}
+
+# is_noted: whether the note names this clone; sets NOTED to what it names. The path has to lead there without a link,
+# as register wrote it: a link in the noted place could lead to the shared checkout.
+is_noted() {
+    NOTED="$(kept_path captain-clone)"
+    [ -n "${NOTED}" ] && [ "${NOTED}" -ef "${ROOT}" ] && [ "$(real_dir "${NOTED}")" = "${NOTED}" ]
+}
+
+require_note() {
+    local file="${RUN_DIR}/captain-clone" reason
+    ! is_noted || return 0
+    if [ -n "${NOTED}" ]; then
+        reason="the noted clone is ${NOTED}"
+        [ -d "${NOTED}" ] || reason="${reason}, which is gone"
+    elif [ -e "${file}" ] || [ -L "${file}" ]; then
+        reason="the note ${file} is damaged"
+    else
+        reason="no clone is noted yet"
+    fi
+    place_error "captain.sh runs only from the clone that is noted for the repository of its origin, ${REPO}, and not from ${ROOT}: ${reason}."
+}
+
+# enter_clone: go there, and check with git that it is a clone of GitHub's main without anything of its own.
+enter_clone() {
     unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
     export GIT_TERMINAL_PROMPT=0 GH_HOST=github.com
     # gh runs git in the current directory, which may be the shared checkout.
     cd -- "${ROOT}" || die "could not change to ${ROOT}."
-
-    # The URL as it is configured. It isn't printed, because it could contain a token.
-    url="$(git config --get-all remote.origin.url)" || url=""
-    url="${url%/}"
-    url="${url%.git}"
-    [ "$(lower "${url}")" = "$(lower "https://github.com/${REPO}")" ] \
-        || die "the origin of ${ROOT} is not https://github.com/${REPO}. Correct it, or create the clone again."
+    # git also reads includes and the user's own configuration.
+    [ "$(repo_of "$(git config --get-all remote.origin.url)")" = "${REPO}" ] \
+        || die "git reads another origin for ${ROOT} than https://github.com/${REPO}, which is in its .git/config. Correct it, or create the clone again."
     [ "$(git symbolic-ref -q HEAD)" = refs/heads/main ] || die "${ROOT} is not on the branch main."
     require_clean
-}
-
-wrong_place() {
-    die "captain.sh runs only from its own clone of GitHub's main, ~/.agenticwork/<owner>/<repo>/main, and not from ${ROOT}. Create the clone with:
-  git clone https://github.com/<owner>/<repo> ~/.agenticwork/<owner>/<repo>/main"
 }
 
 # The clone must be exactly a state of GitHub's main. git status doesn't tell about commits.
@@ -245,6 +323,216 @@ update_clone() {
     after="$(git rev-parse HEAD:scripts/captain.sh)" || die "GitHub's main no longer has scripts/captain.sh."
     [ "${before}" = "${after}" ] || die "the update from GitHub changed captain.sh itself. Nothing else was done: run it again."
 }
+
+# --- allowed places ----------------------------------------------------------------
+
+# require_place <workspace>: neither the clone nor the state folder may be where a container can write: not the
+# project's folder and no folder that a container mounts, nor in one or around one.
+require_place() {
+    local found place owner folder
+    # In a subfolder of the state folder the clone is fine.
+    ! is_in "${RUN_DIR}" "${ROOT}" || place_error "the clone can't be in ${ROOT}: that is the state folder ${RUN_DIR}, or a folder around it."
+    # First without docker, which may not run.
+    MOUNTED=""
+    for owner in project docker; do
+        [ "${owner}" = project ] || find_mounts
+        found="$(overlapping "${ROOT}" "${RUN_DIR}" <<<"the project's folder	$1${MOUNTED}")" \
+            || die "could not compare the folders, so no place counts as allowed."
+        [ -z "${found}" ] || break
+    done
+    [ -n "${found}" ] || return 0
+    IFS='	' read -r place owner folder <<<"${found}"
+    if [ "${place}" = "${ROOT}" ]; then place="the clone can't be in ${ROOT}"; else place="the state folder can't be in ${RUN_DIR}"; fi
+    place_error "${place}, because a container could write to it. This folder is the same one, or is in it or around it: ${folder} (${owner}). Upper and lower case make no difference."
+}
+
+# overlapping <place>...: stdin has lines "<owner><tab><folder>". Print "<place><tab><owner><tab><folder>" for the first folder
+# that is one of the places, or in it or around it. The places are full paths without links; they need not exist.
+# The names are compared, because docker can name a folder in a way that doesn't work on this host. And the folders
+# themselves are compared (-ef), because of links and of everything else that gives one folder two names.
+overlapping() {
+    local lines owner folder path small dir real place lowered
+    lines="$(spellings)" && [ -n "${lines}" ] || return 1
+    while IFS='	' read -r owner folder path small; do
+        # A folder that doesn't exist here, or a file, can still be in the place: its nearest folder tells.
+        dir="${path}" real=""
+        until [ -z "${dir}" ] || { [ -d "${dir}" ] && real="$(real_dir "${dir}")"; }; do dir="${dir%/*}"; done
+        for place; do
+            lowered="$(LC_ALL=C lower "${place}")" || return 1
+            if is_below "${small}" "${lowered}" || is_below "${lowered}" "${small}" || is_in "${place}" "${path}" \
+                || { [ -n "${real}" ] && is_in "${real}" "${place}"; }; then
+                printf '%s\t%s\t%s\n' "${place}" "${owner}" "${folder}"
+                return 0
+            fi
+        done
+    done <<<"${lines}"
+}
+
+# is_below <path> <folder>: whether the path is the folder or in it, by name only.
+is_below() { case "${1%/}/" in "${2%/}/"*) return 0 ;; *) return 1 ;; esac; }
+
+# is_in <full path without links> <folder>: whether the path is the folder or in it, whatever the folder is called.
+is_in() {
+    local path="$1"
+    while [ -n "${path}" ]; do
+        if [ "${path}" = "$2" ] || [ "${path}" -ef "$2" ]; then return 0; fi
+        path="${path%/*}"
+    done
+    [ / -ef "$2" ]
+}
+
+# spellings: stdin has lines "<owner><tab><folder>". Print each once for every path that the folder can have on this
+# host, "<owner><tab><folder><tab><path><tab><path in lower case>":
+#   E:\dev\x is /e/dev/x in Git Bash and /mnt/e/dev/x in WSL
+#   /run/desktop/mnt/host/e/dev/x and /host_mnt/e/dev/x are that folder in the virtual machine of Docker Desktop. A
+#   folder above those has all of the host's folders in it.
+spellings() {
+    LC_ALL=C awk -F '\t' '
+        function out(path) {
+            if (path == "") path = "/"
+            if (!((path) in seen)) print $1 "\t" $2 "\t" path "\t" tolower(path)
+            seen[path] = 1
+        }
+        # The path without . and .. in it. That is wrong behind a link, so the path itself counts as well.
+        function plain(path,    part, n, i, top, stack, text) {
+            n = split(path, part, "/")
+            top = 0
+            for (i = 1; i <= n; i++) {
+                if (part[i] == "" || part[i] == ".") continue
+                if (part[i] == "..") { if (top > 0) top-- } else stack[++top] = part[i]
+            }
+            text = path ~ /^\/\/[^\/]/ ? "/" : "" # a network path
+            for (i = 1; i <= top; i++) text = text "/" stack[i]
+            return text
+        }
+        function drives(path,    letter) {
+            out(path)
+            if (path !~ /^(\/mnt)?\/[A-Za-z](\/|$)/) return
+            sub(/^\/mnt/, "", path)
+            letter = "/" tolower(substr(path, 2, 1))
+            out(letter substr(path, 3))
+            out("/mnt" letter substr(path, 3))
+        }
+        {
+            path = $2
+            gsub(/\\/, "/", path)
+            if (path ~ /^\/\/[?.]\/[A-Za-z]:/) path = substr(path, 5)
+            if (path ~ /^[A-Za-z]:/) path = "/" substr(path, 1, 1) substr(path, 3)
+            sub(/^\/\/[Ww][Ss][Ll]\$\//, "//wsl.localhost/", path)
+            if (path ~ /\/\.\.(\/|$)/) out(path)
+            path = plain(path)
+            drives(path)
+            if (path ~ /^\/run(\/desktop(\/mnt)?)?$/) out("/")
+            if (sub(/^\/(run\/desktop\/mnt\/host|host_mnt)(\/|$)/, "/", path)) drives(path)
+        }'
+}
+
+# ask_docker <argument>...: set ANSWER to what docker prints. Returns 1 if it fails, takes too long or was cut off.
+# It writes to a file, because $(...) would also wait for whatever docker has started. macOS has no `timeout`.
+ask_docker() {
+    local asked watch code=0
+    ANSWER=""
+    TMP_FILE="$(mktemp "${TMPDIR:-/tmp}/captain.XXXXXX")" || return 1
+    (MSYS_NO_PATHCONV=1 exec docker "$@" </dev/null > "${TMP_FILE}") &
+    asked=$!
+    (
+        set +e
+        begin="${SECONDS}"
+        while kill -0 "${asked}"; do
+            if [ "$((SECONDS - begin))" -ge "${DOCKER_SECONDS}" ]; then
+                kill "${asked}"
+                sleep 1
+                kill -9 "${asked}"
+                break
+            fi
+            sleep 1
+        done
+    ) >/dev/null 2>&1 3>&- &
+    watch=$!
+    wait "${asked}" 2>/dev/null || code=$?
+    kill "${watch}" 2>/dev/null || true
+    wait "${watch}" 2>/dev/null || true
+    ANSWER="$(cat "${TMP_FILE}" && echo .)" || code=1
+    rm -f "${TMP_FILE}"
+    TMP_FILE=""
+    # After a signal: the time was over.
+    [ "${code}" -le 128 ] || warn "docker didn't answer within ${DOCKER_SECONDS} seconds."
+    [ "${code}" -eq 0 ] || return 1
+    ANSWER="${ANSWER%.}"
+    case "${ANSWER}" in "" | *"${NEWLINE}") ;; *) return 1 ;; esac
+}
+
+# find_mounts: set MOUNTED to a line "<owner><tab><folder>" for each folder of this host that a container mounts, with a
+# line break before each. All containers count, whatever their state, because a stopped one can be started. Every
+# line of docker's answers has its fixed place, so nothing that is missing or unexpected can pass for "no mount".
+find_mounts() {
+    local ids id line expected=container count=0 name="" type="" source="" volumes="" options="" device="" owner
+    MOUNTED=""
+    command -v docker >/dev/null 2>&1 || no_mounts "docker not found"
+    ask_docker ps --all --quiet --no-trunc || no_mounts "could not list the containers. Is Docker running?"
+    ids="${ANSWER}"
+    set --
+    while IFS= read -r id; do
+        [ -z "${id}" ] || set -- "$@" "${id}"
+    done <<<"${ids}"
+    [ "$#" -gt 0 ] || return 0
+    ask_docker container inspect --format '{{println "container" .Name}}{{range .Mounts}}{{println "type" .Type}}{{println "source" .Source}}{{println "volume" .Name}}{{end}}{{println "end"}}' "$@" \
+        || no_mounts "could not read what the containers mount. If one was just removed, run this again"
+    while IFS= read -r line; do
+        case "${expected}:${line}" in
+            container:) ;; # docker ends each answer with an empty line
+            "container:container "?*) name="${line#container }"; name="${name#/}"; expected="type" ;;
+            type:end) count=$((count + 1)); expected=container ;;
+            "type:type "?*) type="${line#type }"; expected=source ;;
+            "source:source "*) source="${line#source }"; expected=volume ;;
+            "volume:volume "*)
+                expected="type"
+                case "${type}" in tmpfs | npipe) continue ;; esac # not a folder of the host
+                if is_workspace "${source}"; then
+                    MOUNTED="${MOUNTED}${NEWLINE}mounted by the container ${name}	${source}"
+                elif [ -n "${source}" ] || [ "${type}" = bind ]; then
+                    no_mounts "a mount of the container ${name} can't be read"
+                fi
+                if [ "${type}" = volume ] && [ -n "${line#volume }" ]; then volumes="${volumes}${name} ${line#volume }${NEWLINE}"; fi
+                ;;
+            *) no_mounts "docker's answer about the containers can't be read" ;;
+        esac
+    done <<<"${ANSWER}"
+    [ "${expected}" = container ] && [ "${count}" -eq "$#" ] || no_mounts "docker's answer about the containers is incomplete"
+
+    # A volume is docker's own folder, unless one of its options names a folder of the host.
+    [ -n "${volumes}" ] || return 0
+    set --
+    while IFS= read -r line; do
+        [ -z "${line}" ] || set -- "$@" "${line#* }"
+    done <<<"${volumes}"
+    # shellcheck disable=SC2016 # variables of docker's template
+    ask_docker volume inspect --format '{{range $key, $value := .Options}}{{println "option" $key $value}}{{end}}{{println "end"}}' "$@" \
+        || no_mounts "could not read the volumes of the containers"
+    count=0
+    while IFS= read -r line; do
+        owner="${volumes%% *}"
+        case "${line}" in
+            "") ;;
+            end)
+                case ",${options}," in
+                    *,bind,* | *,rbind,*) is_workspace "${device}" || no_mounts "a volume of the container ${owner} can't be read" ;;
+                esac
+                options="" device="" count=$((count + 1)) volumes="${volumes#*"${NEWLINE}"}"
+                ;;
+            "option "?*" "*)
+                line="${line#option }"
+                source="${line#* }"
+                case "${line%% *}" in o) options="${source}" ;; device) device="${source}" ;; esac
+                ! is_workspace "${source}" || MOUNTED="${MOUNTED}${NEWLINE}mounted by the container ${owner} as a volume	${source}"
+                ;;
+            *) no_mounts "docker's answer about the volumes can't be read" ;;
+        esac
+    done <<<"${ANSWER}"
+    [ "${count}" -eq "$#" ] || no_mounts "docker's answer about the volumes is incomplete"
+}
+
+no_mounts() { die "$1. Without a full answer it is unknown what the containers mount, so no place counts as allowed."; }
 
 # --- what the project and GitHub allow -------------------------------------------
 
@@ -391,7 +679,7 @@ describe_run() {
     fi
 }
 
-# write_private <name> <text>: create or replace a file next to the clone in one step. Only the user can read
+# write_private <name> <text>: create or replace a file in the state folder in one step. Only the user can read
 # it, from its creation on: mktemp and the umask see to that, and nothing is changed afterwards. Git Bash on
 # Windows may not enforce this mode; there the permissions of the home folder decide.
 write_private() {
@@ -404,6 +692,23 @@ write_private() {
         die "could not write ${file}."
     fi
     TMP_FILE=""
+}
+
+# lock_state: only one register or start at a time may check the note and the record and write them. Otherwise a run
+# could start for a clone that is just being replaced. mkdir fails if the folder is there, and that in one step. on_exit
+# removes it.
+lock_state() {
+    local try
+    for try in 1 2 3 4 5; do
+        if mkdir "${RUN_DIR}/captain-lock" 2>/dev/null; then LOCK="${RUN_DIR}/captain-lock"; return; fi
+        [ "${try}" -eq 5 ] || sleep 1
+    done
+    die "could not create ${RUN_DIR}/captain-lock. If it is there, another register or start is at work: run this again. If none is, one was killed: remove that empty folder."
+}
+
+unlock_state() {
+    rmdir "${LOCK}" || die "could not remove ${LOCK}."
+    LOCK=""
 }
 
 new_key() {
@@ -493,9 +798,10 @@ find_checkout() {
     [ -n "${CHECKOUT}" ] || die "the container ${CONTAINER_NAME} doesn't mount $1 itself, so its folder in there is unknown."
 }
 
-# kept_workspace: print the path that start kept; nothing unless the file is exactly what write_private writes.
-kept_workspace() {
-    local file="${RUN_DIR}/captain-workspace" path="" more=""
+# kept_path <name>: print the path in a file of the state folder; nothing unless the file is exactly what write_private
+# writes.
+kept_path() {
+    local file="${RUN_DIR}/$1" path="" more=""
     [ -f "${file}" ] && [ ! -L "${file}" ] && [ -r "${file}" ] || return 0
     { IFS= read -r path || path=""; IFS= read -r more && path="" || true; } < "${file}"
     [ -n "${more}" ] || ! is_workspace "${path}" || printf '%s\n' "${path}"
@@ -1147,6 +1453,7 @@ on_exit() {
     local code=$?
     set +e
     [ -z "${TMP_FILE}" ] || rm -f "${TMP_FILE}"
+    [ -z "${LOCK}" ] || rmdir "${LOCK}"
     if [ -n "${STAGE}" ]; then
         # No second Ctrl-C and no closed terminal may stop this. gh inherits it.
         trap '' HUP INT TERM PIPE
@@ -1156,6 +1463,46 @@ on_exit() {
 }
 
 # --- commands --------------------------------------------------------------------
+
+register_command() {
+    local workspace="" damaged=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --workspace)
+                [ "$#" -ge 2 ] || usage_error "$1 needs a value."
+                workspace="$2"
+                shift 2
+                ;;
+            *) usage_error "unknown argument: ${1%%=*}" ;;
+        esac
+    done
+    is_workspace "${workspace}" || usage_error "--workspace needs the absolute path of the project's folder on the host."
+
+    find_clone
+    refuse_during_run
+    require_place "${workspace}"
+    enter_clone
+    (umask 077; mkdir -p "${RUN_DIR}") || die "could not create ${RUN_DIR}."
+    lock_state
+    refuse_during_run # one can have started since
+    is_noted || true # sets NOTED
+    if [ -z "${NOTED}" ] && { [ -e "${RUN_DIR}/captain-clone" ] || [ -L "${RUN_DIR}/captain-clone" ]; }; then damaged=1; fi
+    write_private captain-workspace "${workspace}"
+    write_private captain-clone "${ROOT}"
+    unlock_state
+    info "The Captain's clone for ${REPO} is ${ROOT} from now on."
+    if [ "${damaged}" -eq 1 ]; then
+        warn "it replaces a damaged note, so an earlier place is unknown."
+    elif [ -n "${NOTED}" ] && [ "${NOTED}" != "${ROOT}" ]; then
+        info "It replaces ${NOTED}, where captain.sh no longer runs. Nothing was deleted there."
+    fi
+}
+
+refuse_during_run() {
+    load_run
+    ! run_is_active || die "a run is active, so the place of the clone can't change now. Stop the run first.
+$(describe_run)"
+}
 
 start_command() {
     local scope="" workspace="" hours="" replace=0 scopes=0 problem key started ends=""
@@ -1180,7 +1527,10 @@ start_command() {
     [ -z "${problem}" ] || usage_error "${problem}."
     is_workspace "${workspace}" || usage_error "--workspace needs the absolute path of the project's folder on the host."
 
-    require_clone
+    find_clone
+    require_note
+    require_place "${workspace}" # a container can have been created since register
+    enter_clone
     update_clone
     load_run
     if run_is_active && [ "${replace}" -eq 0 ]; then
@@ -1192,7 +1542,10 @@ $(describe_run)"
     key="$(new_key)" || exit 1
     started="$(now)" || exit 1
     [ -z "${hours}" ] || ends=$((started + hours * 3600))
-    # Two starts at the same moment both get here. The later one wins, and the other key is refused from then on.
+    # Two starts at the same moment both get here, one after the other. The later one wins, and the other key is
+    # refused from then on.
+    lock_state
+    is_noted || other_clone
     write_private captain-workspace "${workspace}"
     write_private captain-run "version=1
 key=${key}
@@ -1205,6 +1558,12 @@ complete=yes"
         damaged) warn "replaced a damaged record of an earlier run." ;;
     esac
     load_run
+    if ! is_noted; then
+        # Only if somebody removed the lock. A run for a clone that isn't noted must not stay.
+        ! key_fits "${key}" || rm -f "${RUN_DIR}/captain-run" || die "could not remove ${RUN_DIR}/captain-run."
+        other_clone
+    fi
+    unlock_state
     if ! run_is_active || ! key_fits "${key}"; then
         die "the new record is not there. Another start may have replaced it: see status."
     fi
@@ -1212,6 +1571,8 @@ complete=yes"
     describe_run >&2
     printf '%s\n' "${key}"
 }
+
+other_clone() { die "another clone was registered in the meantime, so no run was started here: ${NOTED:-the note is damaged}."; }
 
 # whole_hours <text>: print it as a decimal number. Leading zeros would make it octal in arithmetic, and the
 # length is checked before any arithmetic.
@@ -1260,6 +1621,7 @@ status_command() {
     require_clone
     load_run
     echo "Repository: ${REPO}"
+    echo "Clone: ${ROOT}"
     case "${RUN_STATE}" in
         active) echo "Mode: Captain"; describe_run ;;
         none) echo "Mode: Buddy (no run)" ;;
@@ -1302,8 +1664,8 @@ container_command() {
     require_clone
     require_key "${command}" "${key}" "$@"
     if [ -z "${workspace}" ]; then
-        workspace="$(kept_workspace)"
-        [ -n "${workspace}" ] || die "no usable path is kept from an earlier start. Name the project's folder on the host with --workspace."
+        workspace="$(kept_path captain-workspace)"
+        [ -n "${workspace}" ] || die "no usable path is kept from an earlier register or start. Name the project's folder on the host with --workspace."
     fi
     find_container "${workspace}"
     find_checkout "${workspace}"
@@ -1406,6 +1768,7 @@ main() {
     local command="$1"
     shift
     case "${command}" in
+        register) register_command "$@" ;;
         start) start_command "$@" ;;
         stop) stop_command "$@" ;;
         status) status_command "$@" ;;

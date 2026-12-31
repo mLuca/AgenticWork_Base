@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# scripts/captain.sh: the start, stop and status of a Captain run, exec and herdr, check-pr and merge (spec 0004 §4.2,
-# §4.5, §4.6, §5; ADR-0015). GitHub is a local bare repository plus a fake `gh` that applies the script's real --jq filters.
+# scripts/captain.sh: register, the start, stop and status of a Captain run, exec and herdr, check-pr and merge
+# (spec 0004 §4.2, §4.5, §4.6, §5; ADR-0015). GitHub is a local bare repository plus a fake `gh` that applies the script's real --jq filters.
 # Docker is a fake that fills in the script's real --format templates.
 
 bats_require_minimum_version 1.5.0
@@ -43,8 +43,12 @@ setup() {
     RUNS="${HOME}/.agenticwork/acme/widgets"
     CLONE="${RUNS}/main"
     RECORD="${RUNS}/captain-run"
+    NOTE="${RUNS}/captain-clone"
     git clone -q https://github.com/acme/widgets "${CLONE}"
     cd "${BATS_TEST_TMPDIR}" || return 1
+    # Every command but the help needs the noted clone.
+    captain register --workspace /e/dev/widgets 2>/dev/null || fail "register failed"
+    rm "${HUB}/docker-calls"
 }
 
 # gh 2.108.0 writes such a hint to stderr when a coding agent calls it, also if the call succeeds. This one does it
@@ -86,7 +90,7 @@ case "${all}" in
         file="${file%%\?*}"
         file="${file/\//-}.json" # <commit>-check-runs.json, <commit>-status.json
         ;;
-    "repo view acme/widgets --json viewerPermission "*) file=repo.json ;;
+    "repo view acme/widgets --json viewerPermission "*) hook role; file=repo.json ;;
     "api --paginate repos/acme/widgets/rules/branches/main"*) file=rules.json ;;
     "pr list -R acme/widgets --state open "*) file=prs.json ;;
     *) echo "fake gh: no route for ${all}" >&2; exit 99 ;;
@@ -99,8 +103,9 @@ STUB
 
 # The containers are folders in $HUB/docker: see container. `docker exec` keeps its arguments in $HUB/exec-args, each
 # ended by a NUL, and what it could read from stdin in $HUB/exec-stdin. It answers with exec-out, exec-err and exec-status.
+# The options of a volume are lines "<key> <value>" in $HUB/volumes/<name>.
 fake_docker() {
-    mkdir "${HUB}/docker"
+    mkdir "${HUB}/docker" "${HUB}/volumes"
     cat > "${STUB_GH_DIR}/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -110,6 +115,37 @@ echo "${all//$'\n'/ }" >> "${HUB}/docker-calls"
 [ ! -e "${HUB}/docker-fails" ] || { cat "${HUB}/docker-fails" >&2; exit 1; }
 cat > "${HUB}/stdin" # like a program that takes all it can get
 case "${all}" in
+    "ps --all --quiet --no-trunc")
+        for c in "${HUB}/docker"/*; do [ ! -d "${c}" ] || echo "${c##*/}"; done
+        ;;
+    "container inspect --format {{println \"container\" "*)
+        format="$4"
+        shift 4
+        block='{{range .Mounts}}{{println "type" .Type}}{{println "source" .Source}}{{println "volume" .Name}}{{end}}'
+        for id; do
+            c="${HUB}/docker/${id}" mounts=""
+            [ -d "${c}" ] || { echo "Error response from daemon: No such container: ${id}" >&2; exit 1; }
+            while IFS=$'\t' read -r type source _; do
+                volume=""
+                if [ "${type}" = volume ]; then volume="${source%/_data}"; volume="${volume##*/}"; fi
+                mounts+="type ${type}"$'\n'"source ${source}"$'\n'"volume ${volume}"$'\n'
+            done < "${c}/mounts"
+            out="${format//"${block}"/"${mounts}"}"
+            out="${out//'{{println "container" .Name}}'/"container /$(cat "${c}/name")"$'\n'}"
+            out="${out//'{{println "end"}}'/"end"$'\n'}"
+            case "${out}" in *'{{'*) echo "fake docker: unknown template: ${out}" >&2; exit 99 ;; esac
+            printf '%s\n' "${out}"
+        done
+        ;;
+    "volume inspect --format "*)
+        [ "$4" = '{{range $key, $value := .Options}}{{println "option" $key $value}}{{end}}{{println "end"}}' ] \
+            || { echo "fake docker: unknown template: $4" >&2; exit 99; }
+        shift 4
+        for name; do
+            [ ! -e "${HUB}/volumes/${name}" ] || sed 's/^/option /' "${HUB}/volumes/${name}"
+            printf 'end\n\n'
+        done
+        ;;
     "ps --all --quiet --no-trunc --filter label=devcontainer.local_folder")
         for c in "${HUB}/docker"/*; do [ ! -e "${c}/label" ] || echo "${c##*/}"; done
         ;;
@@ -187,8 +223,11 @@ push_main() { (cd "${SEED}" && commit_all "$1" && git push -q "${HUB}/widgets.gi
 
 captain() { bash "${CLONE}/scripts/captain.sh" "$@"; }
 start() { captain start "spec 0002 Phase 2" --workspace /e/dev/widgets "$@"; }
-# started [<option>...]: start a run and set KEY
-started() { KEY="$(start "$@" 2>/dev/null)" || fail "start failed"; }
+# started [<option>...]: start a run and set KEY. That start asked docker about the place doesn't count afterwards.
+started() {
+    KEY="$(start "$@" 2>/dev/null)" || fail "start failed"
+    rm -f "${HUB}/docker-calls"
+}
 now_is() { echo "$1" > "${HUB}/now"; }
 
 # refused <text> <command>...: the command exits 1 and says why
@@ -227,7 +266,7 @@ assert_exec() {
 
 @test "refuses every command in the container, before anything else" {
     export AGENTIC_WORK_CONTAINER=1
-    for args in "start x --workspace /w" "stop --key x" status --help "exec pick" "herdr pane list"; do
+    for args in "register --workspace /w" "start x --workspace /w" "stop --key x" status --help "exec pick" "herdr pane list"; do
         # shellcheck disable=SC2086 # several arguments
         refused "container" captain ${args}
     done
@@ -240,6 +279,7 @@ assert_exec() {
     run bash "${SEED}/scripts/captain.sh" --help
     [ "${status}" -eq 0 ] || fail "${output}"
     assert_output_contains "git clone https://github.com/<owner>/<repo> ~/.agenticwork/<owner>/<repo>/main"
+    assert_output_contains "register --workspace <path>"
     refused "Usage" captain
     refused "Usage" captain frobnicate
 }
@@ -256,7 +296,7 @@ assert_exec() {
     [ ! -e "${BATS_TEST_TMPDIR}/pwned" ] || fail "git ran in the shared checkout"
     # Not the clone itself, but a worktree of it
     git -C "${CLONE}" worktree add -q "${RUNS}/plan" -b plan/x
-    refused "runs only from" bash "${RUNS}/plan/scripts/captain.sh" status
+    refused "not a clone of its own" bash "${RUNS}/plan/scripts/captain.sh" status
     assert_no_gh
 }
 
@@ -275,7 +315,7 @@ assert_exec() {
     mkdir "${BATS_TEST_TMPDIR}/elsewhere"
     mv "${HOME}/.agenticwork/acme" "${BATS_TEST_TMPDIR}/elsewhere/acme"
     ln -s "${BATS_TEST_TMPDIR}/elsewhere/acme" "${HOME}/.agenticwork/acme"
-    refused "runs only from" captain status
+    refused "is a link" captain status
 }
 
 @test "accepts another spelling of HOME, and any current directory" {
@@ -350,6 +390,541 @@ assert_exec() {
     done
 }
 
+# --- register: the place of the clone ----------------------------------------------
+
+# clone_at <folder>: another clone of the project; in <folder>/scripts/captain.sh is its script
+clone_at() { git clone -q https://github.com/acme/widgets "$1"; }
+register_from() { bash "$1/scripts/captain.sh" register --workspace "${2:-/e/dev/widgets}"; }
+# watch_git: from now on, each call of git is logged. A checkout can name programs that even a harmless call starts.
+watch_git() {
+    local real
+    real="$(command -v git)"
+    printf '#!/bin/sh\necho "git $*" >> "%s/git-calls"\nexec "%s" "$@"\n' "${HUB}" "${real}" > "${STUB_GH_DIR}/bin/git"
+    chmod +x "${STUB_GH_DIR}/bin/git"
+}
+assert_no_git() { [ ! -e "${HUB}/git-calls" ] || fail "git was called:" "$(cat "${HUB}/git-calls")"; }
+state_files() { find "${RUNS}" -maxdepth 1 -name 'captain-*' -type f -exec tail -n +1 {} +; }
+# not_registered <text> <folder> [<workspace>]: register from there is refused, before any git, and changes no file
+not_registered() {
+    local before
+    before="$(state_files)"
+    rm -f "${HUB}/git-calls"
+    refused "$1" register_from "$2" "${3:-/e/dev/widgets}"
+    assert_no_git
+    [ "$(state_files)" = "${before}" ] || fail "a file changed:" "$(state_files)"
+}
+# mounts <type> <source> [<volume>]: the only container has just this mount
+mounts() {
+    container m1 "" "${state:-running}"
+    printf '%s\t%s\t/x\n' "$1" "$2" > "${HUB}/docker/m1/mounts"
+}
+
+@test "a clone works in any allowed folder after register, and before that only the help and register do" {
+    rm "${NOTE}" "${RUNS}/captain-workspace"
+    place="${BATS_TEST_TMPDIR}/Größe, my \"clones\" [1]/Captain's *"
+    clone_at "${place}"
+    watch_git
+    for args in "start x --workspace /w" "stop --key x" status "exec --workspace /w pick" "herdr --workspace /w pane list" \
+        "check-pr 5 0123456789012345678901234567890123456789 --key x" \
+        "merge 5 0123456789012345678901234567890123456789 --key x --review y"; do
+        # shellcheck disable=SC2086 # several arguments
+        refused "captain.sh register --workspace" bash "${place}/scripts/captain.sh" ${args}
+        assert_output_contains "no clone is noted"
+    done
+    assert_no_git
+    assert_no_docker
+    run bash "${place}/scripts/captain.sh" --help
+    [ "${status}" -eq 0 ] || fail "${output}"
+    run register_from "${place}"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_lacks "replaces"
+    assert_no_gh
+    [ "$(cat "${NOTE}")" = "${place}" ] || fail "$(cat "${NOTE}")"
+    CLONE="${place}"
+    assert_buddy
+    assert_output_contains "Clone: ${place}"
+    started
+    assert_active
+    captain stop --key "${KEY}"
+    # exec needs neither --workspace nor a run.
+    container c1 'e:\dev\widgets'
+    captain exec pick
+    assert_exec -w /workspaces/widgets c1 just pick
+}
+
+@test "register creates the state folder, in lower case and only for the user" {
+    rm -rf "${HOME}/.agenticwork"
+    clone_at "${BATS_TEST_TMPDIR}/c"
+    git -C "${BATS_TEST_TMPDIR}/c" remote set-url origin https://github.com/ACME/Widgets.git
+    umask 000
+    register_from "${BATS_TEST_TMPDIR}/c"
+    [ "$(cat "${NOTE}")" = "${BATS_TEST_TMPDIR}/c" ]
+    [ -z "$(find "${HOME}/.agenticwork" -type d ! -perm 700)" ] || fail "$(ls -lR "${HOME}/.agenticwork")"
+}
+
+@test "two clones whose origins differ only in case share one state folder, and the last one registered runs" {
+    second="${BATS_TEST_TMPDIR}/second"
+    clone_at "${second}"
+    git -C "${second}" remote set-url origin https://github.com/Acme/WIDGETS
+    run register_from "${second}"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "replaces ${CLONE}"
+    [ -d "${CLONE}/.git" ]
+    refused "${second}" captain status
+    assert_output_contains "runs only from"
+    run bash "${second}/scripts/captain.sh" status
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "Clone: ${second}"
+    # Again from the same place: nothing is replaced.
+    run register_from "${second}"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_lacks "replaces"
+}
+
+@test "register needs a workspace path and nothing else" {
+    for args in "" "--workspace" "--workspace dev/x" "--workspace /w x" "--workspace /w --key x"; do
+        # shellcheck disable=SC2086 # several arguments
+        refused "Usage" captain register ${args}
+    done
+    assert_no_docker
+}
+
+@test "register refuses during a run, also from the same clone, and works after it" {
+    clone_at "${BATS_TEST_TMPDIR}/second"
+    now_is 1000000000
+    started --hours 1
+    watch_git
+    not_registered "run is active" "${BATS_TEST_TMPDIR}/second" /other
+    not_registered "run is active" "${CLONE}" /other
+    assert_output_lacks "${KEY}"
+    now_is 1000003600
+    register_from "${BATS_TEST_TMPDIR}/second"
+}
+
+@test "register refuses a clone that isn't exactly GitHub's main, and changes nothing" {
+    second="${BATS_TEST_TMPDIR}/second"
+    clone_at "${second}"
+    # Here the place is allowed, so git may run.
+    unchanged() {
+        refused "$1" register_from "${second}" /other
+        [ "$(cat "${NOTE}")" = "${CLONE}" ] && [ "$(cat "${RUNS}/captain-workspace")" = /e/dev/widgets ] || fail "$1: a file changed"
+    }
+    touch "${second}/new"
+    unchanged "local changes"
+    rm "${second}/new"
+    git -C "${second}" checkout -q -b other
+    unchanged "not on the branch main"
+    git -C "${second}" checkout -q main
+    (cd "${second}" && git commit -q --allow-empty -m mine)
+    unchanged "commits that GitHub's main doesn't have"
+    git -C "${second}" reset -q --hard origin/main
+    # Git itself sees another origin than the file has.
+    git config --file "${BATS_TEST_TMPDIR}/more" remote.origin.url https://github.com/acme/other
+    git -C "${second}" config include.path "${BATS_TEST_TMPDIR}/more"
+    unchanged "origin"
+    git -C "${second}" config --unset include.path
+    git -C "${second}" worktree add -q "${BATS_TEST_TMPDIR}/tree" -b plan/x
+    refused "not a clone of its own" register_from "${BATS_TEST_TMPDIR}/tree"
+    assert_no_gh
+}
+
+@test "register refuses every origin but a plain https one on GitHub, and never prints it" {
+    watch_git
+    config="${CLONE}/.git/config"
+    cp "${config}" good
+    for url in git@github.com:acme/widgets.git ssh://git@github.com/acme/widgets https://someone:tok-secret@github.com/acme/widgets \
+        https://tok-secret@github.com/acme/widgets https://github.com@tok-secret/acme/widgets http://github.com/acme/widgets \
+        https://gitlab.com/acme/tok-secret https://github.com.evil.example/acme/widgets https://github.com/acme \
+        https://github.com/acme/widgets/tok-secret https://github.com/../widgets https://github.com/acme/.. https://github.com/acme/. \
+        https://github.com//widgets 'https://github.com/acme/wid gets' 'https://github.com/acme/$(touch pwned)' https://github.com/acme/größe \
+        'https://github.com/acme/widgets?tok-secret' '"https://github.com/acme/widgets"tok-secret' /srv/acme/widgets ""; do
+        printf '[remote "origin"]\n\turl = %s\n' "${url}" > "${config}"
+        not_registered "origin of ${CLONE}" "${CLONE}"
+        assert_output_lacks "tok-secret"
+        refused "origin of ${CLONE}" captain status
+        assert_output_lacks "tok-secret"
+    done
+    assert_no_git
+    # Two URLs, none, one that belongs to another remote or is only in a comment, and one from another file
+    for text in $'[remote "origin"]\n\turl = https://github.com/acme/widgets\n\turl = https://github.com/acme/widgets' '[core]' \
+        $'[remote "up"]\n\turl = https://github.com/acme/widgets' $'[remote "origin"]\n#\turl = https://github.com/acme/widgets' \
+        $'[remote "origin"]\n[core]\n\turl = https://github.com/acme/widgets' $'[include]\n\tpath = ../../good'; do
+        printf '%s\n' "${text}" > "${config}"
+        not_registered "origin of ${CLONE}" "${CLONE}"
+    done
+    rm "${config}"
+    ln -s "${PWD}/good" "${config}"
+    not_registered "origin of ${CLONE}" "${CLONE}"
+    [ ! -e pwned ] && [ ! -e "${CLONE}/pwned" ]
+    assert_no_gh
+}
+
+@test "the origin is found in each usual way to write the configuration" {
+    config="${CLONE}/.git/config"
+    cp "${config}" good
+    for text in $'[remote "origin"]\r\n\turl = https://github.com/acme/widgets\r' '[remote "origin"] url=https://github.com/acme/widgets' \
+        $'  [Remote   "origin"]  \n  URL   =   https://github.com/Acme/Widgets.git/   ' \
+        $'[branch "a]b"]\n\tx = y\n[remote "origin"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\turl = https://github.com/acme/widgets'; do
+        { sed '/^\[remote/,$d' good; printf '%s' "${text}"; } > "${config}"
+        run captain status
+        [ "${status}" -eq 0 ] || fail "${text}" "${output}"
+    done
+}
+
+@test "in a place that isn't allowed or noted, no command calls git or a program that the checkout names" {
+    # The shared checkout: a container mounts it. The programs that git would start are all of its choice.
+    project="${BATS_TEST_TMPDIR}/project"
+    clone_at "${project}"
+    container c1 "${project}"
+    for name in core.fsmonitor core.sshCommand core.pager alias.status credential.helper filter.x.clean diff.external; do
+        git -C "${project}" config "${name}" "touch ${BATS_TEST_TMPDIR}/pwned; false"
+    done
+    printf '[core]\n\tfsmonitor = touch %s/pwned; false\n' "${BATS_TEST_TMPDIR}" > "${BATS_TEST_TMPDIR}/included"
+    git -C "${project}" config include.path "${BATS_TEST_TMPDIR}/included"
+    echo '* filter=x' > "${project}/.git/info/attributes"
+    touch "${project}/scripts/captain.sh"
+    watch_git
+    # The checkout's own programs don't run either, even if the caller stands in it.
+    cd "${project}"
+    not_registered "the project's folder" "${project}" "${project}"
+    not_registered "name-of-c1" "${project}"
+    for args in "start x --workspace /w" "stop --key x" status "exec --workspace /w pick" "herdr --workspace /w pane list" \
+        "check-pr 5 0123456789012345678901234567890123456789 --key x" \
+        "merge 5 0123456789012345678901234567890123456789 --key x --review y"; do
+        # shellcheck disable=SC2086 # several arguments
+        refused "runs only from" bash "${project}/scripts/captain.sh" ${args}
+        assert_output_contains "captain.sh register --workspace"
+    done
+    assert_no_git
+    # A noted clone that a container mounts by now: start finds that out before git runs.
+    container c2 "${CLONE}"
+    git -C "${CLONE}" config core.fsmonitor "touch ${BATS_TEST_TMPDIR}/pwned; false"
+    rm -f "${HUB}/git-calls"
+    refused "name-of-c2" start
+    assert_no_git
+    [ ! -e "${BATS_TEST_TMPDIR}/pwned" ] || fail "a program of the checkout ran"
+    assert_no_gh
+}
+
+@test "register refuses the project's folder, one inside it and one around it, in every spelling" {
+    base="${BATS_TEST_TMPDIR}/Base"
+    clone_at "${base}/project/clone"
+    mkdir "${base}/project/clone/sub" "${base}/other"
+    ln -s "${base}/project" "${BATS_TEST_TMPDIR}/link"
+    ln -s "${base}/project/clone/sub" "${BATS_TEST_TMPDIR}/sublink"
+    # What .. means behind a link depends on where the link leads.
+    mkdir "${BATS_TEST_TMPDIR}/else"
+    ln -s "${base}/project/clone" "${BATS_TEST_TMPDIR}/else/jump"
+    watch_git
+    clone="${base}/project/clone"
+    lower="$(tr '[:upper:]' '[:lower:]' <<<"${clone}")"
+    for path in "${clone}" "${clone}/" "${clone}//" "${lower}" "${base}/project" "${base}/project/" "${base}" / "${clone}/sub" \
+        "${clone}/missing/deeper" "/${clone}" "${base}/./project" "${base}//project" "${base}/other/../project" "${base}/missing/../project" \
+        "${BATS_TEST_TMPDIR}/link" "${BATS_TEST_TMPDIR}/link/clone" "${BATS_TEST_TMPDIR}/sublink" "${BATS_TEST_TMPDIR}/link/clone/missing" \
+        "${BATS_TEST_TMPDIR}/else/jump/.."; do
+        not_registered "the project's folder" "${clone}" "${path}"
+        assert_output_contains "the clone"
+    done
+    # The other way round: the clone is reached through a link.
+    not_registered "the project's folder" "${BATS_TEST_TMPDIR}/link/clone" "${base}/project"
+    # A name that only starts the same is another folder.
+    mkdir "${base}/pro" "${base}/project/clone2" "${base}/project/clon"
+    for path in "${base}/pro" "${base}/project/clone2" "${base}/project/clon" "${base}/other"; do
+        run register_from "${clone}" "${path}"
+        [ "${status}" -eq 0 ] || fail "${path}:" "${output}"
+    done
+}
+
+@test "register refuses a folder that any container mounts, one inside it and one around it" {
+    base="${BATS_TEST_TMPDIR}/Base"
+    clone="${base}/shared/clone"
+    clone_at "${clone}"
+    ln -s "${base}/shared" "${BATS_TEST_TMPDIR}/link"
+    watch_git
+    for state in running exited created paused dead; do
+        for source in "${clone}" "${base}/shared" "${clone}/scripts" "${clone}/README.md"; do
+            mounts bind "${source}"
+            not_registered "name-of-m1" "${clone}"
+        done
+    done
+    lower="$(tr '[:upper:]' '[:lower:]' <<<"${clone}")"
+    for source in "${clone}/" "${lower}" "${BATS_TEST_TMPDIR}/link" "${BATS_TEST_TMPDIR}/link/clone/missing" / \
+        "/run/desktop/mnt/host${clone}" "/run/desktop/mnt/host${base}/shared/" "/host_mnt${clone}/scripts" "/host_mnt${lower}" \
+        "/host_mnt${BATS_TEST_TMPDIR}/link" /host_mnt /run/desktop/mnt/host /run/desktop/mnt; do
+        mounts bind "${source}"
+        not_registered "name-of-m1" "${clone}"
+        assert_output_contains "${source}"
+    done
+    # With the Dev Containers label it is the same, and one bad mount among many containers is enough.
+    container a1 /e/dev/a
+    container z1 /e/dev/z
+    container m1 "${base}/shared" exited
+    not_registered "name-of-m1" "${clone}"
+    # Neighbours are fine.
+    container m1 "${base}/share" running "${base}/shared/clone2"
+    register_from "${clone}"
+}
+
+@test "a volume counts only if a folder of the host is behind it" {
+    clone="${BATS_TEST_TMPDIR}/shared/clone"
+    clone_at "${clone}"
+    watch_git
+    mounts volume /var/lib/docker/volumes/data/_data
+    for options in "device ${clone}" $'type none\no bind\ndevice '"${BATS_TEST_TMPDIR}/shared" "device /host_mnt${clone}" "mountpoint ${clone}/x"; do
+        printf '%s\n' "${options}" > "${HUB}/volumes/data"
+        not_registered "name-of-m1" "${clone}"
+    done
+    printf 'type none\no rw,bind\ndevice shared\n' > "${HUB}/volumes/data"
+    not_registered "can't be read" "${clone}"
+    # The source itself, as some volume drivers report it
+    rm "${HUB}/volumes/data"
+    mounts volume "${clone}"
+    not_registered "name-of-m1" "${clone}"
+    for options in $'type tmpfs\ndevice tmpfs\no size=100m' $'type nfs\no addr=10.0.0.1,rw\ndevice :/export'; do
+        printf '%s\n' "${options}" > "${HUB}/volumes/data"
+        mounts volume /var/lib/docker/volumes/data/_data
+        register_from "${clone}"
+    done
+    for type in tmpfs volume; do
+        mounts "${type}" ""
+        register_from "${clone}"
+    done
+    mounts npipe '\\.\pipe\docker_engine'
+    register_from "${clone}"
+}
+
+@test "without a full answer from docker, no place is allowed" {
+    watch_git
+    container c1 /e/dev/widgets
+    fine="$(cat "${STUB_GH_DIR}/bin/docker")"
+    # answers <shell code>: docker does this first; it can use $all.
+    answers() { { head -n 3 <<<"${fine}"; echo "$1"; tail -n +4 <<<"${fine}"; } > "${STUB_GH_DIR}/bin/docker"; }
+    for code in 'echo "Cannot connect to the Docker daemon" >&2; exit 1' \
+        'case "${all}" in container*) echo "No such container: c1" >&2; exit 1 ;; esac' \
+        'case "${all}" in volume*) exit 1 ;; esac' \
+        'case "${all}" in ps*) printf c1; exit ;; esac' \
+        'case "${all}" in ps*) echo c1; exit 1 ;; esac' \
+        'case "${all}" in container*) exit ;; esac' \
+        'case "${all}" in container*) printf "container /x\n"; exit ;; esac' \
+        'case "${all}" in container*) printf "container /x\ntype bind\nsource /y\n"; exit ;; esac' \
+        'case "${all}" in container*) printf "container /x\ntype bind\nsource /y\nend\n"; exit ;; esac' \
+        'case "${all}" in container*) printf "container /x\ntype bind\nsource \nvolume \nend\n"; exit ;; esac' \
+        'case "${all}" in container*) printf "container /x\ntype bind\nsource y\nvolume \nend\n"; exit ;; esac' \
+        'case "${all}" in container*) printf "container /x\ntype bind\nsource /y\nz\nvolume \nend\n"; exit ;; esac' \
+        'case "${all}" in container*) printf "container /x\nend\ncontainer /y\nend\n"; exit ;; esac' \
+        'case "${all}" in volume*) echo end; exit ;; esac'; do
+        answers "${code}"
+        not_registered "ERROR: captain.sh: " "${CLONE}"
+        assert_output_contains "so no place counts as allowed"
+        refused "so no place counts as allowed" start
+    done
+    assert_no_git
+    rm "${STUB_GH_DIR}/bin/docker"
+    if command -v docker >/dev/null; then skip "a real docker is installed"; fi
+    not_registered "docker not found" "${CLONE}"
+}
+
+@test "a docker that hangs is stopped, and no place is allowed" {
+    sed -i 's/^DOCKER_SECONDS=.*/DOCKER_SECONDS=1/' "${SEED}/scripts/captain.sh"
+    git -C "${SEED}" diff --quiet && fail "DOCKER_SECONDS is not there"
+    push_main "less patience"
+    git -C "${CLONE}" pull -q
+    printf '#!/bin/sh\necho $$ >> "%s/docker-pids"\nexec sleep 300\n' "${HUB}" > "${STUB_GH_DIR}/bin/docker"
+    not_registered "so no place counts as allowed" "${CLONE}"
+    # One that ignores the signal is stopped as well.
+    printf '#!/bin/bash\necho $$ >> "%s/docker-pids"\ntrap "" TERM\nwhile :; do sleep 0.2; done\n' "${HUB}" > "${STUB_GH_DIR}/bin/docker"
+    not_registered "so no place counts as allowed" "${CLONE}"
+    [ "$(wc -l < "${HUB}/docker-pids")" -eq 2 ]
+    while read -r pid; do
+        ! kill -0 "${pid}" 2>/dev/null || fail "docker still runs"
+    done < "${HUB}/docker-pids"
+}
+
+@test "drive letters, slashes and Docker Desktop's paths name the same folder" {
+    # This host has no drives, so only the functions run here, on folders that don't exist.
+    sed '$d' "${REPO_ROOT}/scripts/captain.sh" > functions.sh
+    overlap() { bash -c '. ./functions.sh; found="$(overlapping "$1" <<<"x	$2")" || exit 9; [ -n "${found}" ]' _ "$1" "$2"; }
+    # /e/... is Git Bash, /mnt/e/... is WSL.
+    for place in /e/Dev/Captain /mnt/e/Dev/Captain; do
+        for folder in 'e:\dev\captain' 'E:\Dev\Captain'\\ E:/dev/captain/ /e/dev/captain /E/dev/captain /mnt/e/dev/captain 'E:\dev' e:\\ e:/ \
+            'e:\dev\captain\scripts' '\\?\E:\dev\captain' '\\.\E:\dev' 'e:\dev\.\captain' 'e:\\dev\\captain' 'e:\dev\other\..\captain' \
+            /run/desktop/mnt/host/e/dev/captain /run/desktop/mnt/host/e /host_mnt/e/dev /host_mnt/E/Dev/Captain/x /run/desktop/mnt/host/ /run/desktop; do
+            overlap "${place}" "${folder}" || fail "${place} and ${folder} should overlap"
+        done
+        for folder in 'e:\dev\captain2' 'e:\dev\cap' 'd:\dev\captain' 'e:\de' /dev/captain /run/desktop/mnt/host/d /host_mnt/e/dev/other \
+            /run/desktopx /host_mntx/e/dev /srv/host_mnt/e/dev '\\wsl.localhost\Ubuntu\e\dev'; do
+            ! overlap "${place}" "${folder}" || fail "${place} and ${folder} should not overlap"
+        done
+    done
+    for folder in '\\wsl.localhost\Ubuntu\home\me' '\\wsl$\ubuntu\home\me\captain\x' //WSL.localhost/Ubuntu/; do
+        overlap //wsl.localhost/Ubuntu/home/me/Captain "${folder}" || fail "${folder} should overlap"
+    done
+}
+
+@test "the clone may be in the state folder, but not be it or be around it" {
+    # setup has registered the suggested place.
+    watch_git
+    for place in "${RUNS}" "${HOME}/.agenticwork" "${HOME}"; do
+        rm -rf "${HOME}"
+        clone_at "${place}"
+        refused "the state folder" register_from "${place}"
+        assert_no_git_status
+        [ ! -e "${NOTE}" ]
+        rm -rf "${place}" "${HUB}/git-calls"
+    done
+    ln -s "${HOME}" "${BATS_TEST_TMPDIR}/home-link"
+    clone_at "${HOME}"
+    home="${HOME}"
+    HOME="${BATS_TEST_TMPDIR}/home-link" refused "the state folder" register_from "${home}"
+}
+# clone_at used git; what counts is that the script didn't.
+assert_no_git_status() { ! grep -v '^git clone ' "${HUB}/git-calls" || fail "git was called"; }
+
+@test "register refuses a state folder that is a link, in the project, or mounted by a container" {
+    outside="${BATS_TEST_TMPDIR}/outside"
+    clone_at "${outside}"
+    watch_git
+    for path in "${HOME}" "${RUNS}" "${HOME}/.agenticwork/acme" "${RUNS}/sub"; do
+        not_registered "the state folder" "${outside}" "${path}"
+        mounts bind "${path}"
+        not_registered "the state folder" "${outside}"
+        assert_output_contains "name-of-m1"
+        rm -r "${HUB}/docker/m1"
+    done
+    # It also counts before it exists, and through a link to the home folder.
+    rm -rf "${HOME}/.agenticwork"
+    refused "the state folder" register_from "${outside}" "${HOME}/.agenticwork"
+    refused "the state folder" register_from "${outside}" "${RUNS}"
+    ln -s "${HOME}" "${BATS_TEST_TMPDIR}/home-link"
+    home="${HOME}"
+    HOME="${BATS_TEST_TMPDIR}/home-link" refused "the state folder" register_from "${outside}" "${home}"
+    [ ! -e "${HOME}/.agenticwork" ] || fail "a refused register created it"
+    mkdir "${BATS_TEST_TMPDIR}/target"
+    for part in .agenticwork .agenticwork/acme .agenticwork/acme/widgets; do
+        mkdir -p "$(dirname "${HOME}/${part}")"
+        ln -s "${BATS_TEST_TMPDIR}/target" "${HOME}/${part}"
+        refused "is a link" register_from "${outside}"
+        [ -z "$(ls -A "${BATS_TEST_TMPDIR}/target")" ]
+        rm -rf "${HOME}/.agenticwork"
+    done
+    assert_no_git
+}
+
+@test "a missing, empty, damaged or linked note never lets a command run, and only register replaces it" {
+    cp "${NOTE}" good
+    second="${BATS_TEST_TMPDIR}/second"
+    clone_at "${second}"
+    refuses() {
+        for args in status "start x --workspace /w" "stop --key x" "exec pick"; do
+            # shellcheck disable=SC2086 # several arguments
+            refused "captain.sh register --workspace" captain ${args} || fail "$1"
+        done
+        assert_no_git
+    }
+    watch_git
+    rm "${NOTE}"
+    refuses "missing"
+    ln -s "${PWD}/good" "${NOTE}"
+    refuses "a link"
+    rm "${NOTE}"
+    mkdir "${NOTE}"
+    refuses "a folder"
+    rmdir "${NOTE}"
+    for text in "" $'\n' main ./main "${second}"$'\n' "${CLONE}x"$'\n' "${CLONE}/"$'\n' "${CLONE}/../main"$'\n' "${CLONE}" "${CLONE}"$'\n\n' \
+        "${CLONE}"$'\nmore' $'\n'"${CLONE}"$'\n' " ${CLONE}"$'\n' "${CLONE}"$'\r\n' "${CLONE}/scripts"$'\n' "${BATS_TEST_TMPDIR}/gone"$'\n'; do
+        printf '%s' "${text}" > "${NOTE}"
+        refuses "${text}"
+        [ "$(cat "${NOTE}"; echo .)" = "${text}." ] || fail "the note was changed"
+    done
+    # The noted folder became a link to another clone. The place that the human chose is not that one.
+    printf '%s\n' "${CLONE}" > "${NOTE}"
+    mv "${CLONE}" "${CLONE}.old"
+    ln -s "${second}" "${CLONE}"
+    refuses "a link in the noted place"
+    rm "${CLONE}"
+    mv "${CLONE}.old" "${CLONE}"
+    echo broken > "${NOTE}"
+    run register_from "${CLONE}"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_contains "damaged"
+    # A link is replaced, and what it leads to stays.
+    ln -sf "${PWD}/good" "${NOTE}"
+    echo keep > good
+    register_from "${CLONE}"
+    [ ! -L "${NOTE}" ] && [ "$(cat good)" = keep ]
+    assert_buddy
+}
+
+@test "start refuses if a container that mounts the clone was created after register" {
+    started
+    captain stop --key "${KEY}"
+    container late "" created "${CLONE}"
+    refused "name-of-late" start
+    assert_no_record
+    rm -r "${HUB}/docker/late"
+    refused "the project's folder" captain start x --workspace "${CLONE}/.."
+    assert_no_record
+    [ "$(cat "${RUNS}/captain-workspace")" = /e/dev/widgets ]
+    started
+}
+
+@test "a register from another clone while start waits for GitHub leaves no run behind" {
+    second="${BATS_TEST_TMPDIR}/second"
+    clone_at "${second}"
+    echo "bash '${second}/scripts/captain.sh' register --workspace /other 2> '${HUB}/registered'; rm '${HUB}/on-role'" > "${HUB}/on-role"
+    refused "another clone was registered" start
+    [ ! -e "${HUB}/on-role" ] || fail "$(cat "${HUB}/registered")"
+    [ "$(cat "${NOTE}")" = "${second}" ]
+    [ "$(cat "${RUNS}/captain-workspace")" = /other ]
+    assert_no_record
+}
+
+@test "start removes the record only if it still holds its own key" {
+    # The note changes just when the record is moved to its place, which the lock doesn't allow register to do.
+    cat > "${STUB_GH_DIR}/bin/mv" <<'STUB'
+#!/bin/bash
+/bin/mv "$@" || exit
+for to; do :; done
+case "${to}" in */captain-run) . "${HUB}/on-record" ;; esac
+STUB
+    chmod +x "${STUB_GH_DIR}/bin/mv"
+    export NOTE RECORD
+    echo 'echo /elsewhere > "${NOTE}"' > "${HUB}/on-record"
+    refused "another clone was registered" start
+    assert_no_record
+    captain register --workspace /e/dev/widgets
+    echo 'echo /elsewhere > "${NOTE}"; sed -i "s/^key=.*/key=0123456789abcdef0123456789abcdef/" "${RECORD}"' > "${HUB}/on-record"
+    refused "another clone was registered" start
+    grep -qx key=0123456789abcdef0123456789abcdef "${RECORD}"
+}
+
+@test "register and start exclude each other, whatever the moment, and leave no lock behind" {
+    second="${BATS_TEST_TMPDIR}/second"
+    clone_at "${second}"
+    printf '#!/bin/sh\necho "$*" >> "%s/sleeps"\n' "${HUB}" > "${STUB_GH_DIR}/bin/sleep"
+    chmod +x "${STUB_GH_DIR}/bin/sleep"
+    mkdir "${RUNS}/captain-lock"
+    not_registered "captain-lock" "${second}" /other
+    refused "captain-lock" start
+    [ -d "${RUNS}/captain-lock" ] || fail "it removed the lock of another call"
+    assert_no_record
+    rmdir "${RUNS}/captain-lock"
+    rm "${STUB_GH_DIR}/bin/sleep"
+    for _ in 1 2 3 4 5; do
+        captain start x --workspace /w > key 2>/dev/null &
+        register_from "${second}" 2>/dev/null &
+        register_from "${CLONE}" 2>/dev/null &
+        wait
+        [ ! -e "${RUNS}/captain-lock" ]
+        if [ -e "${RECORD}" ]; then
+            # The run is that of the first clone, so the note must still name it.
+            [ "$(cat "${NOTE}")" = "${CLONE}" ] || fail "a run is active for a clone that isn't noted"
+            captain stop --key "$(cat key)"
+        fi
+        register_from "${CLONE}"
+    done
+}
+
 # --- update ----------------------------------------------------------------------
 
 @test "start brings the clone to GitHub's main first, and reads the settings there" {
@@ -371,6 +946,7 @@ assert_exec() {
         tail -n +2 "${REPO_ROOT}/scripts/captain.sh"
     } > "${SEED}/scripts/captain.sh"
     push_main "new script"
+    rm "${RUNS}/captain-workspace"
     refused "run it again" start
     assert_output_lacks "NEW-VERSION-RAN"
     [ ! -e "${BATS_TEST_TMPDIR}/ran" ]
@@ -742,7 +1318,7 @@ JSON
     [ -z "$(ls -A "${RECORD}")" ]
 }
 
-@test "the record and the workspace path are only the user's from the start, and replaced in one step" {
+@test "the record, the note and the workspace path are only the user's from the start, and replaced in one step" {
     # Log the mode of each new file at the moment it is moved to its place.
     cat > "${STUB_GH_DIR}/bin/mv" <<STUB
 #!/usr/bin/env bash
@@ -752,15 +1328,17 @@ STUB
     printf '#!/bin/sh\necho "chmod called" >&2\nexit 97\n' > "${STUB_GH_DIR}/bin/chmod"
     /bin/chmod +x "${STUB_GH_DIR}/bin/mv" "${STUB_GH_DIR}/bin/chmod"
     umask 000
+    captain register --workspace /e/dev/widgets
     started
     started --replace
     [ "$(sort -u modes)" = "-rw-------" ] || fail "$(cat modes)"
-    [ "$(wc -l < modes)" -eq 4 ]
-    for file in "${RECORD}" "${RUNS}/captain-workspace"; do
+    [ "$(wc -l < modes)" -eq 6 ]
+    for file in "${RECORD}" "${NOTE}" "${RUNS}/captain-workspace"; do
         [ "$(find "${file}" -perm 600)" = "${file}" ] || fail "$(ls -l "${file}")"
     done
     # Nothing temporary is left.
-    [ "$(ls -A "${RUNS}")" = "captain-run
+    [ "$(ls -A "${RUNS}")" = "captain-clone
+captain-run
 captain-workspace
 main" ] || fail "$(ls -A "${RUNS}")"
 }
@@ -771,7 +1349,8 @@ main" ] || fail "$(ls -A "${RUNS}")"
     chmod +x "${STUB_GH_DIR}/bin/mv"
     refused "could not write" start --replace
     rm "${STUB_GH_DIR}/bin/mv"
-    [ "$(ls -A "${RUNS}")" = "captain-run
+    [ "$(ls -A "${RUNS}")" = "captain-clone
+captain-run
 captain-workspace
 main" ] || fail "$(ls -A "${RUNS}")"
     captain stop --key "${KEY}"
@@ -1027,6 +1606,7 @@ main" ] || fail "$(ls -A "${RUNS}")"
 @test "the path of start is used unless --workspace names another, and exec doesn't change it" {
     container c1 'e:\dev\widgets'
     container c2 'e:\dev\other' running 'e:\dev\other' /workspaces/other
+    rm "${RUNS}/captain-workspace"
     refused "--workspace" captain exec pick
     started
     captain exec --key "${KEY}" pick
@@ -1135,7 +1715,9 @@ main" ] || fail "$(ls -A "${RUNS}")"
     push_main "newer"
     captain exec --workspace /e/dev/widgets pick
     [ "$(git -C "${CLONE}" rev-parse HEAD)" = "${before}" ]
-    [ "$(ls -A "${RUNS}")" = main ] || fail "$(ls -A "${RUNS}")"
+    [ "$(ls -A "${RUNS}")" = "captain-clone
+captain-workspace
+main" ] || fail "$(ls -A "${RUNS}")"
 }
 
 # --- check-pr: the conditions for a merge --------------------------------------------
