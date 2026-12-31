@@ -197,7 +197,11 @@ container() {
 # `date` answers only +%s; a time in $HUB/now replaces the real one.
 host_tools() {
     local tool
-    for tool in jq just stat readlink realpath sha256sum tac; do
+    # macOS has readlink, too, but not all the options of GNU's.
+    printf '#!/bin/sh\ncase "$1" in -*) echo "readlink called with: $*" >&2; exit 97 ;; esac\nexec "%s" "$@"\n' "$(command -v readlink)" \
+        > "${STUB_GH_DIR}/bin/readlink"
+    chmod +x "${STUB_GH_DIR}/bin/readlink"
+    for tool in jq just stat realpath sha256sum tac; do
         printf '#!/bin/sh\necho "%s called" >&2\nexit 97\n' "${tool}" > "${STUB_GH_DIR}/bin/${tool}"
         chmod +x "${STUB_GH_DIR}/bin/${tool}"
     done
@@ -640,6 +644,8 @@ mounts() {
     clone="${base}/shared/clone"
     clone_at "${clone}"
     ln -s "${base}/shared" "${BATS_TEST_TMPDIR}/link"
+    mkdir "${BATS_TEST_TMPDIR}/else"
+    ln -s "${clone}" "${BATS_TEST_TMPDIR}/else/jump"
     watch_git
     for state in running exited created paused dead; do
         for source in "${clone}" "${base}/shared" "${clone}/scripts" "${clone}/README.md"; do
@@ -649,6 +655,7 @@ mounts() {
     done
     lower="$(tr '[:upper:]' '[:lower:]' <<<"${clone}")"
     for source in "${clone}/" "${lower}" "${BATS_TEST_TMPDIR}/link" "${BATS_TEST_TMPDIR}/link/clone/missing" / \
+        "/host_mnt${BATS_TEST_TMPDIR}/else/jump/.." "/run/desktop/mnt/host${BATS_TEST_TMPDIR}/else/jump/.." \
         "/run/desktop/mnt/host${clone}" "/run/desktop/mnt/host${base}/shared/" "/host_mnt${clone}/scripts" "/host_mnt${lower}" \
         "/host_mnt${BATS_TEST_TMPDIR}/link" /host_mnt /run/desktop/mnt/host /run/desktop/mnt; do
         mounts bind "${source}"
@@ -663,6 +670,36 @@ mounts() {
     # Neighbours are fine.
     container m1 "${base}/share" running "${base}/shared/clone2"
     register_from "${clone}"
+}
+
+@test "a mount of a link to a file counts where the file is, and so does a link that leads nowhere yet" {
+    clone="${BATS_TEST_TMPDIR}/shared/clone"
+    clone_at "${clone}"
+    mkdir "${BATS_TEST_TMPDIR}/links"
+    cd "${BATS_TEST_TMPDIR}/links"
+    ln -s "${clone}/scripts/captain.sh" file
+    ln -s file twice
+    ln -s ../shared/clone/README.md relative
+    ln -s "${clone}/missing" dangling
+    ln -s "${NOTE}" note
+    ln -s loop2 loop1
+    ln -s loop1 loop2
+    ln -s /etc/hostname elsewhere
+    ln -s ../shared/clone2/x neighbour
+    watch_git
+    for link in file twice relative dangling dangling/deeper; do
+        mounts bind "${PWD}/${link}"
+        not_registered "the clone can't be" "${clone}"
+        not_registered "the project's folder" "${clone}" "${PWD}/${link}"
+    done
+    mounts bind "${PWD}/note"
+    not_registered "the state folder can't be" "${clone}"
+    mounts bind "${PWD}/loop1"
+    not_registered "no place counts as allowed" "${clone}"
+    for link in elsewhere neighbour; do
+        mounts bind "${PWD}/${link}"
+        register_from "${clone}"
+    done
 }
 
 @test "a volume counts only if a folder of the host is behind it" {
@@ -748,11 +785,12 @@ mounts() {
     for place in /e/Dev/Captain /mnt/e/Dev/Captain; do
         for folder in 'e:\dev\captain' 'E:\Dev\Captain'\\ E:/dev/captain/ /e/dev/captain /E/dev/captain /mnt/e/dev/captain 'E:\dev' e:\\ e:/ \
             'e:\dev\captain\scripts' '\\?\E:\dev\captain' '\\.\E:\dev' 'e:\dev\.\captain' 'e:\\dev\\captain' 'e:\dev\other\..\captain' \
-            /run/desktop/mnt/host/e/dev/captain /run/desktop/mnt/host/e /host_mnt/e/dev /host_mnt/E/Dev/Captain/x /run/desktop/mnt/host/ /run/desktop; do
+            /run/desktop/mnt/host/e/dev/captain /run/desktop/mnt/host/e /host_mnt/e/dev /host_mnt/E/Dev/Captain/x /run/desktop/mnt/host/ /run/desktop \
+            //e/dev/captain //E/dev //mnt/e/dev/captain/x; do
             overlap "${place}" "${folder}" || fail "${place} and ${folder} should overlap"
         done
         for folder in 'e:\dev\captain2' 'e:\dev\cap' 'd:\dev\captain' 'e:\de' /dev/captain /run/desktop/mnt/host/d /host_mnt/e/dev/other \
-            /run/desktopx /host_mntx/e/dev /srv/host_mnt/e/dev '\\wsl.localhost\Ubuntu\e\dev'; do
+            /run/desktopx /host_mntx/e/dev /srv/host_mnt/e/dev //e/dev/captain2 //server/e/dev '\\wsl.localhost\Ubuntu\e\dev'; do
             ! overlap "${place}" "${folder}" || fail "${place} and ${folder} should not overlap"
         done
     done
@@ -798,6 +836,14 @@ assert_no_git_status() { ! grep -v '^git clone ' "${HUB}/git-calls" || fail "git
     ln -s "${HOME}" "${BATS_TEST_TMPDIR}/home-link"
     home="${HOME}"
     HOME="${BATS_TEST_TMPDIR}/home-link" refused "the state folder" register_from "${outside}" "${home}"
+    # A folder that doesn't exist yet, below a link or with two slashes in front
+    for path in "${BATS_TEST_TMPDIR}/home-link"/.agenticwork{,/acme,/acme/widgets,/ACME/widgets/sub} "/${RUNS}" "/${HOME}/.agenticwork" "/${RUNS}/sub"; do
+        rm -rf "${HUB}/docker/m1"
+        refused "the state folder" register_from "${outside}" "${path}"
+        mounts bind "${path}"
+        refused "the state folder" register_from "${outside}"
+    done
+    rm -r "${HUB}/docker/m1"
     [ ! -e "${HOME}/.agenticwork" ] || fail "a refused register created it"
     mkdir "${BATS_TEST_TMPDIR}/target"
     for part in .agenticwork .agenticwork/acme .agenticwork/acme/widgets; do
@@ -829,6 +875,10 @@ assert_no_git_status() { ! grep -v '^git clone ' "${HUB}/git-calls" || fail "git
     rm "${NOTE}"
     mkdir "${NOTE}"
     refuses "a folder"
+    # register can't replace that one, and then it changes nothing else either.
+    refused "is a folder" register_from "${CLONE}" /other
+    [ "$(cat "${RUNS}/captain-workspace")" = /e/dev/widgets ] || fail "the workspace path was changed"
+    rm -f "${HUB}/git-calls"
     rmdir "${NOTE}"
     for text in "" $'\n' main ./main "${second}"$'\n' "${CLONE}x"$'\n' "${CLONE}/"$'\n' "${CLONE}/../main"$'\n' "${CLONE}" "${CLONE}"$'\n\n' \
         "${CLONE}"$'\nmore' $'\n'"${CLONE}"$'\n' " ${CLONE}"$'\n' "${CLONE}"$'\r\n' "${CLONE}/scripts"$'\n' "${BATS_TEST_TMPDIR}/gone"$'\n'; do

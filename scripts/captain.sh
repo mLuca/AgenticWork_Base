@@ -351,21 +351,46 @@ require_place() {
 # The names are compared, because docker can name a folder in a way that doesn't work on this host. And the folders
 # themselves are compared (-ef), because of links and of everything else that gives one folder two names.
 overlapping() {
-    local lines owner folder path small dir real place lowered
+    local lines places="" owner folder path small real place lowered
     lines="$(spellings)" && [ -n "${lines}" ] || return 1
+    for place; do
+        lowered="$(LC_ALL=C lower "${place}")" || return 1
+        places="${places}${place}	${lowered}${NEWLINE}"
+    done
     while IFS='	' read -r owner folder path small; do
-        # A folder that doesn't exist here, or a file, can still be in the place: its nearest folder tells.
-        dir="${path}" real=""
-        until [ -z "${dir}" ] || { [ -d "${dir}" ] && real="$(real_dir "${dir}")"; }; do dir="${dir%/*}"; done
-        for place; do
-            lowered="$(LC_ALL=C lower "${place}")" || return 1
-            if is_below "${small}" "${lowered}" || is_below "${lowered}" "${small}" || is_in "${place}" "${path}" \
-                || { [ -n "${real}" ] && is_in "${real}" "${place}"; }; then
+        real="$(real_path "${path}")" || return 1
+        if [ "${real}" = "${path}" ]; then real="${small}	${real}"; else real="$(LC_ALL=C lower "${real}")	${real}" || return 1; fi
+        while IFS='	' read -r place lowered; do
+            [ -n "${place}" ] || continue
+            if is_below "${small}" "${lowered}" || is_below "${lowered}" "${small}" \
+                || is_below "${real%%	*}" "${lowered}" || is_below "${lowered}" "${real%%	*}" \
+                || is_in "${place}" "${path}" || is_in "${real#*	}" "${place}"; then
                 printf '%s\t%s\t%s\n' "${place}" "${owner}" "${folder}"
                 return 0
             fi
-        done
+        done <<<"${places}"
     done <<<"${lines}"
+}
+
+# real_path <full path>: print it without links, also if it is a file or doesn't exist: then its nearest folder is
+# resolved, and the rest is added. A link to a file, or to nothing, is followed. Returns 1 if that can't be done.
+real_path() {
+    local dir="$1" rest="" real="" target links=0
+    while [ -n "${dir}" ]; do
+        if [ -d "${dir}" ]; then
+            # Without the right to enter it, the folder above it has to do.
+            ! real="$(real_dir "${dir}")" || break
+        elif [ -L "${dir}" ]; then
+            links=$((links + 1))
+            [ "${links}" -le 40 ] && target="$(readlink "${dir}")" && [ -n "${target}" ] || return 1
+            case "${target}" in /*) dir="${target}" ;; *) dir="${dir%/*}/${target}" ;; esac
+            continue
+        fi
+        rest="/${dir##*/}${rest}"
+        dir="${dir%/*}"
+    done
+    real="${real%/}${rest}"
+    printf '%s\n' "${real:-/}"
 }
 
 # is_below <path> <folder>: whether the path is the folder or in it, by name only.
@@ -413,17 +438,24 @@ spellings() {
             out(letter substr(path, 3))
             out("/mnt" letter substr(path, 3))
         }
+        function host(path) {
+            drives(path)
+            if (path ~ /^\/run(\/desktop(\/mnt)?)?$/) out("/")
+            if (sub(/^\/(run\/desktop\/mnt\/host|host_mnt)(\/|$)/, "/", path)) drives(path)
+        }
+        # Two slashes in front are a network path on Windows, and elsewhere the same as one.
+        function each(path) {
+            host(path)
+            if (path ~ /^\/\//) { sub(/^\/+/, "/", path); host(path) }
+        }
         {
             path = $2
             gsub(/\\/, "/", path)
             if (path ~ /^\/\/[?.]\/[A-Za-z]:/) path = substr(path, 5)
             if (path ~ /^[A-Za-z]:/) path = "/" substr(path, 1, 1) substr(path, 3)
             sub(/^\/\/[Ww][Ss][Ll]\$\//, "//wsl.localhost/", path)
-            if (path ~ /\/\.\.(\/|$)/) out(path)
-            path = plain(path)
-            drives(path)
-            if (path ~ /^\/run(\/desktop(\/mnt)?)?$/) out("/")
-            if (sub(/^\/(run\/desktop\/mnt\/host|host_mnt)(\/|$)/, "/", path)) drives(path)
+            if (path ~ /\/\.\.(\/|$)/) each(path)
+            each(plain(path))
         }'
 }
 
@@ -1482,6 +1514,7 @@ register_command() {
     refuse_during_run
     require_place "${workspace}"
     enter_clone
+    [ ! -d "${RUN_DIR}/captain-clone" ] || die "${RUN_DIR}/captain-clone is a folder. Remove it."
     (umask 077; mkdir -p "${RUN_DIR}") || die "could not create ${RUN_DIR}."
     lock_state
     refuse_during_run # one can have started since
