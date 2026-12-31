@@ -12,10 +12,16 @@ Turn an approved spec (`docs/specs/NNNN-<slug>.md`) into atomic, testable Markdo
 
 <HARD-GATE>
 1. Never plan tasks without an approved spec (or an explicit human request for a standalone fix/chore too large for the Fast Lane).
-2. Do NOT start implementing tasks until `taskmd validate` passes, the human approves the task breakdown, and the `plan/<slug>` PR is merged.
-3. Only the **Captain** (the human or a dedicated captain pane) runs this skill and allocates task IDs (ADR-0006). Workers never create task files; they log `FOLLOW-UP:` entries instead.
-4. Never commit to local `main`: task files and promotions go on a `plan/<slug>` branch, published with `just publish`. Only the human merges it.
+2. Do NOT start implementing tasks until `taskmd validate` passes, the task breakdown is approved, and the `plan/<slug>` PR is merged. The human approves it. Only in Captain mode does the host Captain approve it instead (see below).
+3. Only the **Captain**, here always the dispatcher role (the human, a dedicated captain pane, or a host Captain during its run), runs this skill and allocates task IDs (ADR-0006). Workers never create task files; they log `FOLLOW-UP:` entries instead.
+4. Never commit to local `main`: task files and promotions go on a `plan/<slug>` branch, published with `just publish`. The human merges it, or a host Captain with `captain.sh merge`. A captain pane in the container never approves or merges.
 </HARD-GATE>
+
+**In Captain mode** (an assistant on the host, `AGENTS.md` §3; `captain` skill) these steps differ:
+* **Scope:** plan only the approved specs that the human named for the run. An open question about a spec goes to the human.
+* **Steps 1 and 6:** the branch is made in a linked worktree of the host Captain's own clone, pushed with the human's login (`captain` skill, "PRs That You Write"). Never use the shared checkout for it.
+* **`just` and `taskmd`** may be missing on the host. `just active` runs through `captain.sh exec`. Without `taskmd`, take the next ID from `tasks/` on `origin/main` and the open `plan/*` PRs, and edit the files by hand. The Reviewer's gate and CI validate them.
+* **Step 7:** instead of the human, another agent reviews the plan, and the host Captain approves the task list by merging the PR.
 
 Small fixes that fit the **Fast Lane** (requested directly by the human, no spec, no ADR or `docs/architecture.md` impact, no new dependency, roughly under 30 minutes) need no task file: they go on a `fix/<slug>` branch in its own worktree, published with `just publish` (see `AGENTS.md` §3).
 
@@ -65,8 +71,8 @@ Small fixes that fit the **Fast Lane** (requested directly by the human, no spec
    * Run `taskmd graph --format ascii` and `taskmd tracks` (`just tracks-template` in `AgenticWork_Base`) to verify the dependency graph and identify safe parallel tracks.
 6. **Commit and open the PR:**
    * Commit `tasks/` on `plan/<slug>`, then run `just publish` (no id) and `just pr-status` in the worktree. On `[CI:RED]` or `[PR:CONFLICT]`, fix it, commit and run both again; `just reopen` is only for tasks. Exit 3 means the human has to run the printed commands on the host.
-   * Nothing is dispatched until the human merges the PR. `just pick` and `just start-task` sync `main` afterwards, and `just cleanup-merged` removes the plan branch.
-7. **Human Gate 1b:**
+   * Nothing is dispatched until the PR is merged. `just pick` and `just start-task` sync `main` afterwards, and `just cleanup-merged` removes the plan branch.
+7. **Human Gate 1b** (in Captain mode it passes to the host Captain, see above)**:**
    * Present the task list, dependency graph, and `taskmd tracks` output to the human for approval before launching Worker agents.
 
 ## Promoting `FOLLOW-UP:` Entries

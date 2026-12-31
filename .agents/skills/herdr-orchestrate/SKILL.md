@@ -102,7 +102,7 @@ The formats below are what the recipes print.
 ```text
 [REVIEW:APPROVED] task=<id> branch=task/<id>-<slug> round=<N>/3 — Verdict recorded in your tree (worklog + tag approved). Run `just record-verdict <id> complete` to commit status completed as the branch's final commit; then it is ready for human merge.
 ```
-"Ready for human merge" means the Worker publishes it next: `just publish <id>`, then `just pr-status <id>` (`work-task` step 7). The human then merges it, with `github.merge_gate: approval` after approving it on GitHub. The Reviewer's verdict is not that approval.
+"Ready for human merge" means the Worker publishes it next: `just publish <id>`, then `just pr-status <id>` (`work-task` step 7). The human then merges it, with `github.merge_gate: approval` after approving it on GitHub. In Captain mode the host Captain does both with `captain.sh merge`. The Reviewer's verdict is not that approval, and no agent in the container approves or merges.
 
 ### Reviewer → Worker (Changes Requested)
 ```text
@@ -114,9 +114,10 @@ Send the same message to the Worker pane (so it commits the `blocked` status wit
 ```text
 [ESCALATE:BLOCKED] task=<id> branch=task/<id>-<slug> round=3/3 — Task marked blocked; the deadlock summary is in the worklog for task <id> in your tree. Worker: run `just record-verdict <id>` and stop. Human decision required.
 ```
+In Captain mode the host Captain may decide what the approved spec already answers. Everything else goes to the human.
 
 ### After Publication (Worker → Captain / Human)
-`just publish`, `just pr-status` and `just reopen` print one envelope line each. With a Captain pane, the Worker forwards the ones marked with a star; without one, it reports them to the human.
+`just publish`, `just pr-status` and `just reopen` print one envelope line each. With a captain pane, the Worker forwards the ones marked with a star; without one, it reports them in its own pane, where the human or a host Captain reads them.
 ```text
   [PR:OPENED] task=<id> branch=<branch> pr=<url>                     draft PR opened or refreshed
 * [CI:GREEN] task=<id> branch=<branch> pr=<url>                      all checks passed; PR marked ready for the human, or left a draft with pr.ready_on_green=false
@@ -129,7 +130,16 @@ Send the same message to the Worker pane (so it commits the `blocked` status wit
 
 ## Captain Loop
 
-One **Captain** (the human or a dedicated captain pane) is the single dispatcher when more than one Worker runs (ADR-0006). A single Worker/Reviewer pair needs no Captain: the Worker runs the same recipes itself (`work-task` step 1). From the **main checkout**, inside the container:
+**"Captain" in this skill always means the dispatcher role,** which picks and assigns tasks. It includes no right to approve or merge. *Captain mode* is something else: a mode of an assistant on the host (`AGENTS.md` §3, `captain` skill). Such a *host Captain* is the dispatcher during its run, and may also merge, only with `captain.sh merge`. A captain pane in the container never merges.
+
+**A dispatcher on the host,** a host Captain or a Buddy that the human asked to dispatch, runs none of the commands below in the shared checkout itself. From the host Captain's registered clone, `captain.sh exec <recipe>` runs a `just` recipe in the container's main checkout, and `captain.sh herdr <arguments>` the container's `herdr`:
+```bash
+bash <clone>/scripts/captain.sh exec --key <run key> pick
+bash <clone>/scripts/captain.sh herdr --key <run key> agent prompt <pane_id> '<message>'
+```
+`--key` is needed while a run is active and comes first. Without a run, leave it out. A Buddy has no key, so during somebody else's run it can't dispatch. The key never goes into a message. The peer variables such as `$REVIEWER_PANE_ID` don't exist on the host: read the pane IDs from `pane list`. You have no pane yourself, so have the agents report in theirs, and read them there.
+
+One **Captain** (the human, a dedicated captain pane, or a host Captain) is the single dispatcher when more than one Worker runs (ADR-0006). A single Worker/Reviewer pair needs no Captain: the Worker runs the same recipes itself (`work-task` step 1). From the **main checkout**, inside the container:
 1. Choose a free Worker: its previous PR is green, merged or closed, and the other conditions [below](#a-fresh-context-for-each-worker-task) hold.
 2. `just cleanup-merged` removes the worktrees, branches and Reviewer-clone leftovers of merged PRs. It keeps and lists everything dirty, unmerged or in use. Never run it (or `git worktree prune`) on the host: worktrees are registered with container paths, which do not exist there.
 3. `just pick` syncs `main` and prints the next eligible task ID. It skips tasks tagged `human`, tasks in flight, and tasks whose `touches:` overlap an in-flight task, so two open PRs never edit the same paths. Exit 2 means nothing is eligible, or **`pr.max_open` agent PRs are already open** (the limit in `.agenticwork.json`, 2 by default): report the reason and wait for the human.

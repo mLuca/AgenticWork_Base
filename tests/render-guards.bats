@@ -219,6 +219,12 @@ assert_no_drift() {
     [ -z "${output}" ] || fail "command listed twice: ${output}"
 }
 
+@test "source: the reason for the gh pr merge rule names the one exception" {
+    run jq -r '.rules[] | select(.id == "gh-pr-merge") | .why' "${SOURCE}"
+    [ "${status}" -eq 0 ]
+    assert_output_contains "scripts/captain.sh merge"
+}
+
 @test "source: gaps have a reason, and Codex's missing file rules are one of them" {
     run jq -r '.rules[] | .id as $id | (.not_expressible // {}, .known_gaps // {}) | to_entries[]
         | select((.value | type) != "string" or (.value | length) < 20) | "\($id): \(.key)"' "${SOURCE}"
