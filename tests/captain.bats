@@ -2016,18 +2016,29 @@ CASES
     unreadable "could not fetch PR #5"
 }
 
-# The list of spec 0004 §4.5, with a file in each folder
-PROTECTED="AGENTS.md
-.agenticwork.json
-.agents/guards.json
-.agents/skills/captain/SKILL.md
-.claude/settings.json
+# The list of spec 0004 §4.5, with a file in each folder. The names that count in every folder are here twice.
+PROTECTED=".agenticwork.json
+.devcontainer.json
+.devcontainer/post-create.sh
 .github/rulesets/main.json
 .github/workflows/ci.yml
 base-image/guards/hook.sh
 scripts/captain.sh
 scripts/render-guards.sh
-scripts/setup-github.sh"
+scripts/setup-github.sh
+.agents/guards.json
+.agents/hooks.json
+.agents/skills/captain/SKILL.md
+.agents/skills/x/CLAUDE.md
+.agents/skills/x/.agents/y
+.agents/skills/x/.claude/settings.json
+.agents/skills/x/.mcp.json"
+for name in AGENTS.md AGENTS.override.md CLAUDE.md CLAUDE.local.md GEMINI.md .mcp.json \
+    .claude/settings.json .codex/config.toml .gemini/settings.json .agents/rules/x.md .agent/x _agents/x _agent/x; do
+    PROTECTED+=$'\n'"${name}"$'\n'"sub/dir/${name}"
+done
+PROTECTED+=$'\n'"sub/.agents/skills/x/SKILL.md"
+PROTECTED="$(LC_ALL=C sort <<<"${PROTECTED}")"
 
 # protected_project: a main that has all of them
 protected_project() {
@@ -2039,62 +2050,118 @@ protected_project() {
     project
 }
 
+# protected_are <file>...: check-pr refuses the PR and names exactly these files, in any order
+protected_are() {
+    local want
+    want="$(printf '  %s\n' "$@" | LC_ALL=C sort)"
+    not_mergeable "protected files" "so the human merges it" --reviewer codex
+    [ "$(grep '^  ' <<<"${stderr}")" = "${want}" ] || fail "expected:" "${want}" "--- got:" "${stderr}"
+}
+
+# add <file>...: write new files on the seed's branch
+add() {
+    local path
+    for path in "$@"; do
+        mkdir -p "$(dirname "${SEED}/${path}")"
+        echo x > "${SEED}/${path}"
+    done
+}
+
 @test "each protected path is refused if it is changed" {
     protected_project
-    while IFS= read -r path; do
-        branch plan/x
-        echo more >> "${SEED}/${path}"
-        open_pr
-        not_mergeable "protected files" "  ${path}" --reviewer codex
-    done <<<"${PROTECTED}"
+    mapfile -t paths <<<"${PROTECTED}"
+    branch plan/x
+    for path in "${paths[@]}"; do echo more >> "${SEED}/${path}"; done
+    open_pr
+    protected_are "${paths[@]}"
 }
 
 @test "each protected path is refused if it is deleted" {
     protected_project
-    while IFS= read -r path; do
-        branch plan/x
-        in_seed rm -q -- "${path}"
-        open_pr
-        not_mergeable "protected files" "  ${path}" --reviewer codex
-    done <<<"${PROTECTED}"
+    mapfile -t paths <<<"${PROTECTED}"
+    branch plan/x
+    in_seed rm -q -- "${paths[@]}"
+    open_pr
+    protected_are "${paths[@]}"
 }
 
-@test "each protected path is refused if it is renamed" {
+@test "each protected path is refused if it is renamed, under the old and the new path" {
     protected_project
-    while IFS= read -r path; do
+    mapfile -t paths <<<"${PROTECTED}"
+    branch plan/x
+    for i in "${!paths[@]}"; do in_seed mv -- "${paths[i]}" "src/elsewhere-${i}"; done
+    open_pr
+    protected_are "${paths[@]}"
+    in_seed mv src/a.txt src/CLAUDE.md
+    open_pr
+    protected_are "${paths[@]}" src/CLAUDE.md
+}
+
+@test "a single protected file is enough" {
+    project
+    for path in sub/CLAUDE.md .codex/config.toml .devcontainer.json .agents/skills/x/_agent/y; do
         branch plan/x
-        in_seed mv -- "${path}" src/elsewhere
+        add "${path}"
         open_pr
-        not_mergeable "protected files" "  ${path}" --reviewer codex
-    done <<<"${PROTECTED}"
+        protected_are "${path}"
+    done
 }
 
 @test "a protected path is refused in other upper and lower case, and with an odd name" {
     protected_project
-    for path in agents.MD .GitHub/Workflows/new.yml Scripts/Captain.sh $'.github/workflows/a\nb "\xc3\xbc".yml' ".github/workflows/with space.yml"; do
+    branch plan/x
+    paths=(agents.MD .GitHub/Workflows/new.yml Scripts/Captain.sh ".github/workflows/with space.yml" docs/claude.md
+        .agents/skills/CAPTAIN/x .Agents/skills/x/SKILL.md .agents/SKILLS/x/SKILL.md .agents/skills/x/.Claude/y
+        -x/AGENTS.md $'\xc3\xbc "q"/GEMINI.md' 'a\b/.mcp.json' '*/.codex/[x]' '.claude/a\b "c" $(d) `e`')
+    add "${paths[@]}" $'.github/workflows/a\nb "\xc3\xbc".yml' $'a\nb/CLAUDE.md' $'.gemini/\t'
+    open_pr
+    protected_are "${paths[@]}" $'.github/workflows/a?b "\xc3\xbc".yml' 'a?b/CLAUDE.md' '.gemini/?'
+}
+
+@test "a link or a file in the place of a protected folder, or of a folder above a protected path, is refused" {
+    project
+    for path in .claude sub/.codex .agents .agents/skills .agents/skills/x .agents/skills/captain .github base-image .devcontainer; do
         branch plan/x
+        in_seed clean -qfd
         mkdir -p "$(dirname "${SEED}/${path}")"
-        echo x > "${SEED}/${path}"
+        ln -s src "${SEED}/${path}"
         open_pr
-        not_mergeable "protected files" "  ${path//$'\n'/?}" --reviewer codex
+        protected_are "${path}"
     done
 }
 
-@test "a link in the place of a folder above a protected path is refused" {
+@test "a submodule in the place of a skill is refused, also if .gitmodules asks to ignore it" {
     project
     branch plan/x
-    ln -s src "${SEED}/.claude"
+    printf '[submodule "x"]\n\tpath = .agents/skills/x\n\turl = ./x\n\tignore = all\n' > "${SEED}/.gitmodules"
+    in_seed add .gitmodules
+    in_seed update-index --add --cacheinfo "160000,$(in_seed rev-parse main),.agents/skills/x"
+    in_seed commit -qm "submodule"
+    mkdir -p "${SEED}/.agents/skills/x"
     open_pr
-    not_mergeable "protected files" "  .claude" --reviewer codex
+    protected_are .agents/skills/x
 }
 
-@test "names that only look like a protected path are fine" {
+@test "names that only look like a protected path are fine, and so are the project's own skills" {
     project
     branch plan/x
-    mkdir -p "${SEED}/docs" "${SEED}/.github/workflows-old"
-    touch "${SEED}/docs/AGENTS.md" "${SEED}/AGENTS.md.txt" "${SEED}/.github/workflows-old/x" "${SEED}/scripts/captain.shx"
+    skills=(.agents/skills/captain-x/SKILL.md .agents/skills/work-task/SKILL.md .agents/skills/work-task/captain/x .agents/skills/x/scripts/captain.sh)
+    add docs/CLAUDE.md.txt docs/my-CLAUDE.md src/claude/x src/agents/x AGENTS.md.txt .github/workflows-old/x scripts/captain.shx \
+        docs/scripts/captain.sh docs/.agenticwork.json sub/.devcontainer/x .claude-old/x .mcp.json.bak/x _agents_/x \
+        $'AGENTS.md\nx' $'x\nAGENTS.md' ' AGENTS.md' 'CLAUDE.md\x' '"CLAUDE.md"' $'\xc3\xbcCLAUDE.md' "${skills[@]}"
     open_pr
     mergeable --reviewer codex
+    # A skill is still a gate change.
+    want="$(printf '  %s\n' .github/workflows-old/x scripts/captain.shx "${skills[@]}" | LC_ALL=C sort)"
+    [ "${output#*Gate changes:$'\n'}" = "${want}" ] || fail "${output}"
+}
+
+@test "if the changed files can't be compared with the lists, check-pr stops with exit code 1" {
+    project
+    task_pr
+    printf '#!/bin/sh\ncase "${WANTED+x}" in x) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v awk)" > "${STUB_GH_DIR}/bin/awk"
+    chmod +x "${STUB_GH_DIR}/bin/awk"
+    unreadable "could not search the changed files"
 }
 
 @test "a protected file is found behind more than 100 others" {
@@ -2530,11 +2597,34 @@ STUB
     done
 }
 
+@test "every protected file is a gate change in captain.sh" {
+    # check-pr refuses such a PR before it lists gate changes, so this runs the functions themselves.
+    # shellcheck source=/dev/null
+    . <(sed -n '/^NEWLINE=/p; /^\(PROTECTED_PATHS\|GATE_PATHS\|AGENT_FILES\)="/,/"$/p
+        /^\(matching_files\|require_unprotected\|find_gate_changes\)() {$/,/^}$/p' "${REPO_ROOT}/scripts/captain.sh")
+    refuse() { REFUSED="$2"; }
+    project_gate_paths() { :; }
+    indented() { sed 's/^/  /'; }
+    die() { fail "$*"; }
+    # The files come from the lists themselves, so a new entry is covered at once.
+    CHANGED="$(while IFS= read -r entry; do printf '%s\n' "${entry}/x" "${entry^^}"; done <<<"${PROTECTED_PATHS}"
+        while IFS= read -r entry; do printf '%s\n' "${entry}/x" "sub/${entry}" "sub/dir/${entry^^}/y"; done <<<"${AGENT_FILES}")"
+    [ "$(wc -l <<<"${CHANGED}")" -gt 50 ] || fail "${CHANGED}"
+    require_unprotected
+    [ "$(grep '^  ' <<<"${REFUSED}")" = "$(indented <<<"${CHANGED}")" ] || fail "not all are protected:" "${REFUSED}"
+    find_gate_changes
+    diff <(cat <<<"${CHANGED}") <(cat <<<"${PR_GATES}") || fail "protected files that are no gate change"
+}
+
 @test "the lists and the frontmatter parser are those of the other scripts" {
-    ours="$(sed -n '/^GATE_PATHS="/,/"$/p' "${REPO_ROOT}/scripts/captain.sh" | sed 's/^GATE_PATHS=//' | tr -d '"')"
-    theirs="$(sed -n 's/^GATE_PATHS=(\(.*\))$/\1/p' "${REPO_ROOT}/scripts/agent-pr.sh" | tr ' ' '\n')"
-    [ -n "${ours}" ]
-    [ "${ours}" = "${theirs}" ] || fail "GATE_PATHS differ:" "${ours}" "---" "${theirs}"
+    for script in captain agent-pr; do
+        for part in '^GATE_PATHS="/,/"$' '^AGENT_FILES="/,/"$' '^matching_files() {$/,/^}$'; do
+            sed -n "/${part}/p" "${REPO_ROOT}/scripts/${script}.sh" > "${BATS_TEST_TMPDIR}/part"
+            [ -s "${BATS_TEST_TMPDIR}/part" ] || fail "${script}.sh has nothing like ${part}"
+            cat "${BATS_TEST_TMPDIR}/part"
+        done > "${BATS_TEST_TMPDIR}/${script}"
+    done
+    diff "${BATS_TEST_TMPDIR}/captain" "${BATS_TEST_TMPDIR}/agent-pr" || fail "captain.sh and agent-pr.sh differ"
     for script in captain task-workflow; do
         for name in frontmatter fm_scalar fm_tags has_tag; do
             sed -n "/^${name}() {\$/,/^}\$/p" "${REPO_ROOT}/scripts/${script}.sh"

@@ -58,19 +58,86 @@ task_path() { printf 'tasks/%s\n' "$(task_get .file_path)"; }
 
 # --- PR title and body -----------------------------------------------------------
 
-# Files whose change can weaken the checks that run on the PR, or that steer the agents (spec 0001 §4.7).
-# Always listed; a project adds its own with pr.gate_paths.
-GATE_PATHS=(justfile template.just scripts tests .github .githooks .agents .claude/settings.json .agenticwork.json)
+# Files whose change can weaken the checks that run on the PR, or that steer the agents (spec 0001 §4.7), and every file
+# that a Captain may not merge (spec 0004 §4.5). Always listed; a project adds its own with pr.gate_paths.
+# GATE_PATHS, AGENT_FILES and matching_files are the same as in scripts/captain.sh; tests/captain.bats compares them.
+# An entry stands for the file or folder at this place itself and for everything in it.
+GATE_PATHS="justfile
+template.just
+scripts
+tests
+.github
+.githooks
+.agenticwork.json
+.devcontainer
+.devcontainer.json
+base-image/guards"
 
-# Print the files under a gate path that this branch changed since it left main (three dots), from commits
-# only. Without rename detection, a moved gate file is listed under its old path as well.
+# Rules and settings that a CLI loads, as names of files and folders. They count in every folder, because CLIs also load
+# them from subfolders.
+AGENT_FILES="AGENTS.md
+AGENTS.override.md
+CLAUDE.md
+CLAUDE.local.md
+GEMINI.md
+.claude
+.codex
+.gemini
+.mcp.json
+.agents
+.agent
+_agents
+_agent"
+
+# matching_files <paths> <names> [skills-exempt]: print the files of stdin, one per line, that
+#   - are one of the paths, are in one, or stand in the place of a folder above one, as a link would, or
+#   - have one of the names as a file or folder anywhere in their path. With skills-exempt, the folder .agents at the
+#     root doesn't count for a file inside .agents/skills/<name>/, unless the name is captain.
+# Upper and lower case count as the same, because the file systems of macOS and Windows ignore it. Only the exemption
+# needs its exact spelling. One awk reads everything, because Git Bash starts processes slowly.
+matching_files() {
+    WANTED="$1" NAMES="$2" EXEMPT="${3:-}" LC_ALL=C awk '
+        BEGIN {
+            count = split(tolower(ENVIRON["WANTED"]), wanted, "\n")
+            n = split(tolower(ENVIRON["NAMES"]), list, "\n")
+            for (i = 1; i <= n; i++) names[list[i]] = 1
+        }
+        $0 == "" { next }
+        {
+            file = tolower($0)
+            for (i = 1; i <= count; i++) {
+                if (wanted[i] == "") continue
+                if (file == wanted[i] || index(file, wanted[i] "/") == 1 || index(wanted[i], file "/") == 1) { print; next }
+            }
+            parts = split($0, part, "/")
+            skill = parts > 3 && part[1] == ".agents" && part[2] == "skills" && tolower(part[3]) != "captain"
+            for (i = (ENVIRON["EXEMPT"] == "skills-exempt" && skill) ? 2 : 1; i <= parts; i++)
+                if (tolower(part[i]) in names) { print; next }
+        }'
+}
+
+# changed_files [<path>...]: print the files that this branch changed since it left main (three dots), from commits
+# only, one per line; with paths, only those at or below one. Without rename detection, a moved file is listed under its
+# old path as well. -z keeps git from quoting names. A line break in a name becomes \001, which no path of the
+# configuration can have.
+changed_files() {
+    # Literal: a path like `:(exclude)scripts` or `*` is a file name, not a pattern.
+    git --literal-pathspecs diff --name-only --no-renames -z --no-ext-diff --ignore-submodules=none origin/main...HEAD -- "$@" \
+        | LC_ALL=C tr '\n\000' '\001\n'
+}
+
+# gate_changes: print the changed files that are gate changes, one per line, with ? for control characters. The entries
+# of pr.gate_paths are plain paths from the root, in the case they are written in.
 gate_changes() {
-    local configured paths=("${GATE_PATHS[@]}")
+    local configured builtin own="" paths
     configured="$(agc_get pr.gate_paths)" || return
-    [ -z "${configured}" ] || mapfile -t -O "${#paths[@]}" paths <<<"${configured}"
-    # Literal: an entry like `:(exclude)scripts` or `*` is a file name, not a pattern.
-    git --literal-pathspecs -c core.quotePath=false diff --name-only --no-renames origin/main...HEAD -- "${paths[@]}" \
-        || die "could not compare ${BRANCH} with origin/main."
+    builtin="$(changed_files | matching_files "${GATE_PATHS}" "${AGENT_FILES}")" || die "could not compare ${BRANCH} with origin/main."
+    if [ -n "${configured}" ]; then
+        mapfile -t paths <<<"${configured}"
+        own="$(changed_files "${paths[@]}")" || die "could not compare ${BRANCH} with origin/main."
+    fi
+    printf '%s\n' "${builtin}" "${own}" | LC_ALL=C sort -u | LC_ALL=C sed '/^$/d' | LC_ALL=C tr '\001-\011\013-\037\177' '[?*]' \
+        || die "could not list the gate changes of ${BRANCH}."
 }
 
 # link <repo or empty> <commit> <text> <path>: a Markdown link that outlives the branch.
