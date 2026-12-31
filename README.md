@@ -12,7 +12,7 @@ A reusable, agent-agnostic project template and DevContainer base for structured
 | **4. Durable Design Memory** | Git-tracked `docs/architecture.md`, append-only `docs/adr/`, and feature `docs/specs/` |
 | **5. Task Planning & Parallel Tracks** | [`driangle/taskmd`](https://github.com/driangle/taskmd) (one Markdown file per task in `tasks/` with `dependencies`, `touches`, and `verify:`) |
 | **6. Agent-Agnostic Core & CI** | Canonical `AGENTS.md` + `.agents/skills/` + `.githooks/pre-push` + `.github/workflows/ci.yml`, with thin adapters for **`agy`**, **`claude`**, and **`codex`** |
-| **7. Agent GitHub Layer** | `just` recipes that take a task from pick-up to a ready PR; the human merges. Only these recipes read the agents' GitHub token (see below, [ADR-0012](./docs/adr/0012-agent-published-draft-prs.md)) |
+| **7. Agent GitHub Layer** | `just` recipes that take a task from pick-up to a ready PR. You merge it, or an assistant on the host in [Captain mode](#buddy-and-captain-mode), but never an agent in the container. Only these recipes read the agents' GitHub token (see below, [ADR-0012](./docs/adr/0012-agent-published-draft-prs.md)) |
 
 **The agent GitHub layer in detail**
 
@@ -24,15 +24,16 @@ A reusable, agent-agnostic project template and DevContainer base for structured
 | `scripts/task-workflow.sh` | `just handoff`, `just verdict`, `just record-verdict`, `just reopen` (task state) |
 | `scripts/agent-gate.sh` | Shared by the two above: runs the gate and records the commit it passed on, so that `just publish` needn't repeat it after a review that changed nothing |
 | `scripts/setup-github.sh` | `just setup-github`: run by the human on the host; applies the rulesets in `.github/rulesets/` and explains the token, both for the declared `github.tier` and `github.merge_gate` |
+| `scripts/captain.sh` | No recipe: an assistant **on the host** runs it with `bash`. It starts and ends a Captain run, reaches the agents in the container, and is the only way a host Captain may approve and merge. See [Buddy and Captain Mode](#buddy-and-captain-mode) |
 | `scripts/agent-config.sh` | Reads and validates `.agenticwork.json`, the [project settings](#project-settings-agenticworkjson) the recipes use |
 
 * **Token:** it lives only in the main checkout's `.env`. The recipes read it on each run and hand it only to the `gh` and `git` processes they start, so no pane has it in its environment. This is not a hard wall: an agent could read the file, which `AGENTS.md` and the deny rules of Claude Code and `agy` forbid. Codex has rules for commands (`gh`, `git push`) but can't deny file reads, and even with Claude Code's rule a recursive `grep` prints the file's lines.
 * **Push allow list:** only `task/*`, `plan/*` and `fix/*` branches, fast-forward only. Never `main`, never a tag, never a force push.
-* **Fail-closed rule check:** `just publish` pushes only after GitHub confirms that `main` requires a PR and the approval check and blocks force pushes and deletion. With `github.merge_gate: approval`, `main` must also require your approval. If that cannot be confirmed, nothing is pushed.
+* **Fail-closed rule check:** `just publish` pushes only after GitHub confirms that `main` requires a PR and the approval check and blocks force pushes and deletion. With `github.merge_gate: approval`, `main` must also require an approval from your account. If that cannot be confirmed, nothing is pushed.
 * **Exit codes:** 0 success, 1 error, 2 idle (nothing to do, or waiting for you), 3 needs host (run the printed commands yourself).
-* **Who merges:** always you, never an agent. How hard that is depends on `github.merge_gate` ([ADR-0013](./docs/adr/0013-agent-agnostic-guards.md), [ADR-0014](./docs/adr/0014-project-configuration.md)):
+* **Who merges:** you, or an assistant on the host in [Captain mode](#buddy-and-captain-mode), if the project allows it and you ask for it. **Agents in the container never approve or merge.** How firm that is depends on `github.merge_gate` ([ADR-0013](./docs/adr/0013-agent-agnostic-guards.md), [ADR-0014](./docs/adr/0014-project-configuration.md)):
   * **`human` (default): a rule, not a wall.** The Tier 2 token belongs to your own account, so it could merge a PR whose checks pass.
-  * **`approval`: a wall.** The token belongs to a separate machine user, and GitHub refuses to merge an agent's PR until you have approved its last push.
+  * **`approval`: a wall.** The token belongs to a separate machine user, and GitHub refuses to merge an agent's PR until its last push is approved from your account.
 
 See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0015`) for the full design rationale and security boundaries.
 
@@ -123,13 +124,13 @@ If VS Code still copies your host `~/.gitconfig`, the first container creation s
 
 ### 4. Run Onboarding Task `001`
 
-Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md): run `just init-project` to delete the template-only files (template tasks, `tests/`, `template.just`, …; see [ADR-0007](./docs/adr/0007-template-project-split-and-init.md)), replace the fail-loud placeholders in `justfile` (`just check`), enable the `project-checks` job in `.github/workflows/ci.yml`, review the [project settings](#project-settings-agenticworkjson), choose `github.tier` and `github.merge_gate` there and only then run `just setup-github` on the host (step 5), and fill in `AGENTS.md` and `docs/architecture.md`.
+Complete [tasks/001-configure-project-toolchain.md](./tasks/001-configure-project-toolchain.md): run `just init-project` to delete the template-only files (template tasks, `tests/`, `template.just`, …; see [ADR-0007](./docs/adr/0007-template-project-split-and-init.md)), replace the fail-loud placeholders in `justfile` (`just check`), enable the `project-checks` job in `.github/workflows/ci.yml`, review the [project settings](#project-settings-agenticworkjson), choose `github.tier` and `github.merge_gate` there, keep `captain.allowed` off unless you want [Captain mode](#buddy-and-captain-mode), and only then run `just setup-github` on the host (step 5), and fill in `AGENTS.md` and `docs/architecture.md`.
 
 *(Inside `AgenticWork_Base` itself the gate is `just check-template`: task files, shellcheck, JSON config, hadolint, the image and CI pins, a drift check that keeps [explainer/index.html](./explainer/index.html) on the current Ubuntu release and `base-image/VERSION`, a docs drift check (`just check-docs-drift`: the ADR index, stale "Proposed" ADRs, and the ADR range and the [settings table](#project-settings-agenticworkjson) in this file), and the bats suite in `tests/`. `just pick` skips task `001` there; `just next-template` / `just tracks-template` show the queue.)*
 
 ### 5. Let Agents Publish Their Own PRs (Optional, Once per Project)
 
-By default the container has no GitHub token (**Tier 0**): agents commit locally, and you push, open PRs and merge from the host. With a token that can write (**Tier 2**), agents push their own branches, open draft PRs and watch CI, and you only review and merge ([ADR-0012](./docs/adr/0012-agent-published-draft-prs.md)):
+By default the container has no GitHub token (**Tier 0**): agents commit locally, and you push, open PRs and merge from the host. With a token that can write (**Tier 2**), agents push their own branches, open draft PRs and watch CI, and all that is left is to review and merge: you do that, or a host Captain ([ADR-0012](./docs/adr/0012-agent-published-draft-prs.md)):
 
 1. **Choose `github.tier` and `github.merge_gate`** in [.agenticwork.json](#project-settings-agenticworkjson), then commit and push, together with the result of `just init-project` or after it. Do this before the next step: `just init-project` keeps the template's file, and `just setup-github` applies whatever it declares.
    * **`github.tier`** is the most the recipes may do, whatever the token allows: `2` (default) publishes, `1` only reads PRs and CI, `0` never uses a token.
@@ -138,8 +139,9 @@ By default the container has no GitHub token (**Tier 0**): agents commit locally
      | | `human` (default) | `approval` |
      | :--- | :--- | :--- |
      | **Choose it for** | A project with one account, such as a personal prototype | Public or shared projects (recommended) |
-     | **GitHub requires** | A PR with green checks | The same, plus your approval of the last push |
-     | **Could the agents' token merge?** | Yes, a PR whose checks pass. Only the agents' rules forbid it | Not before you have approved the PR |
+     | **GitHub requires** | A PR with green checks | The same, plus an approval of the last push from your account |
+     | **Could the agents' token merge?** | Yes, a PR whose checks pass. Only the agents' rules forbid it | Not before the PR is approved from your account |
+     | **Can you allow [Captain mode](#buddy-and-captain-mode)?** | No | Yes |
      | **Tier 2 token** | Fine-grained, of your own account | Classic, of a machine user: a second GitHub account that you control and only the agents use |
      | **The token reaches** | This repository | Every repository the machine user can write to, so invite it only to projects run with agents |
 
@@ -170,8 +172,8 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
 | `pr.gate_paths` | list of files and directories | `[]` | `just publish` lists changes to them under **Gate changes**, in addition to the built-in paths (`justfile`, `scripts`, `tests`, `.github`, `.agenticwork.json`, …). Plain paths, no patterns |
 | `verify.timeout_seconds` | 1 to 86400 | `600` | `just verify`: limit per command |
 | `github.tier` | 0 to 2 | `2` | Every recipe that uses GitHub, as an upper limit on what the token may do: `0` never loads it, `1` only reads (`just pick`, `just pr-status`, `just cleanup-merged`) and leaves every write to you, `2` also publishes |
-| `github.merge_gate` | `approval`, `human` | `human` | Who merges. With `approval`, `just setup-github` makes GitHub require your approval on `main`, and the recipes push only while that rule is active (`just publish`, `just reopen`, `just cleanup-merged`). With `human`, GitHub would let the agents' token merge a green PR; only the agents' own rules forbid it |
-| `captain.allowed` | `true`, `false` | `false` | Nothing yet: the host script that will read it does not exist so far. `true` only permits Captain mode, in which an assistant on the host may merge for you ([ADR-0015](./docs/adr/0015-host-assistant-modes.md)); it never starts it. It is an error unless `github.merge_gate` is `approval` |
+| `github.merge_gate` | `approval`, `human` | `human` | What a merge needs. With `approval`, `just setup-github` makes GitHub require an approval from your account on `main`, and the recipes push only while that rule is active (`just publish`, `just reopen`, `just cleanup-merged`). With `human`, GitHub would let the agents' token merge a green PR; only the agents' own rules forbid it |
+| `captain.allowed` | `true`, `false` | `false` | `scripts/captain.sh` on the host. `true` permits [Captain mode](#buddy-and-captain-mode), in which an assistant on the host may approve and merge for you ([ADR-0015](./docs/adr/0015-host-assistant-modes.md)). It never starts it: you still have to ask. It is an error unless `github.merge_gate` is `approval` |
 
 * **Precedence:** a recipe argument (`just herdr-start agy claude`, `just pr-status <id> 20`, `just verify <id> 30`), then an environment variable (`WORKER_AGENT` and `REVIEWER_AGENT` only), then the file, then the default.
 * **A change takes effect once it is merged:** the recipes read the file from `main` as last synced, never from the working tree or a branch, so a branch can't change the rules it is checked against.
@@ -182,8 +184,8 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
 
 ## Daily Workflow
 
-1. **Design (Human + any agent):** Run the `brainstorm-spec` skill → produces `docs/specs/NNNN-<slug>.md` (+ ADR in `docs/adr/` if structural). **Approve before planning.**
-2. **Plan (Captain only):** Run the `plan-tasks` skill → breaks the spec into `tasks/` files with `dependencies`, `touches`, and `verify:`, then inspects `just tracks` (`taskmd tracks`). The Captain alone creates task files and IDs, on a `plan/<slug>` branch published with `just publish`. **Nobody commits to local `main`**, so it can always be fast-forwarded. **Approve (merge the plan PR) before execution.**
+1. **Design (Human + any agent):** Run the `brainstorm-spec` skill → produces `docs/specs/NNNN-<slug>.md` (+ ADR in `docs/adr/` if structural). **Approve before planning,** in Captain mode as well.
+2. **Plan (Captain only):** Run the `plan-tasks` skill → breaks the spec into `tasks/` files with `dependencies`, `touches`, and `verify:`, then inspects `just tracks` (`taskmd tracks`). The Captain is the dispatcher: you, a captain pane, or a host Captain during its run. It alone creates task files and IDs, on a `plan/<slug>` branch published with `just publish`. **Nobody commits to local `main`**, so it can always be fast-forwarded. **Approve (merge the plan PR) before execution.** In [Captain mode](#buddy-and-captain-mode) this gate passes to the host Captain, and another agent reviews its plan.
 3. **Autonomous Worker ↔ Reviewer Loop (Herdr):**
    Launch a 3-pane Herdr workspace inside the container (mix any pair of `agy`, `claude`, `codex`):
    ```bash
@@ -203,10 +205,10 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
    * **More Workers (optional):** `just herdr-add-worker [<cli>]` adds a pane `worker-2`, `worker-3`, … to the running workspace, with the same guards as `just herdr-start`. All Workers share the one Reviewer. As soon as there are several, only the Captain runs `just pick` and gives each Worker a task ID.
    * **Fresh context for Workers:** a Worker gets `/clear` before each new task too, but never within one, because review rounds and red CI need what it remembers. The Captain sends it (`herdr-orchestrate`); if your single Worker picks its own tasks, send it yourself once it has reported `[CI:GREEN]`.
    * **Stopping and restarting:** `just herdr-stop` (`scripts/herdr-stop.sh`) closes this project's workspace, then stops the server. That ends the agents' conversations, so don't run it while an agent is in the middle of a task. Code, task state and worklogs stay in the worktrees. The workspace has to be closed because a new Herdr server restores saved workspaces and resumes their agents by itself, without the variables, CLI flags and credential guard of `just herdr-start`. After a restart without `herdr-stop` (a container restart, a crash), run `just herdr-start` before you open `herdr`: it replaces the restored workspace with a fresh one. If you opened it with plain `herdr` first, `just herdr-add-worker` refuses; run `just herdr-stop` and then `just herdr-start` in a terminal outside Herdr. If other projects use the same server, close only this workspace (`herdr workspace close <id>`) instead of running `herdr-stop`.
-4. **Publish (Worker):** After approval, the Worker runs **`just publish <id>`** (checks the protection of `main`, runs the gate unless only the task's own state changed since it passed, pushes, opens a draft PR) and **`just pr-status <id>`**, which waits for GitHub CI and marks the PR ready for review once it is green (unless `pr.ready_on_green` is `false`). Red CI, a merge conflict, or changes you request on the PR go through **`just reopen <id> "<reason>"`**: the PR becomes a draft again and the next review round starts, still within the limit of 3. While a ready PR waits for you, the Worker may take the next task; `just pick` stops at `pr.max_open` open agent PRs (2 by default) and skips tasks that touch the same files.
-5. **Merge (Human Gate):** Review the PR once it is marked ready, and merge it (with `pr.ready_on_green: false`, the Worker tells you when CI is green, and you mark it ready yourself). Look closely at the files its body lists under **Gate changes**: they decide what the checks on this PR prove. The merge is what lands `completed` on `main`: `main` only ever holds `pending` and `completed` tasks, and nobody sets `completed` there by hand ([ADR-0006](./docs/adr/0006-task-state-and-merge-completion.md)). The `task-approvals` CI job (`just check-task-approvals`) fails any change that sets a task `completed` without the `approved` tag; the only exemption is human-gate tasks that were already tagged `human` before the change (they have no Reviewer).
+4. **Publish (Worker):** After approval, the Worker runs **`just publish <id>`** (checks the protection of `main`, runs the gate unless only the task's own state changed since it passed, pushes, opens a draft PR) and **`just pr-status <id>`**, which waits for GitHub CI and marks the PR ready for review once it is green (unless `pr.ready_on_green` is `false`). Red CI, a merge conflict, or changes that you or a host Captain request on the PR go through **`just reopen <id> "<reason>"`**: the PR becomes a draft again and the next review round starts, still within the limit of 3. While a ready PR waits to be merged, the Worker may take the next task; `just pick` stops at `pr.max_open` open agent PRs (2 by default) and skips tasks that touch the same files.
+5. **Merge (Human Gate; in Captain mode it passes to the host Captain):** Agents in the container never approve or merge. A host Captain merges with `scripts/captain.sh merge`, except for the PRs that [still wait for you](#four-facts-before-you-allow-it). When you merge yourself: review the PR once it is marked ready, and merge it (with `pr.ready_on_green: false`, the Worker tells you when CI is green, and you mark it ready yourself). Look closely at the files its body lists under **Gate changes**: they decide what the checks on this PR prove. The merge is what lands `completed` on `main`: `main` only ever holds `pending` and `completed` tasks, and nobody sets `completed` there by hand ([ADR-0006](./docs/adr/0006-task-state-and-merge-completion.md)). The `task-approvals` CI job (`just check-task-approvals`) fails any change that sets a task `completed` without the `approved` tag; the only exemption is human-gate tasks that were already tagged `human` before the change (they have no Reviewer).
 
-   With `github.merge_gate: human`, that is all. With **`approval`**, GitHub also requires an approval, and how you merge depends on who pushed:
+   With `github.merge_gate: human`, that is all. With **`approval`**, GitHub also requires an approval, and how you merge by hand depends on who pushed:
 
    | PR | How you merge it |
    | :--- | :--- |
@@ -214,7 +216,7 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
    | **Your own PR** | You can't approve your own PR. Merge it [through the admin bypass](#admin-bypass). Every required check still applies |
    | **An agent's branch that you pushed,** for example because it changes a file in `.github/workflows/` | [Through the admin bypass](#admin-bypass) as well: your approval doesn't count for your own push |
 
-   <a id="admin-bypass"></a>**Merging through the admin bypass (only you, never an agent):** wait until every required check is green. On the PR page, open **Merge Status** at the top right, tick the checkbox with the red text about bypassing the rules in the sidebar, and merge. That is where it was on 2026-12-30; GitHub may change the page.
+   <a id="admin-bypass"></a>**Merging through the admin bypass by hand (only you, never an agent):** wait until every required check is green. On the PR page, open **Merge Status** at the top right, tick the checkbox with the red text about bypassing the rules in the sidebar, and merge. That is where it was on 2026-12-30; GitHub may change the page.
 
    If you can't find it, this command is meant to do the same, on the host with your own `gh` login. It merges at once, without asking:
 
@@ -222,11 +224,84 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
    gh api -X PUT repos/<owner>/<repo>/pulls/<number>/merge -f sha=<head commit> -f merge_method=merge
    ```
 
-   Agents never run this command, not even on the host with your login. Its success is not proven yet: through the API we have only seen GitHub refuse the merge while a check was still running. The bypass that worked was done on the page.
+   Agents never run this command, not even on the host with your login. A host Captain uses the bypass only through `captain.sh merge`, and only for a PR from your own account. The command's success is not proven yet: through the API we have only seen GitHub refuse the merge while a check was still running. The bypass that worked was done on the page.
 
    Afterwards there is nothing to do on the host. `just cleanup-merged` removes the worktree, the branches and the Reviewer clone's leftovers, and `just pick` starts from a freshly synced `main`. Run `cleanup-merged` only inside the container, because worktrees are registered with container paths. The Captain then promotes `FOLLOW-UP:` worklog entries into new tasks on a `plan/<slug>` branch.
 
 **Without a token, or with `github.tier: 0` (Tier 0),** the loop is the same, but every recipe that needs GitHub prints the exact commands for you to run on the host and exits 3. You push the approved branch, open the PR, and check CI before merging: until then the only gate was the local one the Worker and Reviewer ran. A public repository can still be fetched from the container. In a **private** one `just sync-main` exits 3 as well, so after every merge run `git pull --ff-only` on the host; the agents then use `just pick --offline` and `just start-task --offline <id>`.
+
+---
+
+## Buddy and Captain Mode
+
+You can also work with an assistant **on the host**, outside the container: Claude Code, Codex, `agy` or another CLI. It uses your own `gh` login, in one of two modes ([ADR-0015](./docs/adr/0015-host-assistant-modes.md)). The rules are in [AGENTS.md](./AGENTS.md) §3, and the assistant's instructions for Captain mode are in the [captain skill](./.agents/skills/captain/SKILL.md). Agents **in the container** never approve or merge, whatever mode the assistant on the host is in.
+
+| | **Buddy** (default) | **Captain mode** |
+| :--- | :--- | :--- |
+| **When** | In every session | Only if the project allows it **and** you ask for it in the chat |
+| **Works on** | What you ask for | Approved specs that you name. It plans the tasks, gives them to the Workers and reviews the PRs on its own |
+| **Approves and merges PRs** | Never. It reviews a PR and gives you a recommendation | Yes, through `scripts/captain.sh merge` |
+| **You** | Approve specs and task lists, and merge every PR | Approve specs and ADRs, answer questions, and merge the PRs that still wait for you (fact 4 below) |
+
+**How to choose:** stay with the Buddy if you want to see every change before it reaches `main`. Captain mode is for approved specs that already answer most questions, if you accept the four facts below. Allowing it starts nothing: every session still begins as a Buddy.
+
+**Two meanings of "Captain":** "Captain" alone is the dispatcher, the role that creates tasks and assigns them. You, a pane in the container or a host Captain can have it, and it includes no right to merge. An assistant in Captain mode is called a "host Captain".
+
+> **State on 2026-12-31:** Captain mode is off in this repository, and nobody has used it for real yet. The automated tests of `scripts/captain.sh` run on Linux, with a simulated GitHub and Docker.
+
+### Four Facts Before You Allow It
+
+1. **GitHub can't tell a Captain from you.** It works with your login and your admin rights. Its approvals and merges appear under your name. Only the text of the review says that a Captain wrote it.
+2. **A change can reach `main` without any human having seen it.** Your approved spec, the review by another agent, CI and the Captain's own review are all that is left. A mistake that all four miss lands on `main`, and can only be reverted afterwards. This includes changes to most files in `scripts/` and `tests/` and to the `justfile`, which decide what the checks prove.
+3. **A run has no time limit unless you name one.** It can go on for days. It ends when the named specs are done, when you say stop, or when your time limit is over.
+4. **Some PRs still wait for you.** `captain.sh` refuses to merge a PR that
+   * changes a **protected file**, for example `AGENTS.md`, `.agenticwork.json`, the CI workflows, the rulesets, `.devcontainer/`, the settings of the agent CLIs, or `captain.sh` itself. One such file is enough, and the whole PR is yours. The full list is `PROTECTED_PATHS` and `AGENT_FILES` in [scripts/captain.sh](./scripts/captain.sh);
+   * completes a task with the tag `human`;
+   * comes from a fork, or from a branch that isn't `task/*`, `plan/*` or `fix/*`, such as a Dependabot PR.
+
+**What holds a Captain back, and how firmly:**
+
+| Who enforces it | What | How firm it is |
+| :--- | :--- | :--- |
+| **GitHub** | Every change to `main` needs a PR with green required checks. No force push to `main`, and nobody deletes it | It holds for a Captain too, while the rulesets are in place. But your admin login could change the rulesets. The required approval stops the agents' account, **not** a Captain: your login can give it, and can bypass it |
+| **Only `scripts/captain.sh`** | It merges only during an active run, only the exact commit that was reviewed, and only if no required check has failed on `main` (a PR that repairs `main` is the exception). Fact 4 applies. A task needs the Reviewer's `approved` tag. Other PRs, and every PR from your account, need the name of a second reviewer | It holds only while the assistant uses the script. With your login it could merge without it. The script also can't check whether the named reviewer really did the review |
+| **Only instructions** | The assistant uses the script at all, and starts a run only when you ask. It keeps to the specs you named. It asks you about new or changed specs and ADRs, accounts, secrets, costs, and what can't be undone, such as release tags. What it writes in a review is true | An assistant can misunderstand or ignore instructions. It also reads text from the container, which can try to mislead it |
+
+### Allow Captain Mode in a Project
+
+1. **Use the merge gate `approval`,** with its ruleset active on GitHub: [Quick Start, step 5](#5-let-agents-publish-their-own-prs-optional-once-per-project). Captain mode doesn't work with `human`.
+2. **Set `captain.allowed` to `true`** in `.agenticwork.json`, with a PR that you merge yourself. An assistant may prepare the PR. The setting counts once it is on `main`:
+   ```json
+   "github": { "tier": 2, "merge_gate": "approval" },
+   "captain": { "allowed": true }
+   ```
+   To forbid it again, merge a PR that sets it to `false`. `captain.sh` then refuses every further merge, also during a run.
+3. **Check the host:**
+   * `git`, `docker` and `gh` are installed, and Docker is running. `just` and `jq` aren't needed.
+   * `gh` is logged in with the account that has admin rights on the repository (`gh auth status` shows the account).
+   * The project's dev container is running, with the agents in it (`just herdr-start`).
+   * There is a `bash`. **On Windows that is Git Bash.** In PowerShell, the word `bash` can start the bash of WSL instead. WSL has another home folder and writes paths differently (`/mnt/c/…`, not `/c/…`), so the noted place of the clone doesn't fit there. To check it, run `bash -c "uname -s"` in PowerShell, and ask the assistant to run it too: a name that begins with `MINGW` or `MSYS` is Git Bash, `Linux` is WSL. `Linux` is right only if the assistant itself was started inside WSL. Otherwise tell the assistant to use Git Bash by its full path, usually `C:\Program Files\Git\bin\bash.exe`. **We haven't tested this case.**
+   * **macOS hasn't been tested either.** The script is written for the old bash 3.2 that macOS has.
+
+### Start, Follow and Stop a Run
+
+You only talk to the assistant. It runs `captain.sh` for you.
+
+1. **Ask for it in the chat with the assistant on the host,** and name the approved specs:
+
+   > Be the Captain for spec 0007. Stop after 8 hours.
+
+   The time limit is optional. The assistant tells you the full name of the repository on GitHub. Check it, because the assistant knows it from a file that the container can change.
+2. **Say where the Captain's clone goes.** A Captain doesn't work in your project folder, because the container can write there. It has its own clone of GitHub's `main`. The first time, the assistant asks you for a folder, suggests `~/.agenticwork/<owner>/<repo>/main` and waits for your answer. You can also name the folder in your request. No container may mount it, and it can't be the project's folder, a folder in it or a folder around it. The assistant creates the clone and notes the place. Later runs use it again, and the assistant tells you which one it is.
+   * **To change the place,** name the new folder while no run is active. The old clone stays on the disk. The assistant deletes it only if you agree, because it can hold work that was never pushed.
+3. **Open the session in the clone.** If the assistant was started in the project folder, it asks you to start a new session in the clone and to ask for Captain mode again there. The reason: a CLI loads settings from the folder it starts in, and the container can change those in the project folder. Nothing enforces this step.
+4. **Follow the run:**
+   * The assistant reports when the specs are done, when the run ends and when it has a question. You can ask it at any time.
+   * If a question is open, it goes on with other work. If there is none, it waits. Your silence never counts as a yes.
+   * Every PR that it merged has a review on GitHub that begins with "A Captain wrote this review". It names the commit, the other reviewer and the gate changes.
+   * `bash <clone>/scripts/captain.sh status` shows the run, its time limit and the open agent PRs. You can run it yourself.
+5. **Stop it:** say "stop" in the same chat. The assistant ends the run, reports and is a Buddy again. The agents in the container finish the task they have, up to its PR, and get no new one from it. Those PRs then wait for you.
+   * **If the chat is lost,** nobody plans or merges any more, but the run still counts as active. Ask for Captain mode in a new chat and say that it replaces the old run. If you only want to end it, say stop there afterwards.
 
 ---
 
@@ -253,4 +328,4 @@ just update-cli agy 1.6.4        # install this version; an older one is the way
 | Location | Skills Included | Purpose |
 | :--- | :--- | :--- |
 | **Base Image (`/opt/agent-skills/`)** | `using-superpowers`, `brainstorming`, `test-driven-development`, `systematic-debugging`, `verification-before-completion`, `receiving-code-review`, `using-git-worktrees`, `finishing-a-development-branch`, `writing-skills` | Universal engineering discipline from commit-pinned `obra/superpowers` |
-| **Project Repo (`.agents/skills/`)** | `brainstorm-spec`, `plan-tasks`, `work-task`, `review-task`, `herdr-orchestrate` | Workflow glue replacing Superpowers' planning/subagent/review skills so agents natively speak `docs/`, `driangle/taskmd`, and Herdr |
+| **Project Repo (`.agents/skills/`)** | `brainstorm-spec`, `plan-tasks`, `work-task`, `review-task`, `herdr-orchestrate`, and `captain` (only for an assistant on the host in Captain mode) | Workflow glue replacing Superpowers' planning/subagent/review skills so agents natively speak `docs/`, `driangle/taskmd`, and Herdr |
