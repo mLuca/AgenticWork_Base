@@ -1,7 +1,7 @@
 ---
 id: "tpl-072"
 title: "Document Buddy and Captain in README, the explainer and task 001"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-071"]
 touches:
@@ -9,10 +9,11 @@ touches:
   - "explainer/index.html"
   - "tasks/001-configure-project-toolchain.md"
   - "tasks/README.md"
-tags: ["template-maintenance", "host-modes", "docs"]
+tags: ["template-maintenance", "host-modes", "docs", "approved"]
 verify:
   - type: bash
     run: "for f in README.md explainer/index.html tasks/001-configure-project-toolchain.md; do grep -q 'captain.allowed' \"$f\" || { echo \"$f does not name captain.allowed\"; exit 1; }; done"
+completed_at: 2026-12-31
 ---
 
 # Docs for the Host Modes
