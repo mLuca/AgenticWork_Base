@@ -1,7 +1,7 @@
 ---
 id: "tpl-072"
 title: "Document Buddy and Captain in README, the explainer and task 001"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-071"]
 touches:
