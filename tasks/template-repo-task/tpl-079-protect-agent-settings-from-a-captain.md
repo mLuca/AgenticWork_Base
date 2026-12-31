@@ -1,7 +1,7 @@
 ---
 id: "tpl-079"
 title: "Protect every rules and settings file of the agents, and list them as gate changes"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-069"]
 touches:
@@ -9,10 +9,11 @@ touches:
   - "scripts/agent-pr.sh"
   - "tests/captain.bats"
   - "tests/agent-pr-publish.bats"
-tags: ["template-maintenance", "host-modes", "agent-prs"]
+tags: ["template-maintenance", "host-modes", "agent-prs", "approved"]
 verify:
   - type: bash
     run: "bats tests/captain.bats tests/agent-pr-publish.bats"
+completed_at: 2026-12-31
 ---
 
 # Files That Steer the Agents
