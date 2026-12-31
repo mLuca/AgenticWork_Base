@@ -1,7 +1,7 @@
 ---
 id: "tpl-079"
 title: "Protect every rules and settings file of the agents, and list them as gate changes"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-069"]
 touches:
