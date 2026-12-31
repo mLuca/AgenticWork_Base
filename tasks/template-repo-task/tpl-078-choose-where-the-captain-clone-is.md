@@ -1,7 +1,7 @@
 ---
 id: "tpl-078"
 title: "captain.sh register: the human chooses where the Captain's clone is"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-069"]
 touches:
