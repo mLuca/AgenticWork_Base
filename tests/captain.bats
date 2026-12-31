@@ -2600,13 +2600,12 @@ STUB
 @test "every protected file is a gate change in captain.sh" {
     # check-pr refuses such a PR before it lists gate changes, so this runs the functions themselves.
     # shellcheck source=/dev/null
-    . <(sed -n '/^\(PROTECTED_PATHS\|GATE_PATHS\|AGENT_FILES\)="/,/"$/p
+    . <(sed -n '/^NEWLINE=/p; /^\(PROTECTED_PATHS\|GATE_PATHS\|AGENT_FILES\)="/,/"$/p
         /^\(matching_files\|require_unprotected\|find_gate_changes\)() {$/,/^}$/p' "${REPO_ROOT}/scripts/captain.sh")
     refuse() { REFUSED="$2"; }
     project_gate_paths() { :; }
     indented() { sed 's/^/  /'; }
     die() { fail "$*"; }
-    NEWLINE=$'\n'
     # The files come from the lists themselves, so a new entry is covered at once.
     CHANGED="$(while IFS= read -r entry; do printf '%s\n' "${entry}/x" "${entry^^}"; done <<<"${PROTECTED_PATHS}"
         while IFS= read -r entry; do printf '%s\n' "${entry}/x" "sub/${entry}" "sub/dir/${entry^^}/y"; done <<<"${AGENT_FILES}")"
