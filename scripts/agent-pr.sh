@@ -140,13 +140,32 @@ gate_changes() {
         || die "could not list the gate changes of ${BRANCH}."
 }
 
+# as_code <text of one line>: print it as Markdown code, in which nothing is a mention, a link or formatting. The
+# fence has to be longer than any row of backticks in the text.
+# The same function as in scripts/captain.sh; tests/agent-pr-publish.bats compares them.
+as_code() {
+    local fence='`' pad=""
+    while :; do
+        case "$1" in *"${fence}"*) fence="${fence}\`" ;; *) break ;; esac
+    done
+    # Markdown removes one space on each side again.
+    case "$1" in *'`'* | ' '* | *' ') pad=" " ;; esac
+    printf '%s%s%s%s%s\n' "${fence}" "${pad}" "$1" "${pad}" "${fence}"
+}
+
+# file_name <path>: print it as Markdown code. Only a name with a backtick needs as_code, which would also add spaces to
+# a name that starts or ends with one.
+file_name() {
+    # shellcheck disable=SC2016 # Markdown backticks
+    case "$1" in *'`'*) as_code "$1" ;; *) printf '`%s`\n' "$1" ;; esac
+}
+
 # link <repo or empty> <commit> <text> <path>: a Markdown link that outlives the branch.
 link() {
     if [ -n "$1" ]; then
         printf '[%s](https://github.com/%s/blob/%s/%s)' "$3" "$1" "$2" "${4// /%20}"
     else
-        # shellcheck disable=SC2016 # Markdown backticks
-        printf '%s (`%s`)' "$3" "$4"
+        printf '%s (%s)' "$3" "$(file_name "$4")"
     fi
 }
 
@@ -190,8 +209,7 @@ pr_body() {
     if [ -n "${gates}" ]; then
         printf 'These files decide what the checks on this PR verify, or steer the agents. Review them closely:\n\n'
         while IFS= read -r file; do
-            # shellcheck disable=SC2016 # Markdown backticks
-            printf -- '- `%s`\n' "${file}"
+            printf -- '- %s\n' "$(file_name "${file}")"
         done <<<"${gates}"
     else
         printf 'none\n'
