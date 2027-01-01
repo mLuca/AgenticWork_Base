@@ -41,9 +41,9 @@ The agents' token can't push a change to a workflow file. So `just publish` exit
 
 Before the approval, by the Worker and the Reviewer:
 
-* [ ] For 1 to 5 parts, each test file is in exactly one part, including with files tagged `slow`. A test checks this on `tests/` itself.
-* [ ] Tests cover an invalid `TEST_SHARD` (`0/3`, `4/3`, `1/0`, `x`, empty) and a part without files.
-* [ ] A test reads `template-ci.yml` and fails if the matrix and `<n>` don't match, if the required job lacks `always()`, one of the jobs it has to wait for, or the comparison with `success`, or if the test job has an `if:` or `continue-on-error`.
+* [x] For 1 to 5 parts, each test file is in exactly one part, including with files tagged `slow`. A test checks this on `tests/` itself.
+* [x] Tests cover an invalid `TEST_SHARD` (`0/3`, `4/3`, `1/0`, `x`, empty) and a part without files.
+* [x] A test reads `template-ci.yml` and fails if the matrix and `<n>` don't match, if the required job lacks `always()`, one of the jobs it has to wait for, or the comparison with `success`, or if the test job has an `if:` or `continue-on-error`.
 
 After the push and before the merge, by the human or an assistant on the host. These don't block the Reviewer's approval:
 
