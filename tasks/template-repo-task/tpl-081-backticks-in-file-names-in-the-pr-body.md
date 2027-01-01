@@ -31,7 +31,7 @@ In scope:
 
 Out of scope:
 * The list of commits and the review rounds in the PR body: free text, not file names.
-* `scripts/captain.sh` and `tests/captain.bats` (`tpl-080` edits them, perhaps at the same time).
+* `scripts/captain.sh` and `tests/captain.bats`.
 
 ## Acceptance Criteria
 
