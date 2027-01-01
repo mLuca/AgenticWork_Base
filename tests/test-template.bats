@@ -159,19 +159,19 @@ BATS
     [ "$(paste -sd' ' trace)" = "tagged large small" ] || fail "$(cat trace)"
 }
 
-@test "by default as many files as there are cores, at most 8; TEST_JOBS changes it" {
+@test "by default as many files as there are cores, at most 12; TEST_JOBS changes it" {
     passing_file a
     printf '#!/usr/bin/env bash\necho "${CORES}"\n' > bin/nproc
     chmod +x bin/nproc
     export PATH="${PWD}/bin:${PATH}"
     CORES=2 run runner
-    assert_output_contains "2 at a time"
-    CORES=8 run runner
-    assert_output_contains "8 at a time"
+    assert_output_contains " 2 at a time"
+    CORES=12 run runner
+    assert_output_contains " 12 at a time"
     CORES=64 run runner
-    assert_output_contains "8 at a time"
-    CORES=2 TEST_JOBS=12 run runner
-    assert_output_contains "12 at a time"
+    assert_output_contains " 12 at a time"
+    CORES=2 TEST_JOBS=16 run runner
+    assert_output_contains " 16 at a time"
     for jobs in 0 -1 two 1.5 08; do
         TEST_JOBS="${jobs}" run runner
         [ "${status}" -eq 1 ] || fail "TEST_JOBS=${jobs}: exit ${status}" "${output}"
