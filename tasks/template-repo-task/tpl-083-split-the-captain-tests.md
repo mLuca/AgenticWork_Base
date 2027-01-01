@@ -1,17 +1,18 @@
 ---
 id: "tpl-083"
 title: "Split tests/captain.bats, so that the template tests take less than 2 minutes again"
-status: pending
+status: completed
 priority: high
 dependencies: ["tpl-077", "tpl-080"]
 touches:
   - "tests/"
   - "scripts/template/test-template.sh"
   - "template.just"
-tags: ["template-maintenance", "workflow", "tests"]
+tags: ["template-maintenance", "workflow", "tests", "approved"]
 verify:
   - type: bash
     run: "bats tests/test-template.bats"
+completed_at: 2027-01-01
 ---
 
 # Split the Captain Tests
@@ -47,12 +48,12 @@ Out of scope:
 
 ## Acceptance Criteria
 
-* [ ] The sorted list of test names from `captain*.bats` is the same as that of `captain.bats` before. The worklog says how this was compared.
-* [ ] The bodies of the moved tests are unchanged, apart from what the move itself needs. The worklog names each such change.
-* [ ] In the dev container, with nothing else running, `just test-template` takes less than 120 s with the default number of files at a time. The worklog has the time before and after, and the longest files.
-* [ ] Three runs in a row pass, and one more while a second gate runs in another clone.
-* [ ] The test in `tests/test-template.bats` for the default number of files at a time covers the new limit.
-* [ ] `scripts/captain.sh` and `scripts/agent-pr.sh` are unchanged.
+* [x] The sorted list of test names from `captain*.bats` is the same as that of `captain.bats` before. The worklog says how this was compared.
+* [x] The bodies of the moved tests are unchanged, apart from what the move itself needs. The worklog names each such change.
+* [x] In the dev container, with nothing else running, `just test-template` takes less than 120 s with the default number of files at a time. The worklog has the time before and after, and the longest files.
+* [x] Three runs in a row pass, and one more while a second gate runs in another clone.
+* [x] The test in `tests/test-template.bats` for the default number of files at a time covers the new limit.
+* [x] `scripts/captain.sh` and `scripts/agent-pr.sh` are unchanged.
 
 ## Verification
 

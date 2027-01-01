@@ -4,7 +4,7 @@
 #
 #   bash scripts/template/test-template.sh <folder>      (also `just test-template`, for tests/)
 #
-#   TEST_JOBS   files at a time; by default as many as there are cores, at most 8
+#   TEST_JOBS   files at a time; by default as many as there are cores, at most 12
 #
 # Every file is a bats run of its own, so files must not share anything outside their temporary folders.
 # (`bats --jobs` needs GNU parallel, which the image doesn't have.) Every file runs, whatever happens to
@@ -21,7 +21,7 @@ command -v bats >/dev/null 2>&1 || die "bats not found in PATH (run inside devco
 JOBS="${TEST_JOBS:-}"
 if [ -z "${JOBS}" ]; then
     JOBS="$(nproc)"
-    [ "${JOBS}" -le 8 ] || JOBS=8
+    [ "${JOBS}" -le 12 ] || JOBS=12
 fi
 [[ "${JOBS}" =~ ^[1-9][0-9]*$ ]] || die "TEST_JOBS must be a whole number from 1, not '${JOBS}'."
 
