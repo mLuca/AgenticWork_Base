@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # scripts/template/test-template.sh (`just test-template`, tpl-077): runs several bats files at a time and
 # stays as strict as one bats run. Here it runs small suites that each test writes itself.
-# Also the limit for the number of tests in each file of tests/ (tpl-085).
+# Also the limit for the number of tests in each file of tests/ (tpl-085), and the jobs of template-ci.yml,
+# which run the suite in parts (tpl-084).
 
 bats_require_minimum_version 1.5.0
 
@@ -9,7 +10,7 @@ setup() {
     load test_helper
     cd "${BATS_TEST_TMPDIR}" || return 1
     mkdir suite bin
-    unset TEST_JOBS TEST_ALONE_SECONDS
+    unset TEST_JOBS TEST_ALONE_SECONDS TEST_SHARD   # CI sets TEST_SHARD for this file as well
     RUNNER="${REPO_ROOT}/scripts/template/test-template.sh"
 }
 
@@ -62,6 +63,74 @@ check_file_sizes() {
 
 # file_with <number of tests> <name>
 file_with() { local i; for ((i = 1; i <= $1; i++)); do echo "TEST \"$i\" { true; }"; done | suite_file "$2"; }
+
+# stub_bats: a bats that runs nothing and reports one passed test.
+stub_bats() {
+    printf '#!/usr/bin/env bash\nprintf "1..1\\nok 1 x\\n"\n' > bin/bats
+    chmod +x bin/bats
+    PATH="${PWD}/bin:${PATH}"
+}
+
+# files_run: the files that ran according to the runner's output on stdin, sorted.
+files_run() { sed -nE 's/^ +(ok|FAILED) +([^ ]+) \(.*/\2/p' | LC_ALL=C sort; }
+
+WORKFLOW="${BATS_TEST_DIRNAME}/../.github/workflows/template-ci.yml"
+REQUIRED_CHECK="Base Image Pin & Version Checks"   # the name in .github/rulesets/template-main.json
+
+# job_ids <workflow> and job_block <workflow> <job>, without comment lines. They rely on the file's
+# indentation: two spaces for a job, four for its keys.
+job_ids() { sed -nE '/^jobs:/,$ s/^  ([A-Za-z0-9_-]+):.*/\1/p' "$1"; }
+job_block() {
+    awk -v job="  $2:" '/^ *#/ { next } /^jobs:/ { jobs = 1; next } !jobs { next }
+        /^  [^ ]/ { inside = ($0 == job) } inside' "$1"
+}
+
+# check_workflow <workflow>: name everything that could let the required check pass although not all tests
+# and checks have passed.
+check_workflow() {
+    local workflow="$1" id block required="" tests="" script results result parts count rc=0
+    problem() { echo "$*"; rc=1; }
+    for id in $(job_ids "${workflow}"); do
+        block="$(job_block "${workflow}" "${id}")"
+        if grep -Fxq "    name: ${REQUIRED_CHECK}" <<<"${block}"; then required="${id}"; fi
+        if grep -qE '^ +(- )?run: just test-template$' <<<"${block}"; then tests+="${tests:+ }${id}"; fi
+    done
+    [ -n "${required}" ] || { echo "no job is named '${REQUIRED_CHECK}'"; return 1; }
+    { [ -n "${tests}" ] && [[ "${tests}" != *" "* ]]; } || { echo "not exactly one job runs the tests: '${tests}'"; return 1; }
+    if grep -vE '^ *#' "${workflow}" | grep -q 'continue-on-error'; then problem "continue-on-error hides a failure"; fi
+
+    block="$(job_block "${workflow}" "${tests}")"
+    if grep -qE '^ +(- )?if:' <<<"${block}"; then problem "the test job has an if:"; fi
+    grep -qE '^      fail-fast: false$' <<<"${block}" || problem "the test job lacks fail-fast: false"
+    parts="$(sed -nE 's/^        part: \[(.*)\]$/\1/p' <<<"${block}" | tr -d ' ')"
+    count="$(sed -nE 's|^ +TEST_SHARD: \$\{\{ matrix\.part \}\}/([0-9]+)$|\1|p' <<<"${block}")"
+    { [ -n "${count}" ] && [ "${parts}" = "$(seq -s, "${count}")" ]; } \
+        || problem "the matrix has the parts '${parts}', but TEST_SHARD counts '${count}'"
+
+    block="$(job_block "${workflow}" "${required}")"
+    grep -qE '^    if: always\(\)$' <<<"${block}" || problem "the required job lacks if: always()"
+    results=()
+    for id in $(job_ids "${workflow}"); do
+        [ "${id}" != "${required}" ] || continue
+        sed -nE 's/^    needs: \[(.*)\]$/\1/p' <<<"${block}" | tr -d ' ' | tr ',' '\n' | grep -Fxq -- "${id}" \
+            || problem "the required job does not need ${id}"
+        result="$(sed -nE "s/^ +([A-Z_]+): \\$\\{\\{ needs\\.${id}\\.result \\}\\}\$/\\1/p" <<<"${block}")"
+        [ -n "${result}" ] || { problem "the required job does not read the result of ${id}"; continue; }
+        results+=("${result}")
+    done
+    # The script of the required job, run as GitHub does, with every result that a job can have.
+    script="$(sed -n '/^        run: |$/,$ s/^          //p' <<<"${block}")"
+    [ -n "${script}" ] || { problem "the required job has no script"; return "${rc}"; }
+    env "${results[@]/%/=success}" bash -eo pipefail -c "${script}" > /dev/null \
+        || problem "the required job fails although all others passed"
+    for id in "${results[@]}"; do
+        for result in failure cancelled skipped ""; do
+            ! env "${results[@]/%/=success}" "${id}=${result}" bash -eo pipefail -c "${script}" > /dev/null \
+                || problem "the required job passes with ${id}='${result}'"
+        done
+    done
+    return "${rc}"
+}
 
 @test "passing files pass, and the end shows how many tests ran" {
     passing_file a
@@ -365,4 +434,106 @@ alone_at_the_end() {
     run just --justfile "${REPO_ROOT}/justfile" --working-directory "${REPO_ROOT}" --show test-template
     [ "${status}" -eq 0 ] || fail "${output}"
     assert_output_contains "scripts/template/test-template.sh tests"
+}
+
+@test "1 to 5 parts of tests/ have every file exactly once, and no part is empty" {
+    stub_bats
+    local all parts part
+    all="$(cd "${REPO_ROOT}" && printf '%s\n' tests/*.bats | LC_ALL=C sort)"
+    grep -qE '^# bats file_tags=slow$' "${REPO_ROOT}"/tests/*.bats || fail "no file in tests/ is tagged slow any more"
+    cd "${REPO_ROOT}"
+    for parts in 1 2 3 4 5; do
+        : > "${BATS_TEST_TMPDIR}/ran"
+        for ((part = 1; part <= parts; part++)); do
+            TEST_SHARD="${part}/${parts}" run bash "${RUNNER}" tests
+            [ "${status}" -eq 0 ] || fail "${part}/${parts}: exit ${status}" "${output}"
+            files_run <<<"${output}" > "${BATS_TEST_TMPDIR}/part"
+            [ -s "${BATS_TEST_TMPDIR}/part" ] || fail "${part}/${parts} is empty" "${output}"
+            cat "${BATS_TEST_TMPDIR}/part" >> "${BATS_TEST_TMPDIR}/ran"
+        done
+        [ "$(LC_ALL=C sort "${BATS_TEST_TMPDIR}/ran")" = "${all}" ] \
+            || fail "${parts} parts:" "$(LC_ALL=C sort "${BATS_TEST_TMPDIR}/ran" | diff - <(echo "${all}"))"
+    done
+}
+
+@test "the parts share the slow files and the large ones" {
+    stub_bats
+    local name part
+    for name in slow1 slow2 slow3; do printf '# bats file_tags=slow\n' | suite_file "${name}"; done
+    for name in large1 large2 large3; do printf '# %0200d\n' 0 | suite_file "${name}"; done
+    for name in small1 small2 small3; do printf '#\n' | suite_file "${name}"; done
+    for part in 1 2 3; do
+        TEST_SHARD="${part}/3" run runner
+        [ "${status}" -eq 0 ] || fail "${output}"
+        [ "$(files_run <<<"${output}" | sed 's/[0-9]\.bats$//' | paste -sd' ')" = "suite/large suite/slow suite/small" ] \
+            || fail "part ${part}:" "${output}"
+    done
+}
+
+@test "the output names the part, and without TEST_SHARD there is none" {
+    passing_file a
+    passing_file b
+    passing_file c
+    TEST_SHARD=2/2 run runner
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [[ "${lines[0]}" == *"part 2/2"*"1 of 3 bats files"* ]] || fail "${output}"
+    [[ "${lines[-1]}" == *"part 2/2"*"2 tests in 1 files"*"0 failed"* ]] || fail "${output}"
+    run runner
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [[ "${lines[-1]}" == *"6 tests in 3 files"* ]] || fail "${output}"
+    assert_output_lacks "part"
+}
+
+@test "an invalid or empty TEST_SHARD is an error, and no test runs" {
+    passing_file a
+    local shard
+    for shard in 0/3 4/3 1/0 x "" 1 1/ /3 1/2/3 -1/3 01/3 1/03 1.5/3 "1 /3"; do
+        TEST_SHARD="${shard}" run runner
+        [ "${status}" -eq 1 ] || fail "'${shard}': exit ${status}" "${output}"
+        assert_output_contains "TEST_SHARD must be"
+        assert_output_lacks "a.bats"
+    done
+}
+
+@test "a part without files is an error" {
+    passing_file a
+    passing_file b
+    TEST_SHARD=3/3 run runner
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "part 3/3 has no files"
+    assert_output_lacks "at a time"
+}
+
+@test "template-ci.yml: the required check passes only if all tests and checks have passed" {
+    run check_workflow "${WORKFLOW}"
+    [ "${status}" -eq 0 ] || fail "${output}"
+}
+
+@test "check_workflow finds every way to weaken the required check" {
+    # broken <message> <sed expression>...: the workflow with this change is refused with the message.
+    broken() {
+        local message="$1"
+        shift
+        sed -E "$@" "${WORKFLOW}" > broken.yml
+        ! cmp -s "${WORKFLOW}" broken.yml || fail "nothing changed: $*"
+        run check_workflow broken.yml
+        [ "${status}" -eq 1 ] || fail "accepted: $*" "${output}"
+        assert_output_contains "${message}"
+    }
+    broken "the matrix has the parts '1,2'" 's/part: \[1, 2, 3\]/part: [1, 2]/'
+    broken "TEST_SHARD counts '4'" 's|(matrix\.part \}\})/3|\1/4|'
+    broken "TEST_SHARD counts ''" '/TEST_SHARD:/d'
+    broken "lacks fail-fast: false" '/fail-fast:/d'
+    broken "the test job has an if:" "s/^  tests:/&\n    if: github.event_name == 'push'/"
+    broken "the test job has an if:" "s/^( +)run: just test-template/\1if: false\n&/"
+    broken "continue-on-error" 's/^  tests:/&\n    continue-on-error: true/'
+    broken "continue-on-error" 's/^  quick-checks:/&\n    continue-on-error: true/'
+    broken "lacks if: always()" '/^    if: always\(\)/d'
+    broken "lacks if: always()" 's/^    if: always\(\)/    if: success()/'
+    broken "does not need tests" 's/needs: \[tests, /needs: [/'
+    broken "does not need quick-checks" 's/(needs: .*), quick-checks\]/\1]/'
+    broken "does not need more" 's/^  quick-checks:/  more:\n    runs-on: ubuntu-latest\n&/'
+    broken "does not read the result of tests" '/needs\.tests\.result/d'
+    broken "passes with TESTS='skipped'" 's/= success \]/!= failure ]/'
+    broken "no job is named" "s/name: ${REQUIRED_CHECK}/name: Other/"
 }
