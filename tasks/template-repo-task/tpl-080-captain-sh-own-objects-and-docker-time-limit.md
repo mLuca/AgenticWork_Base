@@ -1,16 +1,17 @@
 ---
 id: "tpl-080"
 title: "captain.sh: refuse a clone with borrowed or hard-linked objects, and limit the time of the container lookup"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-078"]
 touches:
   - "scripts/captain.sh"
   - "tests/captain.bats"
-tags: ["template-maintenance", "host-modes"]
+tags: ["template-maintenance", "host-modes", "approved"]
 verify:
   - type: bash
     run: "bats tests/captain.bats"
+completed_at: 2027-01-01
 ---
 
 # The Clone's Own Objects, and a Docker That Doesn't Answer
