@@ -1,6 +1,6 @@
 # Spec 0004: Host Assistant Modes (Buddy and Captain)
 
-* **Status:** Approved (2026-12-29, after two reviews by a second agent); being implemented. Amended 2026-12-30: the human chooses where the Captain's clone is (§4.2, §4.6, decision M9). Amended 2026-12-31: every file that a CLI loads as rules or settings, and the container's setup, are protected as well (§4.5)
+* **Status:** Approved (2026-12-29, after two reviews by a second agent); being implemented. Amended 2026-12-30: the human chooses where the Captain's clone is (§4.2, §4.6, decision M9). Amended 2026-12-31: every file that a CLI loads as rules or settings, and the container's setup, are protected as well (§4.5). Amended 2027-01-01: the clone needs objects of its own (§4.6), and three cases are added to §5
 * **Date:** 2026-12-29
 * **Related ADRs:** `docs/adr/0015-host-assistant-modes.md` (Accepted; amends ADR-0006, ADR-0012 Decision 8, ADR-0013 Decision 2 and ADR-0014 Decisions 4 and 5), ADR-0005, ADR-0008, spec 0002 (Phase 2 is a precondition), spec 0003
 
@@ -131,6 +131,8 @@ Every merge names `<sha>` as the expected head, so a push in between makes it fa
 **Not from the shared checkout.** The Captain has its own clone, made from GitHub into a folder that the human chooses and that no container mounts:
 * **One fixed folder keeps the state:** `~/.agenticwork/<owner>/<repo>/`, with the names in lower case, because GitHub ignores case and two spellings must not lead to two records. It holds the record of the run, the workspace path and `captain-clone`, one line with the full path of the clone. It stays there wherever the clone is, so there is one record per project, and every conversation finds the clone.
 * **`captain.sh register --workspace <path>`,** called from a new clone, notes that clone's place. It refuses while a run is active, and if the clone isn't one of its own of GitHub's `main` without local changes. Neither the clone nor the state folder may be the project's folder, or a folder inside or around it. The same goes for every folder that a container on this host mounts, whether it is a dev container or not, running or stopped. The clone may be in a subfolder of the state folder, like the suggested one, but not the state folder itself or around it. If any of this can't be checked, for example because Docker isn't running, `register` refuses as well.
+* **The clone has its own Git objects.** `register` and `start` refuse a clone that borrows objects from another repository (`.git/objects/info/alternates`, from `git clone --shared` or `--reference`), or whose object files are links or have a second hard link (`git clone` from a local folder). A container could change those files from the other place. A fresh clone from GitHub has neither.
+* **Only the selected Docker is asked,** the one that the `docker` command uses at that moment. Containers of a second Docker on the host aren't seen, so the human keeps those away from the clone and the state folder.
 * **Moving the clone** is the same command from a clone in the new place. The old one stays on the disk and no longer runs. The assistant deletes it only when the human agrees, because its worktrees can hold work that was never pushed.
 * `captain.sh` refuses to run from any other place than the noted one, and if the clone has local changes. `start` checks the place once more, because a container can have been created since; one that is created during a run is noticed only at the next start. `start` and `merge` first fast-forward it to GitHub's `main`; if that changes the script itself, they stop and ask to be run again. So a change to the script takes effect only after a merge, and that merge is the human's.
 * The record of the run is a plain `key=value` file in the state folder, out of the container's reach.
@@ -210,6 +212,7 @@ It needs bash 3.2, `git`, `gh` and `docker` on the host, like the other host scr
 | The human asks for Captain mode and no place for the clone is noted | The assistant asks where, with the suggestion of §4.2, and starts nothing before the answer |
 | The noted clone was moved or deleted by hand, or the note is damaged | Nothing runs. The assistant says so and asks where the clone should be |
 | The human chooses a folder inside the project, or one that a container mounts | `register` refuses and names the reason; the assistant asks for another place |
+| The clone borrows objects from another repository, or shares them through hard links | `register` and `start` refuse, whichever repository that is; the assistant makes a fresh clone from GitHub |
 | The human wants to move the clone during a run | `register` refuses. It is possible after `stop` |
 | An agent changes `scripts/captain.sh` in the shared checkout | No effect: the Captain runs the clone of GitHub's `main` |
 | A PR changes the script or `captain.allowed` | Protected file: the human merges it |
@@ -222,6 +225,8 @@ It needs bash 3.2, `git`, `gh` and `docker` on the host, like the other host scr
 | `main` is red and the fix is ready | `merge --repairs-main`; every other condition still applies |
 | The time limit runs out while the Captain is paused | The run has ended; the answer alone doesn't resume it, the human has to extend it |
 | The dev container isn't running, or there are two | `exec` and `herdr` exit 1 with what they found |
+| Docker doesn't answer when `exec` or `herdr` looks for the container | They exit 1 after a time limit. The command in the container has none |
+| `pr.ready_on_green` is `false` | A green PR by the agents stays a draft, and `merge` refuses it until the human marks it ready. The Captain reports it and goes on with other tasks |
 | A CLI's own permission prompt or safety check stops the script | The human decides there. The assistant doesn't look for another way |
 | A Dependabot or fork PR | Never merged by the Captain directly; a task can take over a Dependabot PR, as today |
 
