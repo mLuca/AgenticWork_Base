@@ -1,7 +1,7 @@
 ---
 id: "tpl-083"
 title: "Split tests/captain.bats, so that the template tests take less than 2 minutes again"
-status: pending
+status: in-progress
 priority: high
 dependencies: ["tpl-077", "tpl-080"]
 touches:
