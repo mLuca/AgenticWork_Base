@@ -224,7 +224,7 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
    gh api -X PUT repos/<owner>/<repo>/pulls/<number>/merge -f sha=<head commit> -f merge_method=merge
    ```
 
-   Agents never run this command, not even on the host with your login. A host Captain uses the bypass only through `captain.sh merge`, and only for a PR from your own account. The command's success is not proven yet: through the API we have only seen GitHub refuse the merge while a check was still running. The bypass that worked was done on the page.
+   Agents never run this command, not even on the host with your login. A host Captain uses the bypass only through `captain.sh merge`, and only for a PR from your own account. This exact command hasn't been seen to succeed yet: with it we have only seen GitHub refuse the merge while a check was still running. What has worked is the page, and `captain.sh merge`, which uses `gh pr merge --admin` (2027-01-01).
 
    Afterwards there is nothing to do on the host. `just cleanup-merged` removes the worktree, the branches and the Reviewer clone's leftovers, and `just pick` starts from a freshly synced `main`. Run `cleanup-merged` only inside the container, because worktrees are registered with container paths. The Captain then promotes `FOLLOW-UP:` worklog entries into new tasks on a `plan/<slug>` branch.
 
@@ -247,7 +247,7 @@ You can also work with an assistant **on the host**, outside the container: Clau
 
 **Two meanings of "Captain":** "Captain" alone is the dispatcher, the role that creates tasks and assigns them. You, a pane in the container or a host Captain can have it, and it includes no right to merge. An assistant in Captain mode is called a "host Captain".
 
-> **State on 2026-12-31:** Captain mode is off in this repository, and nobody has used it for real yet. The automated tests of `scripts/captain.sh` run on Linux, with a simulated GitHub and Docker.
+> **State on 2027-01-01:** Captain mode is allowed in this repository, and there has been one supervised run: Claude Code on Windows with Git Bash, for three small tasks. The Captain merged two of them and its own two plans. The third changed a protected file, so the human merged it. Other CLIs as Captain and macOS haven't been tried. The automated tests of `scripts/captain.sh` run on Linux, with a simulated GitHub and Docker.
 
 ### Four Facts Before You Allow It
 
@@ -282,7 +282,7 @@ You can also work with an assistant **on the host**, outside the container: Clau
    * `git`, `docker` and `gh` are installed, and Docker is running. `just` and `jq` aren't needed.
    * `gh` is logged in with the account that has admin rights on the repository (`gh auth status` shows the account).
    * The project's dev container is running, with the agents in it (`just herdr-start`).
-   * There is a `bash`. **On Windows that is Git Bash.** In PowerShell, the word `bash` can start the bash of WSL instead. WSL has another home folder and writes paths differently (`/mnt/c/…`, not `/c/…`), so the noted place of the clone doesn't fit there. To check it, run `bash -c "uname -s"` in PowerShell, and ask the assistant to run it too: a name that begins with `MINGW` or `MSYS` is Git Bash, `Linux` is WSL. `Linux` is right only if the assistant itself was started inside WSL. Otherwise tell the assistant to use Git Bash by its full path, usually `C:\Program Files\Git\bin\bash.exe`. **We haven't tested this case.**
+   * There is a `bash`. **On Windows that is Git Bash.** In PowerShell, the word `bash` can start the bash of WSL instead. WSL has another home folder and writes paths differently (`/mnt/c/…`, not `/c/…`), so the noted place of the clone doesn't fit there. To check it, run `bash -c "uname -s"` in PowerShell, and ask the assistant to run it too: a name that begins with `MINGW` or `MSYS` is Git Bash, `Linux` is WSL. `Linux` is right only if the assistant itself was started inside WSL. Otherwise tell the assistant to use Git Bash by its full path, usually `C:\Program Files\Git\bin\bash.exe`. On our PC, `bash` in PowerShell did start WSL. **We haven't tested a run by an assistant that works through PowerShell.**
    * **macOS hasn't been tested either.** The script is written for the old bash 3.2 that macOS has.
 
 ### Start, Follow and Stop a Run

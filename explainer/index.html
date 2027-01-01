@@ -476,7 +476,7 @@ footer{margin:60px 0 0;padding:20px 0;border-top:1px solid var(--border);color:v
         <li><code>0012</code> Agents publish draft PRs, you merge — <i>merge rule amended by 0013, 0014, 0015</i></li>
         <li><code>0013</code> Agent-agnostic guards — <i>partly implemented; amended by 0014, 0015</i></li>
         <li><code>0014</code> Project configuration — <i>partly implemented; amended by 0015</i></li>
-        <li><code>0015</code> Host assistant modes — <i>accepted; Captain mode not used for real yet</i></li>
+        <li><code>0015</code> Host assistant modes — <i>implemented</i></li>
       </ul></div>
   </div>
 </section>
@@ -607,7 +607,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
   <h4 class="reveal" id="admin-bypass" style="margin-top:26px">Merging through the admin bypass by hand: only you, never an agent</h4>
   <p class="reveal">Wait until every required check is green. On the PR page, open <b>Merge Status</b> at the top right, tick the checkbox with the red text about bypassing the rules in the sidebar, and merge. That is where it was on 2026-12-30; GitHub may change the page. If you can’t find it, this command is meant to do the same, on the host with your own <code>gh</code> login. It merges at once, without asking:</p>
 <pre class="code">gh api -X PUT repos/&lt;owner&gt;/&lt;repo&gt;/pulls/&lt;number&gt;/merge -f sha=&lt;head commit&gt; -f merge_method=merge</pre>
-  <p class="reveal">Agents never run this command, not even on the host with your login. A host Captain uses the bypass only through <code>captain.sh merge</code>, and only for a PR from your own account. The command’s success is not proven yet: through the API we have only seen GitHub refuse the merge while a check was still running. The bypass that worked was done on the page.</p>
+  <p class="reveal">Agents never run this command, not even on the host with your login. A host Captain uses the bypass only through <code>captain.sh merge</code>, and only for a PR from your own account. This exact command hasn’t been seen to succeed yet: with it we have only seen GitHub refuse the merge while a check was still running. What has worked is the page, and <code>captain.sh merge</code>, which uses <code>gh pr merge --admin</code> (2027-01-01).</p>
 </section>
 
 <section id="host-modes" class="sub-sec">
@@ -622,7 +622,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
       <tr><td><b>Approves and merges PRs</b></td><td>Never. It gives you a recommendation</td><td>Yes, through <code>scripts/captain.sh merge</code></td></tr>
       <tr><td><b>You</b></td><td>Approve specs and task lists, and merge every PR</td><td>Approve specs and ADRs, answer questions, and merge the PRs that still wait for you (fact 4)</td></tr>
     </tbody></table></div>
-  <p class="reveal"><b>How to choose:</b> stay with the Buddy if you want to see every change before it reaches <code>main</code>. Captain mode is for approved specs that already answer most questions, if you accept the four facts below. <b>State on 2026-12-31:</b> it is off in this repository, and nobody has used it for real yet.</p>
+  <p class="reveal"><b>How to choose:</b> stay with the Buddy if you want to see every change before it reaches <code>main</code>. Captain mode is for approved specs that already answer most questions, if you accept the four facts below. <b>State on 2027-01-01:</b> it is allowed in this repository, and there has been one supervised run, with Claude Code on Windows, for three small tasks. Other CLIs as Captain and macOS haven’t been tried.</p>
 
   <h4 class="reveal" id="captain-facts" style="margin-top:26px">Four facts before you allow it</h4>
   <div class="grid g2">
@@ -643,7 +643,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
 
   <h4 class="reveal" style="margin-top:26px">Allow it, start it, stop it</h4>
   <div class="grid g3">
-    <div class="card tone t-human reveal"><h4>Allow it, once per project</h4><p>Use the merge gate <code>approval</code>. Then merge a PR that sets <code>captain.allowed</code> to <code>true</code> in <code>.agenticwork.json</code>. The host needs <code>git</code>, <code>docker</code> (running), <code>gh</code> with your admin account, and a <code>bash</code>: on Windows that is Git Bash.</p><p class="muted" style="margin:0">In PowerShell, the word <code>bash</code> can start the bash of WSL, where the noted path of the clone doesn’t fit. <code>bash -c "uname -s"</code> prints a name with <code>MINGW</code> or <code>MSYS</code> in Git Bash, and <code>Linux</code> in WSL. We haven’t tested this case, and haven’t tested macOS.</p></div>
+    <div class="card tone t-human reveal"><h4>Allow it, once per project</h4><p>Use the merge gate <code>approval</code>. Then merge a PR that sets <code>captain.allowed</code> to <code>true</code> in <code>.agenticwork.json</code>. The host needs <code>git</code>, <code>docker</code> (running), <code>gh</code> with your admin account, and a <code>bash</code>: on Windows that is Git Bash.</p><p class="muted" style="margin:0">In PowerShell, the word <code>bash</code> can start the bash of WSL, where the noted path of the clone doesn’t fit. <code>bash -c "uname -s"</code> prints a name with <code>MINGW</code> or <code>MSYS</code> in Git Bash, and <code>Linux</code> in WSL. On our PC it was WSL. We haven’t tested a run by an assistant that works through PowerShell, and haven’t tested macOS.</p></div>
     <div class="card tone t-host reveal"><h4>Start it, in the chat</h4><p>Say for example “Be the Captain for spec 0007. Stop after 8 hours.” The time limit is optional. The first time, the assistant asks where its own clone of <code>main</code> goes, and waits for your answer. No container may mount that folder. The script asks only the Docker that is selected at that moment: if you use a second or a remote one, check yourself that no container it can’t see mounts that folder or <code>~/.agenticwork/&lt;owner&gt;/&lt;repo&gt;</code>. Later runs use the noted place again. To change it, name another folder while no run is active.</p></div>
     <div class="card tone t-safe reveal"><h4>Follow it and stop it</h4><p>The assistant reports when it is done or has a question. Every PR it merged has a review that begins with “A Captain wrote this review”. <code>captain.sh status</code> shows the run. To end it, say “stop” in the same chat: the assistant ends the run, reports and is a Buddy again. The agents in the container finish the task they have.</p></div>
   </div>

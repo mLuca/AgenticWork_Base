@@ -1,6 +1,6 @@
 # ADR-0015: Host Assistant Modes: Buddy by Default, Captain Only When the Human Asks
 
-* **Status:** Accepted (2026-12-29, with `docs/specs/0004-host-assistant-modes.md`); not implemented yet, so until then every host assistant is a Buddy and never merges
+* **Status:** Accepted (2026-12-29, with `docs/specs/0004-host-assistant-modes.md`); implemented (2027-01-01, live run `tpl-073`)
 * **Date:** 2026-12-29
 * **Related Spec:** `docs/specs/0004-host-assistant-modes.md` (exists only in the template repository; `just init-project` removes it in derived projects)
 * **Amends:** ADR-0006 (who approves the task list), ADR-0012 Decision 8 and ADR-0013 Decision 2 (who approves and merges), ADR-0014 Decisions 4 and 5 (a new policy key; "a host assistant never merges")

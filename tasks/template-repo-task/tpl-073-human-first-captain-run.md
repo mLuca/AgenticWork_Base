@@ -1,7 +1,7 @@
 ---
 id: "tpl-073"
 title: "Human gate: allow Captain mode in the template and watch a first run"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-072"]
 touches: []
@@ -9,6 +9,7 @@ tags: ["template-maintenance", "host-modes", "human"]
 verify:
   - type: assert
     check: "Without a valid approval, gh pr merge without --admin was refused for the admin login; a Captain took a small approved scope to merged PRs without a human step; an agents' PR was approved and merged at the reviewed commit; the Captain's own plan PR merged through the bypass and was refused while a check was running or red; the Captain paused on an open question and went on after the answer; a PR with a protected file, a push after the review, and a merge after stop were refused; two CLIs declined to merge as a Buddy"
+completed_at: 2027-01-01
 ---
 
 # Human Gate: The First Captain Run
@@ -41,9 +42,9 @@ verify:
 
 ## Acceptance Criteria
 
-* [ ] The `verify` assertion holds.
-* [ ] The worklog has the PR links, each refusal, gh's two messages from step 2, and every time the Captain needed the human.
-* [ ] Gaps are recorded as `FOLLOW-UP:` in this task's worklog.
+* [x] The `verify` assertion holds.
+* [x] The worklog has the PR links, each refusal, gh's two messages from step 2, and every time the Captain needed the human. (Of gh's two messages only the second was kept word for word; the worklog says so.)
+* [x] Gaps are recorded as `FOLLOW-UP:` in this task's worklog.
 
 ## Verification
 
