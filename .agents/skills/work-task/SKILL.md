@@ -58,6 +58,10 @@ git add tasks/ && git commit -m "chore(tasks): claim task <id>"
 
 ### 3. Implement with Craft Discipline
 * Follow Superpowers **`test-driven-development`**: write a failing test first, verify it fails for the right reason, write minimal code to pass, then refactor.
+* **Set new tests up so that they don't slow the suite down:**
+  * One test file per topic, with the shared setup in a helper. If a file grows too big, split it by topic; never merge tests to stay below a limit.
+  * Expensive setup (repositories, clones, servers) only for the tests that need it, or made once and copied for each test.
+  * No real waiting where the code's time limit can be shortened for the test, for example with a parameter or an environment variable.
 * If tests fail unexpectedly or behavior is unclear, invoke Superpowers **`systematic-debugging`** rather than guessing.
 * Keep diffs tightly scoped to the task's Acceptance Criteria and `touches:` list.
 * Out-of-scope discoveries: `taskmd worklog <id> --add "FOLLOW-UP: <description>"`. The Captain promotes them into tasks on a `plan/<slug>` branch.

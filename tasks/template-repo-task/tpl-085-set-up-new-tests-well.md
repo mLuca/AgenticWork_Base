@@ -1,7 +1,7 @@
 ---
 id: "tpl-085"
 title: "Set up new tests well from the start, and stop a test file before it grows too big"
-status: pending
+status: completed
 priority: medium
 dependencies: ["tpl-083"]
 touches:
@@ -10,7 +10,8 @@ touches:
   - ".agents/skills/review-task/SKILL.md"
   - "scripts/template/test-template.sh"
   - "tests/test-template.bats"
-tags: ["template-maintenance", "workflow", "tests"]
+tags: ["template-maintenance", "workflow", "tests", "approved"]
+completed_at: 2027-01-01
 ---
 
 # New Tests That Don't Slow the Suite Down
