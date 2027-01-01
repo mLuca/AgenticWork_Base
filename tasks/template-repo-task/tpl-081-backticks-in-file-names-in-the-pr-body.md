@@ -2,7 +2,7 @@
 id: "tpl-081"
 title: "just publish: show file names with backticks correctly in the PR body"
 status: pending
-priority: low
+priority: broken
 dependencies: ["tpl-079"]
 touches:
   - "scripts/agent-pr.sh"
