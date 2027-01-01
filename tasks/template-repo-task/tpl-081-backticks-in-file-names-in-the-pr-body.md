@@ -1,17 +1,16 @@
 ---
 id: "tpl-081"
 title: "just publish: show file names with backticks correctly in the PR body"
-status: completed
+status: in-progress
 priority: low
 dependencies: ["tpl-079"]
 touches:
   - "scripts/agent-pr.sh"
   - "tests/agent-pr-publish.bats"
-tags: ["template-maintenance", "host-modes", "agent-prs", "approved"]
+tags: ["template-maintenance", "host-modes", "agent-prs"]
 verify:
   - type: bash
     run: "bats tests/agent-pr-publish.bats"
-completed_at: 2027-01-01
 ---
 
 # File Names as Code in the PR Body
