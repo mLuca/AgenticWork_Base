@@ -1,7 +1,7 @@
 ---
 id: "tpl-080"
 title: "captain.sh: refuse a clone with borrowed or hard-linked objects, and limit the time of the container lookup"
-status: in-progress
+status: in-review
 priority: medium
 dependencies: ["tpl-078"]
 touches:
@@ -54,16 +54,16 @@ Notes from the plan review:
 
 ## Acceptance Criteria
 
-* [ ] `register` refuses a clone made with `--shared`, with `--reference`, and from a local folder with hard links, each with its origin set to GitHub's URL afterwards. The note and the kept workspace path stay as they were.
-* [ ] It refuses an `alternates` file that is empty or a dangling link, a `.git/objects` that is a link, a file or contains a link, and a `.git/commondir` that is a file or a dangling link.
-* [ ] `start` refuses a registered clone that got any of these since, and starts no run.
-* [ ] In all these cases no `git` command has run in the clone.
-* [ ] An ordinary clone is accepted, also with spaces and umlauts in its path, with packed and loose objects, and with a linked worktree next to it.
-* [ ] A failing `find` leads to a refusal.
-* [ ] With a `docker` that hangs at the list, at the facts about a container or at its mounts, `exec` and `herdr` exit 1 within the limit, name Docker as the reason, and never call `docker exec`.
-* [ ] A recipe that takes longer than `DOCKER_SECONDS` isn't interrupted, and its output and exit code are still passed on.
-* [ ] The container is found as before: labels with line breaks, empty labels, several containers, and all path spellings that the existing tests cover.
-* [ ] Only bash 3.2 and POSIX options of `find` are used.
+* [x] `register` refuses a clone made with `--shared`, with `--reference`, and from a local folder with hard links, each with its origin set to GitHub's URL afterwards. The note and the kept workspace path stay as they were.
+* [x] It refuses an `alternates` file that is empty or a dangling link, a `.git/objects` that is a link, a file or contains a link, and a `.git/commondir` that is a file or a dangling link.
+* [x] `start` refuses a registered clone that got any of these since, and starts no run.
+* [x] In all these cases no `git` command has run in the clone.
+* [x] An ordinary clone is accepted, also with spaces and umlauts in its path, with packed and loose objects, and with a linked worktree next to it.
+* [x] A failing `find` leads to a refusal.
+* [x] With a `docker` that hangs at the list, at the facts about a container or at its mounts, `exec` and `herdr` exit 1 within the limit, name Docker as the reason, and never call `docker exec`.
+* [x] A recipe that takes longer than `DOCKER_SECONDS` isn't interrupted, and its output and exit code are still passed on.
+* [x] The container is found as before: labels with line breaks, empty labels, several containers, and all path spellings that the existing tests cover.
+* [x] Only bash 3.2 and POSIX options of `find` are used.
 
 ## Verification
 
