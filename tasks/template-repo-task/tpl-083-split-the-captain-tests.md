@@ -1,17 +1,18 @@
 ---
 id: "tpl-083"
 title: "Split tests/captain.bats, so that the template tests take less than 2 minutes again"
-status: in-review
+status: completed
 priority: high
 dependencies: ["tpl-077", "tpl-080"]
 touches:
   - "tests/"
   - "scripts/template/test-template.sh"
   - "template.just"
-tags: ["template-maintenance", "workflow", "tests"]
+tags: ["template-maintenance", "workflow", "tests", "approved"]
 verify:
   - type: bash
     run: "bats tests/test-template.bats"
+completed_at: 2027-01-01
 ---
 
 # Split the Captain Tests
