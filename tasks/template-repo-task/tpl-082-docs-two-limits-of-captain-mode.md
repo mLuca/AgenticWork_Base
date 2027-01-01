@@ -1,13 +1,14 @@
 ---
 id: "tpl-082"
 title: "Docs: green drafts that wait for the human, and the one Docker that captain.sh sees"
-status: in-review
+status: completed
 priority: low
 dependencies: ["tpl-072"]
 touches:
   - "README.md"
   - "explainer/index.html"
-tags: ["template-maintenance", "host-modes", "docs"]
+tags: ["template-maintenance", "host-modes", "docs", "approved"]
+completed_at: 2027-01-01
 ---
 
 # Two Limits of Captain Mode
