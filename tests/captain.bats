@@ -44,7 +44,8 @@ setup() {
     CLONE="${RUNS}/main"
     RECORD="${RUNS}/captain-run"
     NOTE="${RUNS}/captain-clone"
-    git clone -q https://github.com/acme/widgets "${CLONE}"
+    # It is a local folder after all, where git would make hard links instead of copies.
+    git clone -q --no-hardlinks https://github.com/acme/widgets "${CLONE}"
     cd "${BATS_TEST_TMPDIR}" || return 1
     # Every command but the help needs the noted clone.
     captain register --workspace /e/dev/widgets 2>/dev/null || fail "register failed"
@@ -175,6 +176,21 @@ case "${all}" in
 esac
 STUB
     chmod +x "${STUB_GH_DIR}/bin/docker"
+}
+
+# docker_first <shell code>: the fake docker does this before it answers. The code can use $all, its arguments.
+docker_first() {
+    local docker="${STUB_GH_DIR}/bin/docker" fine="${HUB}/fine-docker"
+    [ -e "${fine}" ] || cp "${docker}" "${fine}"
+    { head -n 4 "${fine}"; echo "$1"; tail -n +5 "${fine}"; } > "${docker}"
+}
+
+# less_patience: the clone's captain.sh waits only a second for docker, so that no test has to wait for long
+less_patience() {
+    sed -i 's/^DOCKER_SECONDS=.*/DOCKER_SECONDS=1/' "${SEED}/scripts/captain.sh"
+    ! git -C "${SEED}" diff --quiet || fail "DOCKER_SECONDS is not there"
+    push_main "less patience"
+    git -C "${CLONE}" pull -q
 }
 
 # container <id> <label> [<status> [<bind mount's source> [<destination>]]]: a dev container with the mounts of a
@@ -315,7 +331,7 @@ assert_exec() {
     refused "not a clone of its own" captain status
     # A link further up leads to a real clone, but not to one in this place.
     git -C "${SEED}" worktree remove "${CLONE}"
-    git clone -q https://github.com/acme/widgets "${CLONE}"
+    clone_at "${CLONE}"
     mkdir "${BATS_TEST_TMPDIR}/elsewhere"
     mv "${HOME}/.agenticwork/acme" "${BATS_TEST_TMPDIR}/elsewhere/acme"
     ln -s "${BATS_TEST_TMPDIR}/elsewhere/acme" "${HOME}/.agenticwork/acme"
@@ -397,7 +413,7 @@ assert_exec() {
 # --- register: the place of the clone ----------------------------------------------
 
 # clone_at <folder>: another clone of the project; in <folder>/scripts/captain.sh is its script
-clone_at() { git clone -q https://github.com/acme/widgets "$1"; }
+clone_at() { git clone -q --no-hardlinks https://github.com/acme/widgets "$1"; }
 register_from() { bash "$1/scripts/captain.sh" register --workspace "${2:-/e/dev/widgets}"; }
 # watch_git: from now on, each call of git is logged. A checkout can name programs that even a harmless call starts.
 watch_git() {
@@ -733,9 +749,6 @@ mounts() {
 @test "without a full answer from docker, no place is allowed" {
     watch_git
     container c1 /e/dev/widgets
-    fine="$(cat "${STUB_GH_DIR}/bin/docker")"
-    # answers <shell code>: docker does this first; it can use $all.
-    answers() { { head -n 3 <<<"${fine}"; echo "$1"; tail -n +4 <<<"${fine}"; } > "${STUB_GH_DIR}/bin/docker"; }
     for code in 'echo "Cannot connect to the Docker daemon" >&2; exit 1' \
         'case "${all}" in container*) echo "No such container: c1" >&2; exit 1 ;; esac' \
         'case "${all}" in volume*) exit 1 ;; esac' \
@@ -750,7 +763,7 @@ mounts() {
         'case "${all}" in container*) printf "container /x\ntype bind\nsource /y\nz\nvolume \nend\n"; exit ;; esac' \
         'case "${all}" in container*) printf "container /x\nend\ncontainer /y\nend\n"; exit ;; esac' \
         'case "${all}" in volume*) echo end; exit ;; esac'; do
-        answers "${code}"
+        docker_first "${code}"
         not_registered "ERROR: captain.sh: " "${CLONE}"
         assert_output_contains "so no place counts as allowed"
         refused "so no place counts as allowed" start
@@ -762,10 +775,7 @@ mounts() {
 }
 
 @test "a docker that hangs is stopped, and no place is allowed" {
-    sed -i 's/^DOCKER_SECONDS=.*/DOCKER_SECONDS=1/' "${SEED}/scripts/captain.sh"
-    git -C "${SEED}" diff --quiet && fail "DOCKER_SECONDS is not there"
-    push_main "less patience"
-    git -C "${CLONE}" pull -q
+    less_patience
     printf '#!/bin/sh\necho $$ >> "%s/docker-pids"\nexec sleep 300\n' "${HUB}" > "${STUB_GH_DIR}/bin/docker"
     not_registered "so no place counts as allowed" "${CLONE}"
     # One that ignores the signal is stopped as well.
@@ -854,6 +864,112 @@ assert_no_git_status() { ! grep -v '^git clone ' "${HUB}/git-calls" || fail "git
         rm -rf "${HOME}/.agenticwork"
     done
     assert_no_git
+}
+
+# not_own <text>: the noted clone, as it is now, is refused by register and start before any git, and nothing changes
+not_own() {
+    not_registered "$1" "${CLONE}" /other
+    assert_output_contains "git clone https://github.com/acme/widgets"
+    assert_output_contains "--shared"
+    assert_output_contains "--reference"
+    refused "$1" start
+    assert_no_git
+    assert_no_record
+    [ "$(cat "${RUNS}/captain-workspace")" = /e/dev/widgets ]
+}
+
+@test "a clone that borrows objects or shares their files is refused, whatever its origin says" {
+    watch_git
+    for kind in --shared --reference "hard links"; do
+        rm -rf "${CLONE}"
+        case "${kind}" in
+            --shared) text="alternates"; git clone -q --shared "${HUB}/widgets.git" "${CLONE}" ;;
+            --reference) text="alternates"; git clone -q --no-hardlinks --reference "${SEED}" "${HUB}/widgets.git" "${CLONE}" ;;
+            *) text="hard link"; git clone -q "${HUB}/widgets.git" "${CLONE}" ;;
+        esac
+        git -C "${CLONE}" remote set-url origin https://github.com/acme/widgets
+        not_own "${text}"
+    done
+    # The same place with a clone as it should be
+    rm -rf "${CLONE}"
+    clone_at "${CLONE}"
+    register_from "${CLONE}"
+    started
+}
+
+@test "a clone whose objects can come from another place is refused, whatever leads there" {
+    cp -R "${CLONE}" pristine
+    # Objects that git could use, so that nothing but the check refuses them
+    cp -R "${CLONE}/.git/objects" elsewhere
+    watch_git
+    while IFS='|' read -r text code; do
+        rm -rf "${CLONE}"
+        cp -R pristine "${CLONE}"
+        (cd "${CLONE}/.git" && eval "${code}")
+        not_own "${text}"
+    done <<CASES
+alternates|: > objects/info/alternates
+alternates|echo '${PWD}/elsewhere' > objects/info/alternates
+alternates|ln -s /nowhere objects/info/alternates
+alternates|mkdir objects/info/alternates
+not a real folder|rm -rf objects; ln -s '${PWD}/elsewhere' objects
+not a real folder|rm -rf objects; ln -s /nowhere objects
+not a real folder|rm -rf objects; echo x > objects
+not a real folder|rm -rf objects
+symbolic link|rm -rf objects/info; ln -s '${PWD}/elsewhere/info' objects/info
+symbolic link|ln -s '${PWD}/elsewhere/pack' objects/pack/more
+symbolic link|ln -s /nowhere objects/pack/pack-x.idx
+hard link|echo x > objects/pack/a; ln objects/pack/a '${PWD}/second-name'
+commondir|echo '${PWD}/pristine/.git' > commondir
+commondir|ln -s /nowhere commondir
+CASES
+}
+
+@test "if the clone's objects can't be searched completely, it is refused" {
+    watch_git
+    real="$(command -v find)"
+    # It fails only for the script's own question: this test uses find as well.
+    printf '#!/bin/sh
+case "$1" in */.git/objects) echo "find: no" >&2; exit 1 ;; esac
+exec "%s" "$@"
+' "${real}" > "${STUB_GH_DIR}/bin/find"
+    chmod +x "${STUB_GH_DIR}/bin/find"
+    not_own "could not be searched"
+    rm "${STUB_GH_DIR}/bin/find"
+    mkdir "${CLONE}/.git/objects/zz"
+    chmod 000 "${CLONE}/.git/objects/zz"
+    if [ ! -r "${CLONE}/.git/objects/zz" ]; then not_own "could not be searched"; fi # root can read it
+    chmod 700 "${CLONE}/.git/objects/zz"
+    register_from "${CLONE}"
+}
+
+@test "a clone with packed and loose objects and a linked worktree is accepted, with POSIX options of find only" {
+    place="${BATS_TEST_TMPDIR}/Größe, my clones/main one"
+    clone_at "${place}"
+    git -C "${place}" repack -adq
+    config true approval docs
+    push_main "newer"
+    git -C "${place}" fetch -q
+    git -C "${place}" worktree add -q "${place%/*}/plan x" -b plan/x
+    (cd "${place%/*}/plan x" && git commit -q --allow-empty -m mine)
+    [ -n "$(find "${place}/.git/objects/pack" -name '*.pack')" ] && [ -n "$(find "${place}/.git/objects" -path '*/objects/??/*' -type f)" ] \
+        || fail "it should have both kinds of objects"
+    real="$(command -v find)"
+    cat > "${STUB_GH_DIR}/bin/find" <<STUB
+#!/bin/sh
+for arg; do
+    case "\${arg}" in /* | "(" | ")" | -type | l | f | -o | -links | +1 | -print) ;; *) echo "find called with: \$*" >&2; exit 97 ;; esac
+done
+echo "\$1" >> "${HUB}/find-calls"
+exec "${real}" "\$@"
+STUB
+    chmod +x "${STUB_GH_DIR}/bin/find"
+    run register_from "${place}"
+    [ "${status}" -eq 0 ] || fail "${output}"
+    CLONE="${place}"
+    started
+    [ "$(cat "${HUB}/find-calls")" = "${place}/.git/objects
+${place}/.git/objects" ] || fail "$(cat "${HUB}/find-calls")"
 }
 
 @test "a missing, empty, damaged or linked note never lets a command run, and only register replaces it" {
@@ -1725,6 +1841,55 @@ main" ] || fail "$(ls -A "${RUNS}")"
     rm "${STUB_GH_DIR}/bin/docker"
     if command -v docker >/dev/null; then skip "a real docker is installed"; fi
     refused "docker not found" captain exec --workspace /e/dev/widgets pick
+}
+
+@test "a docker that hangs at any question about the container stops exec and herdr, and nothing runs there" {
+    container c1 /e/dev/widgets
+    container c2 /e/dev/other
+    less_patience
+    # <questions until then> <what it hangs at>
+    while read -r count question; do
+        docker_first "case \"\${all}\" in ${question}) echo \$\$ > '${HUB}/docker-pid'; exec sleep 300 ;; esac"
+        for command in exec herdr; do
+            rm -f "${HUB}/docker-calls" "${HUB}/docker-pid"
+            refused "docker didn't answer within 1 seconds" timeout 60 bash "${CLONE}/scripts/captain.sh" "${command}" --workspace /e/dev/widgets pick
+            assert_output_contains "ERROR: captain.sh: could not "
+            # There is no other question after the first one without an answer.
+            [ "$(wc -l < "${HUB}/docker-calls")" -eq "${count}" ] || fail "${question}:" "$(cat "${HUB}/docker-calls")"
+            ! kill -0 "$(cat "${HUB}/docker-pid")" 2>/dev/null || fail "docker still runs"
+            assert_no_exec
+        done
+    done <<'CASES'
+1 "ps "*
+2 *.State.Status*
+4 *.Destination*
+CASES
+}
+
+@test "a recipe may take longer than docker's answers" {
+    container c1 /e/dev/widgets
+    less_patience
+    docker_first 'case "${all}" in exec*) sleep 3 ;; esac'
+    echo "done at last" > "${HUB}/exec-out"
+    echo 7 > "${HUB}/exec-status"
+    for command in exec herdr; do
+        run --separate-stderr captain "${command}" --workspace /e/dev/widgets pick
+        [ "${status}" -eq 7 ] || fail "exit ${status}" "${stderr}"
+        [ "${output}" = "done at last" ] || fail "${output}"
+    done
+}
+
+@test "an answer about a container that is empty or not complete is an error" {
+    container c1 /e/dev/widgets
+    for answer in '' '\n' '.\n' 'running\n.\n' 'running\n/x\n' 'running\n/x\n/e/dev/widgets' 'running\n/x\n/e/dev/widgets\n' \
+        'running\n/x\n/e/dev/widgets.' '\n/x\n/e/dev/widgets.\n' 'running\n\n/e/dev/widgets.\n'; do
+        docker_first "case \"\${all}\" in *.State.Status*) printf '${answer}'; exit ;; esac"
+        refused "could not read the state of container c1" captain exec --workspace /e/dev/widgets pick
+        assert_no_exec
+    done
+    docker_first ""
+    captain exec --workspace /e/dev/widgets pick
+    assert_exec -w /workspaces/widgets c1 just pick
 }
 
 @test "refuses if the container's mounts don't show where the folder is" {
