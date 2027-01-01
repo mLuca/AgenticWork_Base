@@ -11,9 +11,6 @@ touches:
   - "template.just"
   - "explainer/index.html"
 tags: ["template-maintenance", "workflow", "tests", "ci"]
-verify:
-  - type: bash
-    run: "bats tests/test-template.bats"
 ---
 
 # A Faster Template CI
@@ -56,5 +53,5 @@ After the push and before the merge, by the human or an assistant on the host. T
 
 ## Verification
 
-* `bats tests/test-template.bats`
+* `bats tests/test-template.bats`, for the Worker while it works; the gate covers it
 * The checks of the PR on GitHub, and of the commit with the failing test

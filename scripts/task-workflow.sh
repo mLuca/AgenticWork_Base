@@ -292,7 +292,7 @@ cmd_handoff() {
         info "Send /clear to the Reviewer first, wait until it is idle again, then send the envelope: no other review is open."
     fi
     # Without a push by just publish, the run of the Worker would stay the only one before the human's push.
-    rely="rely on that gate run unless the skill names a reason to repeat it"
+    rely="rely on that gate run and repeat neither it nor a linter or whole test file that it covers, unless the skill names a reason"
     (agh_require_write) >/dev/null 2>&1 \
         || rely="\`just publish\` can't push here (no token, or github.tier below 2), so repeat \`just ${gate}\` in your clone"
     printf "[HANDOFF:REVIEW] task=%s branch=%s commit=%s round=%s/3 worktree=%s gate=%s passed at %s — Please activate the review-task skill: read task state via \`taskmd -d %s/tasks\`, review commit %s in your clone, %s, record the verdict with \`WORKER_TREE=%s just verdict %s <approve|changes|block> %s \"<summary>\"\`, and reply to pane %s with the envelope it prints.\n" \
