@@ -199,9 +199,10 @@ github() {
     return "${code}"
 }
 
-# The container's paths have to arrive as they are, too. docker never gets this script's stdin: a call inside a
-# `while read` loop would take the rest of the loop's input, and one with an open pipe could wait forever. No
-# recipe or herdr command that a host assistant needs reads from it: text is passed as an argument.
+# docker_cli <argument>...: run docker without a time limit, for a command in the container. Questions go through
+# ask_docker. The container's paths have to arrive as they are, too. docker never gets this script's stdin: with an open
+# pipe it could wait forever. No recipe or herdr command that a host assistant needs reads from it: text is passed as an
+# argument.
 docker_cli() { MSYS_NO_PATHCONV=1 docker "$@" </dev/null; }
 
 lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
@@ -210,10 +211,11 @@ lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # In a checkout that the container can write to, even `git status` or `git config` can start a program that its
 # configuration names (ADR-0008). So there is no git at all before the place is known to be out of its reach:
-#   find_clone     only reads files, and tells which project this is
-#   require_note   the human has registered this place; or
-#   require_place  the place is allowed, for register and start
-#   enter_clone    from here on git may run
+#   find_clone           only reads files, and tells which project this is
+#   require_note         the human has registered this place; or
+#   require_place        the place is allowed, for register and start
+#   require_own_objects  the clone's objects are nowhere else, for register and start
+#   enter_clone          from here on git may run
 
 # require_clone: what every command but register and start needs.
 require_clone() {
@@ -360,6 +362,29 @@ require_place() {
     IFS='	' read -r place owner folder <<<"${found}"
     if [ "${place}" = "${ROOT}" ]; then place="the clone can't be in ${ROOT}"; else place="the state folder can't be in ${RUN_DIR}"; fi
     place_error "${place}, because a container could write to it. This folder is the same one, or is in it or around it: ${folder} (${owner}). Upper and lower case make no difference."
+}
+
+# require_own_objects: the clone may not use files that are also somewhere else, where a container may write to them. Git
+# takes objects from another repository through alternates (git clone --shared or --reference) and commondir. A clone from
+# a local folder has hard links: the same files under a second name. This only reads the file system: git itself would
+# already use those objects. Nothing tells whether a container can reach the other place, so there is no exception.
+require_own_objects() {
+    local git="${ROOT}/.git" found reason=""
+    local objects="${git}/objects"
+    if [ -e "${git}/commondir" ] || [ -L "${git}/commondir" ]; then
+        reason="${git}/commondir leads git to another folder"
+    elif [ -L "${objects}" ] || [ ! -d "${objects}" ]; then
+        reason="${objects} is not a real folder"
+    elif [ -e "${objects}/info/alternates" ] || [ -L "${objects}/info/alternates" ]; then
+        reason="${objects}/info/alternates can lead git to the objects of another repository"
+    elif ! found="$(find "${objects}" \( -type l -o -type f -links +1 \) -print)"; then
+        reason="${objects} could not be searched completely"
+    elif [ -n "${found}" ]; then
+        found="${found%%"${NEWLINE}"*}" # the first one is enough
+        if [ -L "${found}" ]; then reason="is a symbolic link"; else reason="has more than one hard link"; fi
+        reason="${found//[[:cntrl:]]/?} ${reason}"
+    fi
+    [ -z "${reason}" ] || place_error "the clone in ${ROOT} must have its own Git objects, which nothing outside it can change, but ${reason}. Clone again from https://github.com/${REPO}, without --shared and --reference, and not from a local folder. Nothing was changed or deleted here."
 }
 
 # overlapping <place>...: stdin has lines "<owner><tab><folder>". Print "<place><tab><owner><tab><folder>" for the first folder
@@ -790,25 +815,28 @@ plain_path() {
 # find_container <workspace>: set CONTAINER to the ID of the one running dev container of this folder, and
 # CONTAINER_NAME. Names and labels of other containers are only compared and shown. Each container is asked for
 # on its own, with the label at the end, so a label with line breaks can't pass for another container. The dot
-# after it keeps an empty label, and line breaks at its end, which $(...) would remove.
+# after it, and the line break that docker adds, show that the answer is complete, whatever the label ends with.
 find_container() {
     local wanted ids id facts state name label line all="" matches="" running=0
     CONTAINER="" CONTAINER_NAME=""
     command -v docker >/dev/null 2>&1 || die "docker not found."
     wanted="$(plain_path "$1")"
-    ids="$(docker_cli ps --all --quiet --no-trunc --filter label=devcontainer.local_folder)" \
+    ask_docker ps --all --quiet --no-trunc --filter label=devcontainer.local_folder \
         || die "could not list the containers. Is Docker running?"
+    ids="${ANSWER}"
     while IFS= read -r id; do
         [ -n "${id}" ] || continue
-        facts="$(docker_cli container inspect --format \
-            '{{println .State.Status}}{{println .Name}}{{index .Config.Labels "devcontainer.local_folder"}}.' "${id}")" \
-            || die "could not read the state of container ${id}. If it was just removed, run this again."
-        facts="${facts%.}"
+        ask_docker container inspect --format \
+            '{{println .State.Status}}{{println .Name}}{{index .Config.Labels "devcontainer.local_folder"}}.' "${id}" \
+            || die "could not read the state of container ${id} from docker. If it was just removed, run this again."
+        case "${ANSWER}" in *"${NEWLINE}"*"${NEWLINE}"*".${NEWLINE}") ;; *) ANSWER="" ;; esac
+        facts="${ANSWER%".${NEWLINE}"}"
         state="${facts%%"${NEWLINE}"*}"
         facts="${facts#*"${NEWLINE}"}"
         name="${facts%%"${NEWLINE}"*}"
         name="${name#/}"
         label="${facts#*"${NEWLINE}"}"
+        [ -n "${state}" ] && [ -n "${name}" ] || die "could not read the state of container ${id}: docker's answer is not complete."
         line="${NEWLINE}  ${name} (${state}): ${label//[[:cntrl:]]/?}"
         all="${all}${line}"
         is_workspace "${label}" && [ "$(plain_path "${label}")" = "${wanted}" ] || continue
@@ -827,12 +855,12 @@ find_container() {
 # above it, so only the folder's own one counts. Its source can be spelled like the folder, or be the path in the
 # virtual machine of Docker Desktop: /run/desktop/mnt/host/e/dev/x (WSL 2) or /host_mnt/e/dev/x.
 find_checkout() {
-    local wanted mounts type source destination
+    local wanted type source destination
     CHECKOUT=""
     wanted="$(plain_path "$1")"
-    mounts="$(docker_cli container inspect --format \
-        '{{range .Mounts}}{{println .Type}}{{println .Source}}{{println .Destination}}{{end}}' "${CONTAINER}")" \
-        || die "could not read the mounts of ${CONTAINER_NAME}."
+    ask_docker container inspect --format \
+        '{{range .Mounts}}{{println .Type}}{{println .Source}}{{println .Destination}}{{end}}' "${CONTAINER}" \
+        || die "could not read the mounts of ${CONTAINER_NAME} from docker."
     while IFS= read -r type && IFS= read -r source && IFS= read -r destination; do
         [ "${type}" = bind ] || continue
         source="$(plain_path "${source}")"
@@ -842,7 +870,7 @@ find_checkout() {
         esac
         [ -z "${CHECKOUT}" ] || die "the container ${CONTAINER_NAME} mounts $1 more than once: at ${CHECKOUT} and ${destination}."
         CHECKOUT="${destination}"
-    done <<<"${mounts}"
+    done <<<"${ANSWER}"
     [ -n "${CHECKOUT}" ] || die "the container ${CONTAINER_NAME} doesn't mount $1 itself, so its folder in there is unknown."
 }
 
@@ -1542,6 +1570,7 @@ register_command() {
     find_clone
     refuse_during_run
     require_place "${workspace}"
+    require_own_objects
     enter_clone
     [ ! -d "${RUN_DIR}/captain-clone" ] || die "${RUN_DIR}/captain-clone is a folder. Remove it."
     (umask 077; mkdir -p "${RUN_DIR}") || die "could not create ${RUN_DIR}."
@@ -1592,6 +1621,7 @@ start_command() {
     find_clone
     require_note
     require_place "${workspace}" # a container can have been created since register
+    require_own_objects
     enter_clone
     update_clone
     load_run
