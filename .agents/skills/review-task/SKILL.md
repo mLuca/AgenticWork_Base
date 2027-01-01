@@ -88,7 +88,7 @@ If Stage 1 has major gaps, list them clearly and still complete a quick pass of 
 
 ### 3. Stage 2 — Architecture, Tests, and Quality
 * **Architecture & ADRs:** Does the change respect `docs/architecture.md` invariants and accepted ADRs in `docs/adr/`?
-* **Test Rigor:** Do tests verify real behavior and edge cases (not just tautological mocks or happy-path smoke checks)?
+* **Test Rigor:** Do tests verify real behavior and edge cases (not just tautological mocks or happy-path smoke checks)? These are findings as well, and the diff shows them, so run nothing for them: a test file that collects several topics, expensive setup (repositories, clones, servers) for tests that don't need it, and real waiting that a shorter time limit would avoid.
 * **Correctness & Safety:** Any race conditions, resource leaks, error-swallowing, or security flaws?
 * **Documentation Sync:** If structure, public interfaces, or invariants changed, was `docs/architecture.md` (and/or an ADR) updated?
 

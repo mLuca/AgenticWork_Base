@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # scripts/template/test-template.sh (`just test-template`, tpl-077): runs several bats files at a time and
 # stays as strict as one bats run. Here it runs small suites that each test writes itself.
+# Also the limit for the number of tests in each file of tests/ (tpl-085).
 
 bats_require_minimum_version 1.5.0
 
@@ -8,7 +9,7 @@ setup() {
     load test_helper
     cd "${BATS_TEST_TMPDIR}" || return 1
     mkdir suite bin
-    unset TEST_JOBS
+    unset TEST_JOBS TEST_ALONE_SECONDS
     RUNNER="${REPO_ROOT}/scripts/template/test-template.sh"
 }
 
@@ -23,6 +24,44 @@ suite_file() { sed "s/^TEST /@""test /" > "suite/$1.bats"; }
 passing_file() { printf 'TEST "%s one" { true; }\nTEST "%s two" { true; }\n' "$1" "$1" | suite_file "$1"; }
 
 runner() { bash "${RUNNER}" suite; }
+
+# A file is the smallest unit that runs in parallel, so the whole suite waits for one that grows too big.
+MAX_TESTS=50
+# The files that had more when the limit came, with their number of tests. It may only go down.
+BIG_FILES=(agent-flow.bats=89 agent-github.bats=88 task-workflow.bats=77 herdr-start.bats=54)
+
+# check_file_sizes <folder> [<file>=<its own limit>...]: name every file with too many tests, and every
+# entry of the list that is out of date.
+check_file_sizes() {
+    local folder="$1" entry path name count limit rc=0
+    local -A limits=()
+    shift
+    for entry in "$@"; do
+        limits["${entry%=*}"]="${entry##*=}"
+        [ -f "${folder}/${entry%=*}" ] && continue
+        echo "${entry%=*} is gone: remove it from BIG_FILES in tests/test-template.bats."
+        rc=1
+    done
+    for path in "${folder}"/*.bats; do
+        name="${path##*/}"
+        count="$(grep -cE '^[[:blank:]]*@test[[:blank:]]' "${path}" || true)"
+        limit="${limits[${name}]:-${MAX_TESTS}}"
+        if [ "${count}" -gt "${limit}" ]; then
+            echo "${name} has ${count} tests, more than its limit of ${limit}: split it by topic, with the shared setup in a helper. Don't merge tests."
+        elif [ -n "${limits[${name}]:-}" ] && [ "${count}" -le "${MAX_TESTS}" ]; then
+            echo "${name} has only ${count} tests now: remove it from BIG_FILES in tests/test-template.bats."
+        elif [ -n "${limits[${name}]:-}" ] && [ "${count}" -lt "${limit}" ]; then
+            echo "${name} has only ${count} tests now: lower its number in BIG_FILES in tests/test-template.bats to ${count}."
+        else
+            continue
+        fi
+        rc=1
+    done
+    return "${rc}"
+}
+
+# file_with <number of tests> <name>
+file_with() { local i; for ((i = 1; i <= $1; i++)); do echo "TEST \"$i\" { true; }"; done | suite_file "$2"; }
 
 @test "passing files pass, and the end shows how many tests ran" {
     passing_file a
@@ -207,6 +246,119 @@ BATS
         ! kill -0 "${pid}" 2>/dev/null || fail "${signal}: the test still runs"
         [ -e cleaned ] || fail "${signal}: no teardown:" "$(cat log)"
     done
+}
+
+@test "the end names the three slowest files, or all if there are fewer" {
+    passing_file a
+    run runner
+    [ "${status}" -eq 0 ] || fail "${output}"
+    grep -qE '^==> Slowest files: suite/a\.bats \([0-9]+ s\)$' <<<"${output}" || fail "${output}"
+
+    suite_file b <<<'TEST "b" { sleep 1; }'
+    suite_file c <<<'TEST "c" { sleep 2; }'
+    suite_file d <<<'TEST "d" { sleep 2; false; }'
+    TEST_JOBS=4 run runner
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "not ok 1 d"
+    # Compared with the time on each file's own line, because a busy machine can change the order.
+    local named times
+    named="$(sed -n 's/^==> Slowest files: //p' <<<"${output}" | sed 's/), /)\n/g')"
+    [ "$(wc -l <<<"${named}")" -eq 3 ] || fail "${output}"
+    while read -r file time _; do
+        grep -qE "^ +(ok|FAILED) +${file} \(.*, ${time#(} s\)$" <<<"${output}" || fail "${file} ${time}" "${output}"
+    done <<<"${named}"
+    times="$(sed -nE 's/^ +(ok|FAILED) .*, ([0-9]+) s\)$/\2/p' <<<"${output}" | sort -rn | head -n 3)"
+    [ "$(sed -E 's/.*\(([0-9]+) s\)/\1/' <<<"${named}")" = "${times}" ] || fail "${output}"
+}
+
+# alone_at_the_end <last command of b>: b starts first, runs 1 s beside a, and 1 s more after the runner
+# has seen the end of a.
+alone_at_the_end() {
+    export LOG="${PWD}/log"
+    suite_file a <<<'TEST "a" { sleep 1; }'
+    # printf, because bats would take a line with the tag for one of this file.
+    printf '# bats file_tags=slow\nTEST "b" { %s; sleep 1; %s; }\n' \
+        'timeout 20 bash -c '\''until grep -q "ok .*a.bats" "${LOG}"; do sleep 0.1; done'\' "$1" | suite_file b
+}
+
+@test "a note names the file that ran alone at the end, and for how long" {
+    alone_at_the_end true
+    TEST_JOBS=2 TEST_ALONE_SECONDS=1 runner > log || fail "$(cat log)"
+    local total alone
+    total="$(sed -nE 's/^ +ok +suite\/b\.bats \(.*, ([0-9]+) s\)$/\1/p' log)"
+    alone="$(sed -nE 's/^==> Note: suite\/b\.bats ran alone for the last ([0-9]+) s.*/\1/p' log)"
+    [ -n "${alone}" ] || fail "$(cat log)"
+    { [ "${alone}" -ge 1 ] && [ "${alone}" -lt "${total}" ]; } || fail "$(cat log)"
+    [[ "$(tail -n 1 log)" == *"2 tests in 2 files"*"0 failed"* ]] || fail "$(cat log)"
+}
+
+@test "the note neither hides a failed test nor changes the exit code" {
+    alone_at_the_end false
+    local rc=0
+    TEST_JOBS=2 TEST_ALONE_SECONDS=1 runner > log || rc=$?
+    [ "${rc}" -eq 1 ] || fail "exit ${rc}" "$(cat log)"
+    grep -q '^==> Note: suite/b\.bats' log || fail "$(cat log)"
+    grep -q '^not ok 1 b' log || fail "$(cat log)"
+    [[ "$(tail -n 1 log)" == *"1 failed"*"b.bats"* ]] || fail "$(cat log)"
+}
+
+@test "no note for an even suite, a single file or TEST_JOBS=1" {
+    passing_file a
+    TEST_JOBS=2 TEST_ALONE_SECONDS=0 run runner
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_lacks "Note:"
+    passing_file b
+    TEST_JOBS=1 TEST_ALONE_SECONDS=0 run runner
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_lacks "Note:"
+    # With the real 30 s, which even a busy machine doesn't reach here.
+    TEST_JOBS=2 run runner
+    [ "${status}" -eq 0 ] || fail "${output}"
+    assert_output_lacks "Note:"
+}
+
+@test "TEST_ALONE_SECONDS must be a whole number" {
+    passing_file a
+    for seconds in -1 x 1.5 08; do
+        TEST_ALONE_SECONDS="${seconds}" run runner
+        [ "${status}" -eq 1 ] || fail "${seconds}: exit ${status}" "${output}"
+        assert_output_contains "TEST_ALONE_SECONDS"
+    done
+}
+
+@test "the limit: 50 tests in a file pass, 51 fail" {
+    file_with 50 a
+    run check_file_sizes suite
+    [ "${status}" -eq 0 ] || fail "${output}"
+    file_with 51 b
+    run check_file_sizes suite
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "b.bats has 51 tests, more than its limit of 50: split it by topic"
+    assert_output_lacks "a.bats"
+}
+
+@test "the limit of a listed file is its own number, which may only go down" {
+    file_with 60 a
+    run check_file_sizes suite a.bats=60
+    [ "${status}" -eq 0 ] || fail "${output}"
+    run check_file_sizes suite a.bats=59
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "a.bats has 60 tests, more than its limit of 59: split it by topic"
+    run check_file_sizes suite a.bats=61
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "lower its number in BIG_FILES in tests/test-template.bats to 60"
+    file_with 50 a
+    run check_file_sizes suite a.bats=50
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "a.bats has only 50 tests now: remove it from BIG_FILES"
+    run check_file_sizes suite gone.bats=60
+    [ "${status}" -eq 1 ] || fail "exit ${status}" "${output}"
+    assert_output_contains "gone.bats is gone: remove it from BIG_FILES in tests/test-template.bats"
+}
+
+@test "no file in tests/ has more tests than its limit" {
+    run check_file_sizes "${REPO_ROOT}/tests" "${BIG_FILES[@]}"
+    [ "${status}" -eq 0 ] || fail "${output}"
 }
 
 @test "just test-template runs this runner on tests/" {

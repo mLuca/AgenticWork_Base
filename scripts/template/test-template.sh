@@ -5,11 +5,13 @@
 #   bash scripts/template/test-template.sh <folder>      (also `just test-template`, for tests/)
 #
 #   TEST_JOBS   files at a time; by default as many as there are cores, at most 12
+#   TEST_ALONE_SECONDS   from how many seconds on the note below appears; 30 by default, shorter in the tests
 #
 # Every file is a bats run of its own, so files must not share anything outside their temporary folders.
 # (`bats --jobs` needs GNU parallel, which the image doesn't have.) Every file runs, whatever happens to
 # the others. A file fails if bats fails, if fewer tests ran than it has, or if it has none; the whole
-# output of the failed files comes at the end.
+# output of the failed files comes at the end. Then come the three slowest files, and a note if one file ran
+# alone for long after all others had finished (tpl-085). Both only inform: times depend on the load.
 # Exit codes: 0 all tests of all files passed, 1 otherwise, 130 or 143 after Ctrl-C or SIGTERM.
 set -euo pipefail
 
@@ -24,6 +26,8 @@ if [ -z "${JOBS}" ]; then
     [ "${JOBS}" -le 12 ] || JOBS=12
 fi
 [[ "${JOBS}" =~ ^[1-9][0-9]*$ ]] || die "TEST_JOBS must be a whole number from 1, not '${JOBS}'."
+ALONE_SECONDS="${TEST_ALONE_SECONDS:-30}"
+[[ "${ALONE_SECONDS}" =~ ^(0|[1-9][0-9]*)$ ]] || die "TEST_ALONE_SECONDS must be a whole number, not '${ALONE_SECONDS}'."
 
 shopt -s nullglob
 files=("$1"/*.bats)
@@ -39,7 +43,8 @@ files=("${slow[@]}" "${others[@]}")
 
 LOGS="$(mktemp -d)"
 declare -A running=() started=()   # by process ID: the file, and when it started
-failed=()
+failed=() times=()   # times: "<seconds> <file>" of every finished file
+alone_since=""       # when only one file was left; stays empty if files never ran side by side
 tests=0 skipped=0
 
 # Every bats run is a process group of its own (`set -m`), so a stopped run can end all of its processes.
@@ -67,10 +72,11 @@ set -m
 # log_of <file>
 log_of() { printf '%s/%s.log' "${LOGS}" "$(basename "$1")"; }
 
-# finished <process ID> <exit code>: judge the file's run and print its line.
+# finished <process ID> <exit code> <time it ended>: judge the file's run and print its line.
 finished() {
-    local file="${running[$1]}" seconds=$((SECONDS - started[$1])) log planned ran problem=""
+    local file="${running[$1]}" seconds=$(($3 - started[$1])) log planned ran problem=""
     unset "running[$1]"
+    times+=("${seconds} ${file}")
     log="$(log_of "${file}")"
     planned="$(sed -n 's/^1\.\.\([0-9][0-9]*\)$/\1/p' "${log}" | head -n 1)"
     ran="$(grep -cE '^(not )?ok [0-9]' "${log}" || true)"
@@ -104,7 +110,10 @@ while [ "${next}" -lt "${#files[@]}" ] || [ "${#running[@]}" -gt 0 ]; do
     fi
     rc=0
     wait -n -p pid "${!running[@]}" || rc=$?
-    finished "${pid}" "${rc}"
+    now="${SECONDS}"
+    last="${running[${pid}]}"
+    finished "${pid}" "${rc}" "${now}"
+    if [ "${next}" -eq "${#files[@]}" ] && [ "${#running[@]}" -eq 1 ]; then alone_since="${now}"; fi
 done
 
 for file in "${files[@]}"; do
@@ -115,5 +124,10 @@ for file in "${failed[@]}"; do
     cat "$(log_of "${file}")"
 done
 [ "${#failed[@]}" -eq 0 ] || echo
+slowest="$(printf '%s\n' "${times[@]}" | sort -rn | sed -n '1,3 s/^\([0-9]*\) \(.*\)$/\2 (\1 s)/p' | paste -sd, | sed 's/,/, /g')"
+echo "==> Slowest files: ${slowest}"
+if [ -n "${alone_since}" ] && [ "$((now - alone_since))" -ge "${ALONE_SECONDS}" ]; then
+    echo "==> Note: ${last} ran alone for the last $((now - alone_since)) s, after all others had finished. Splitting it by topic would make the run shorter."
+fi
 echo "==> ${tests} tests in ${#files[@]} files, ${skipped} skipped, ${SECONDS} s; ${#failed[@]} failed files${failed[*]:+: ${failed[*]}}"
 [ "${#failed[@]}" -eq 0 ]

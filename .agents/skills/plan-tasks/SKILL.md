@@ -42,6 +42,7 @@ Small fixes that fit the **Fast Lane** (requested directly by the human, no spec
 3. **Design the task DAG:**
    * Decompose the spec into ordered tasks with explicit `dependencies` (IDs only).
    * Assign accurate `touches` paths (files or directories each task will edit) so `taskmd tracks` can compute conflict-free parallel tracks for Herdr workers.
+   * **A new topic gets a test file of its own in `touches`,** not the biggest existing one. Many test runners run files in parallel, but not the tests within one, so a file that every task adds to ends up slowing down the whole suite.
    * Include a final documentation/cleanup check if `docs/architecture.md` or an ADR must be updated.
 4. **Create task files in `tasks/`:**
    * Name files `NNN-<kebab-slug>.md` (e.g., `002-add-token-parser.md`).
