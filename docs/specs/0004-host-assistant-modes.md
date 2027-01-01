@@ -1,6 +1,6 @@
 # Spec 0004: Host Assistant Modes (Buddy and Captain)
 
-* **Status:** Approved (2026-12-29, after two reviews by a second agent); being implemented. Amended 2026-12-30: the human chooses where the Captain's clone is (§4.2, §4.6, decision M9). Amended 2026-12-31: every file that a CLI loads as rules or settings, and the container's setup, are protected as well (§4.5). Amended 2027-01-01: only the selected Docker is asked (§4.6), and green drafts wait for the human with `pr.ready_on_green: false` (§5). Amended again 2027-01-01: the clone has Git objects of its own, and the container lookup has a time limit (§4.6, §5)
+* **Status:** Implemented (2027-01-01, live run `tpl-073`); approved 2026-12-29, after two reviews by a second agent. Amended 2026-12-30: the human chooses where the Captain's clone is (§4.2, §4.6, decision M9). Amended 2026-12-31: every file that a CLI loads as rules or settings, and the container's setup, are protected as well (§4.5). Amended 2027-01-01: only the selected Docker is asked (§4.6), and green drafts wait for the human with `pr.ready_on_green: false` (§5). Amended again 2027-01-01: the clone has Git objects of its own, and the container lookup has a time limit (§4.6, §5)
 * **Date:** 2026-12-29
 * **Related ADRs:** `docs/adr/0015-host-assistant-modes.md` (Accepted; amends ADR-0006, ADR-0012 Decision 8, ADR-0013 Decision 2 and ADR-0014 Decisions 4 and 5), ADR-0005, ADR-0008, spec 0002 (Phase 2 is a precondition), spec 0003
 
@@ -242,19 +242,19 @@ It needs bash 3.2, `git`, `gh` and `docker` on the host, like the other host scr
 
 ## 7. Acceptance Criteria
 
-* [ ] `AGENTS.md` defines both modes, Buddy as the default, and the only way into Captain mode.
-* [ ] `captain.allowed` is `false` by default; the reader and the settings table in `README.md` know it, and the reader rejects `true` without the `approval` gate.
-* [ ] `captain.sh start` refuses unless the project allows it, the gate is `approval` and its ruleset is active; it also refuses in the container, and while another run is active unless `--replace` is given.
-* [ ] Without `--hours` a run has no time limit; with it, `merge` refuses afterwards. `merge` and `stop` refuse a missing or wrong key, and so do `exec` and `herdr` while a run is active.
-* [ ] The human chooses the place of the clone. `register` refuses the project's folder, a place that a container mounts, and a move during a run; there is one record per project, wherever the clone is.
-* [ ] `captain.sh` refuses to run from any place but the noted one, and from a dirty clone. `start` and `merge` update the clone first, and stop if the script itself changed.
-* [ ] `captain.sh merge` refuses for each failed condition of §4.5 without writing anything, and otherwise leaves a review with the required content, pinned to `<sha>`, and merges exactly that commit. After a failed merge its approval is dismissed.
-* [ ] It uses the admin bypass only for a PR by the human's account, and never with a check that isn't green.
-* [ ] Container lookup works with the path spellings of Git Bash, PowerShell and Dev Containers.
-* [ ] The skill covers the loop, the list of §4.4 and the report, without naming a CLI.
-* [ ] `just init-project` deletes this spec and keeps the script, the skill and the ADR.
-* [ ] The live run of §8 passes.
-* [ ] `just check-template` passes.
+* [x] `AGENTS.md` defines both modes, Buddy as the default, and the only way into Captain mode.
+* [x] `captain.allowed` is `false` by default; the reader and the settings table in `README.md` know it, and the reader rejects `true` without the `approval` gate.
+* [x] `captain.sh start` refuses unless the project allows it, the gate is `approval` and its ruleset is active; it also refuses in the container, and while another run is active unless `--replace` is given.
+* [x] Without `--hours` a run has no time limit; with it, `merge` refuses afterwards. `merge` and `stop` refuse a missing or wrong key, and so do `exec` and `herdr` while a run is active.
+* [x] The human chooses the place of the clone. `register` refuses the project's folder, a place that a container mounts, and a move during a run; there is one record per project, wherever the clone is.
+* [x] `captain.sh` refuses to run from any place but the noted one, and from a dirty clone. `start` and `merge` update the clone first, and stop if the script itself changed.
+* [x] `captain.sh merge` refuses for each failed condition of §4.5 without writing anything, and otherwise leaves a review with the required content, pinned to `<sha>`, and merges exactly that commit. After a failed merge its approval is dismissed.
+* [x] It uses the admin bypass only for a PR by the human's account, and never with a check that isn't green.
+* [x] Container lookup works with the path spellings of Git Bash, PowerShell and Dev Containers.
+* [x] The skill covers the loop, the list of §4.4 and the report, without naming a CLI.
+* [x] `just init-project` deletes this spec and keeps the script, the skill and the ADR.
+* [x] The live run of §8 passes.
+* [x] `just check-template` passes.
 
 ## 8. Verification Plan
 
