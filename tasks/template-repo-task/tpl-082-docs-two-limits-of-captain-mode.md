@@ -1,7 +1,7 @@
 ---
 id: "tpl-082"
 title: "Docs: green drafts that wait for the human, and the one Docker that captain.sh sees"
-status: pending
+status: in-progress
 priority: low
 dependencies: ["tpl-072"]
 touches:
