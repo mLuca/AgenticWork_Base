@@ -167,7 +167,7 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
 | `agents.worker` | `agy`, `claude`, `codex`, `shell` | `claude` | `just herdr-start`, `just herdr-add-worker` |
 | `agents.reviewer` | the same | `codex` | `just herdr-start`; a different CLI than the Worker's gives a more independent review |
 | `pr.max_open` | 1 to 5 | `2` | `just pick` stops while this many agent PRs are open |
-| `pr.ready_on_green` | `true`, `false` | `true` | `just pr-status`; with `false` a green PR stays a draft until you mark it ready |
+| `pr.ready_on_green` | `true`, `false` | `true` | `just pr-status`; with `false` a green PR stays a draft until you mark it ready, [in Captain mode too](#four-facts-before-you-allow-it) |
 | `pr.ci_timeout_minutes` | 1 to 9999 | `50` | `just pr-status`: how long it waits for CI |
 | `pr.gate_paths` | list of files and directories | `[]` | `just publish` lists changes to them under **Gate changes**, in addition to the built-in paths (`justfile`, `scripts`, `tests`, `.github`, `.agenticwork.json`, …). Plain paths, no patterns |
 | `verify.timeout_seconds` | 1 to 86400 | `600` | `just verify`: limit per command |
@@ -259,6 +259,8 @@ You can also work with an assistant **on the host**, outside the container: Clau
    * completes a task with the tag `human`;
    * comes from a fork, or from a branch that isn't `task/*`, `plan/*` or `fix/*`, such as a Dependabot PR.
 
+   **With `pr.ready_on_green: false`, every PR by the agents waits for you as well.** It stays a draft when CI is green. `captain.sh` refuses drafts, and a Captain doesn't mark them ready. So you have to mark each one ready on GitHub before the Captain can merge it. If you don't want that, leave the setting at `true`.
+
 **What holds a Captain back, and how firmly:**
 
 | Who enforces it | What | How firm it is |
@@ -293,6 +295,7 @@ You only talk to the assistant. It runs `captain.sh` for you.
 
    The time limit is optional. The assistant tells you the full name of the repository on GitHub. Check it, because the assistant knows it from a file that the container can change.
 2. **Say where the Captain's clone goes.** A Captain doesn't work in your project folder, because the container can write there. It has its own clone of GitHub's `main`. The first time, the assistant asks you for a folder, suggests `~/.agenticwork/<owner>/<repo>/main` and waits for your answer. You can also name the folder in your request. No container may mount it, and it can't be the project's folder, a folder in it or a folder around it. The assistant creates the clone and notes the place. Later runs use it again, and the assistant tells you which one it is.
+   * **If you use more than one Docker, or a remote one,** check the containers yourself. `captain.sh` asks only the Docker that the `docker` command uses at that moment (its context, or `DOCKER_HOST`). It doesn't see the containers of a second Docker on your computer. If a remote Docker is selected, it sees none of your computer's containers. Make sure that no container it can't see mounts the clone, the folder `~/.agenticwork/<owner>/<repo>` with the record of the run, or a folder in or around them.
    * **To change the place,** name the new folder while no run is active. The old clone stays on the disk. The assistant deletes it only if you agree, because it can hold work that was never pushed.
 3. **Open the session in the clone.** If the assistant was started in the project folder, it asks you to start a new session in the clone and to ask for Captain mode again there. The reason: a CLI loads settings from the folder it starts in, and the container can change those in the project folder. Nothing enforces this step.
 4. **Follow the run:**
