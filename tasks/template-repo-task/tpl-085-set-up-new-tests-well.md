@@ -1,7 +1,7 @@
 ---
 id: "tpl-085"
 title: "Set up new tests well from the start, and stop a test file before it grows too big"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-083"]
 touches:
