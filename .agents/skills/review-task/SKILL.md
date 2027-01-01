@@ -20,6 +20,7 @@ Your context may be new: the Worker usually sends `/clear` before round 1. Every
 4. Task state (status, tags, worklog) lives in the **Worker's working tree**. Write your verdict ONLY with `WORKER_TREE=<worktree> just verdict ...` (or `taskmd -d "$WORKER_TREE/tasks" ...` for reads). NEVER run a plain `taskmd set` / `taskmd worklog` inside your review clone—it would only change a throwaway copy and the verdict would be lost.
 5. NEVER run `git add` / `git commit` in the Worker's tree: you could sweep up its half-staged work. The Worker commits your verdict.
 6. NEVER push, publish, comment on or merge a PR, and never read `.env`: you do not need the GitHub token. The Worker publishes after your approval (`just publish`). The human merges, or a host Captain (an assistant on the host in Captain mode, ADR-0015), but never an agent in the container.
+7. **Don't repeat the gate or any part of it:** no linter and no whole test file or suite that it already ran, even if the task's `verify:` block or its Verification section lists it. In `AgenticWork_Base`, `just check-template` runs shellcheck on every script and test, and runs every test file in `tests/`. The only exceptions are the cases in step 1.
 </HARD-GATE>
 
 ## Procedure
@@ -50,7 +51,7 @@ git log --oneline origin/main..HEAD
 ```
 * Read the linked spec in `docs/specs/` (or referenced ADR for standalone chores), `docs/architecture.md`, and relevant ADRs in `docs/adr/` from the clone at the reviewed commit.
 
-**Don't repeat the gate.** `just handoff` ran it, refuses to hand off if it fails, and names the commit that passed: `gate=<recipe> passed at <gate sha>`. CI runs it again in a clean clone before every merge. Check two things instead:
+**Don't repeat the gate, or any part of it.** `just handoff` ran it, refuses to hand off if it fails, and names the commit that passed: `gate=<recipe> passed at <gate sha>`. CI runs it again in a clean clone before every merge. Check two things instead:
 1. The worklog has this round's entry, `Worker (Round <N>/3): ... passed (exit 0) at <gate sha>`, with the same commit as the envelope.
 2. Nothing outside `tasks/` changed since: `git merge-base --is-ancestor <gate sha> HEAD && git diff --exit-code <gate sha> HEAD -- . ':(exclude)tasks'` exits 0 and prints nothing.
 
@@ -61,9 +62,9 @@ Run the gate (`just check`, or `just check-template` in `AgenticWork_Base`) your
 * no `just handoff` ran for this branch, and the message names no commit that passed (a Fast Lane `fix/*` branch), or a host Captain wrote the PR (see "PRs by a host Captain" below).
 
 What you do run, in the clone (install dependencies there first if the toolchain needs them):
-* Single tests, whenever they help to check a finding.
+* A single test by its name, to check a concrete finding (with bats: `--filter`). Not a whole file, and not to be on the safe side.
 * Test files that CI skips, if the change touches what they cover. In `AgenticWork_Base` these are the tests that need the container: the real Herdr (`tests/herdr-start.bats`), Codex' guards (`tests/render-guards.bats`) and the git identity (`tests/git-identity.bats`).
-* The task's `verify:` commands that the gate doesn't cover. `just verify <id>` runs all of them, so use it only if none repeats the gate.
+* The task's `verify:` commands that the gate doesn't cover. Look up first what the gate runs (`justfile`, in `AgenticWork_Base` also `template.just`), and leave out what it covers. `just verify <id>` runs all of them, so use it only if the gate covers none.
 
 A file that is missing from the commit, because it is ignored or exists only in the Worker's tree, no longer shows up here, but in CI. If the diff refers to a file you can't find in the clone, that is a finding.
 

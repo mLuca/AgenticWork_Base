@@ -347,7 +347,7 @@ complete_t1() {
         [[ "${output}${stderr}" != *tok-secret* ]] || fail "the token was printed"
         if [ "${tier}" = 2 ]; then
             assert_output_lacks "${own}"
-            assert_output_contains "rely on that gate run unless the skill names a reason to repeat it"
+            assert_output_contains "rely on that gate run and repeat neither it nor a linter or whole test file that it covers, unless the skill names a reason"
         else
             assert_output_contains "${own}"
         fi

@@ -127,7 +127,7 @@ Common commands:
 * `just verify <id> [<seconds>]` — run task-level `verify:` checks (in addition to the gate, which they don't list). Use it instead of plain `taskmd verify`, which counts every command that takes longer than 60 seconds as failed, even if it passes; the recipe allows `verify.timeout_seconds`, 600 by default
 * `taskmd validate` — validate all task frontmatter
 
-Every feature task must link to its parent spec (`docs/specs/...`); small standalone chores or bug fixes may reference an ADR or issue context directly. Every task file must list accurate `touches:` paths, define testable Acceptance Criteria, and specify concrete Verification commands (ideally in a `verify:` frontmatter block).
+Every feature task must link to its parent spec (`docs/specs/...`); small standalone chores or bug fixes may reference an ADR or issue context directly. Every task file must list accurate `touches:` paths, define testable Acceptance Criteria, and specify concrete Verification commands (in a `verify:` frontmatter block only those that the gate doesn't cover).
 
 ---
 
