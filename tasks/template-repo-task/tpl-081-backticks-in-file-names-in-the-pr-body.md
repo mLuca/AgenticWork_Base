@@ -1,7 +1,7 @@
 ---
 id: "tpl-081"
 title: "just publish: show file names with backticks correctly in the PR body"
-status: pending
+status: in-progress
 priority: low
 dependencies: ["tpl-079"]
 touches:
