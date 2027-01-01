@@ -1,7 +1,7 @@
 ---
 id: "tpl-080"
 title: "captain.sh: refuse a clone with borrowed or hard-linked objects, and limit the time of the container lookup"
-status: pending
+status: in-progress
 priority: medium
 dependencies: ["tpl-078"]
 touches:
