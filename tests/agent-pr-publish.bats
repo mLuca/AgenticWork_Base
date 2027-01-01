@@ -195,6 +195,51 @@ setup() {
     assert_gates "${gate[@]#./}" 'scripts/e?f' 'a?b/CLAUDE.md' 'own dir/?'
 }
 
+@test "publish: a file name with backticks is one code span in the Gate changes" {
+    completed_task
+    change 'scripts/a`@someone`b' 'scripts/a``b`c' 'scripts/end`' '`start/AGENTS.md' '```/CLAUDE.md' scripts/plain.sh 'scripts/space '
+    github_ready
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 0 ] || fail "${stderr}"
+    # The fence is longer than any row of backticks in the name. Markdown removes one space on each side again.
+    cat > "${BATS_TEST_TMPDIR}/want" <<'LIST'
+- ```` ```/CLAUDE.md ````
+- `` `start/AGENTS.md ``
+- `` scripts/a`@someone`b ``
+- ``` scripts/a``b`c ```
+- `` scripts/end` ``
+- `scripts/plain.sh`
+- `scripts/space `
+LIST
+    gh_call create | sed -n '/^## Gate changes/,$p' | grep '^- ' > "${BATS_TEST_TMPDIR}/got"
+    diff <(LC_ALL=C sort "${BATS_TEST_TMPDIR}/want") <(LC_ALL=C sort "${BATS_TEST_TMPDIR}/got") || fail "the list differs"
+}
+
+@test "publish: without a repository name, the task's path is one code span as well" {
+    completed_task
+    git remote set-url origin git@github.com:acme/widgets.git
+    # Without a token, the body is in the commands for the host.
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 3 ] || fail "${stderr}"
+    output="${stderr}"
+    assert_output_contains '- Task: t-1 (`tasks/grp/t-1-one.md`)'
+    assert_output_contains '- Spec: 0007-widgets (`docs/specs/0007-widgets.md`)'
+    git mv tasks/grp/t-1-one.md 'tasks/grp/t-1-a`@someone`b.md'
+    commit_all "rename"
+    run --separate-stderr pr publish t-1
+    [ "${status}" -eq 3 ] || fail "${stderr}"
+    output="${stderr}"
+    assert_output_contains '- Task: t-1 (`` tasks/grp/t-1-a`@someone`b.md ``)'
+}
+
+@test "publish: as_code is the same as in captain.sh" {
+    for script in captain agent-pr; do
+        sed -n '/^as_code() {$/,/^}$/p' "${REPO_ROOT}/scripts/${script}.sh" > "${BATS_TEST_TMPDIR}/${script}"
+        [ -s "${BATS_TEST_TMPDIR}/${script}" ] || fail "${script}.sh has no as_code"
+    done
+    diff "${BATS_TEST_TMPDIR}/captain" "${BATS_TEST_TMPDIR}/agent-pr" || fail "captain.sh and agent-pr.sh differ"
+}
+
 @test "publish: a deleted file, a link and an ignored submodule in the place of a folder are gate changes" {
     change sub/CLAUDE.md
     git update-ref refs/remotes/origin/main HEAD
