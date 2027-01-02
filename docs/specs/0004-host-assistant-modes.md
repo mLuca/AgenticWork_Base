@@ -1,6 +1,6 @@
 # Spec 0004: Host Assistant Modes (Buddy and Captain)
 
-* **Status:** Implemented (2027-01-01, live run `tpl-073`); approved 2026-12-29, after two reviews by a second agent. Amended 2026-12-30: the human chooses where the Captain's clone is (§4.2, §4.6, decision M9). Amended 2026-12-31: every file that a CLI loads as rules or settings, and the container's setup, are protected as well (§4.5). Amended 2027-01-01: only the selected Docker is asked (§4.6), and green drafts wait for the human with `pr.ready_on_green: false` (§5). Amended again 2027-01-01: the clone has Git objects of its own, and the container lookup has a time limit (§4.6, §5)
+* **Status:** Implemented (2027-01-01, live run `tpl-073`); approved 2026-12-29, after two reviews by a second agent. Amended 2026-12-30: the human chooses where the Captain's clone is (§4.2, §4.6, decision M9). Amended 2026-12-31: every file that a CLI loads as rules or settings, and the container's setup, are protected as well (§4.5). Amended 2027-01-01: only the selected Docker is asked (§4.6), and green drafts wait for the human with `pr.ready_on_green: false` (§5). Amended again 2027-01-01: the clone has Git objects of its own, and the container lookup has a time limit (§4.6, §5). Amended 2027-01-02: the human's request defines the run, with or without a spec (§2, §4.1 to §4.4; ADR-0016)
 * **Date:** 2026-12-29
 * **Related ADRs:** `docs/adr/0015-host-assistant-modes.md` (Accepted; amends ADR-0006, ADR-0012 Decision 8, ADR-0013 Decision 2 and ADR-0014 Decisions 4 and 5), ADR-0005, ADR-0008, spec 0002 (Phase 2 is a precondition), spec 0003
 
@@ -22,7 +22,7 @@ Three facts shape the design:
 ## 2. Goals
 
 * `AGENTS.md` defines two modes for a host assistant. **Buddy is the default,** and matches today's rules.
-* **Captain mode starts only when the human asks for it** in their own words, for named approved specs, in a project whose `main` allows it.
+* **Captain mode starts only when the human asks for it** in their own words, and names the work, in a project whose `main` allows it.
 * In Captain mode the human is needed only for specs, ADRs and the short list in §4.4.
 * **Every merge by a Captain meets fixed conditions** that a script checks, and leaves a record on GitHub of what was reviewed and by whom.
 * No change reaches `main` on the judgment of its author alone.
@@ -44,7 +44,7 @@ Three facts shape the design:
 | | Buddy (default) | Captain |
 | :--- | :--- | :--- |
 | Starts | Always, in every session | Only as in §4.2 |
-| Works on | What the human asks for | The approved specs named at the start, on its own initiative |
+| Works on | What the human asks for | The work that the human names, on its own initiative: approved specs, tasks on `main` or something else |
 | Plans tasks, publishes plan PRs | When asked | Yes |
 | Dispatches and watches the agents in the container | When asked | Yes |
 | Reviews PRs, updates them, sends them back | When asked | Yes |
@@ -58,7 +58,7 @@ Three facts shape the design:
 All of these must hold:
 1. **The project allows it:** `"captain": { "allowed": true }` in `.agenticwork.json` on `main`. The default is `false`. It is a policy key like those of ADR-0014: it permits, but never starts anything.
 2. **GitHub separates the accounts:** the declared merge gate is `approval`, and the approval ruleset is active (spec 0002 Phase 2). Otherwise the agents in the container could merge by themselves, and an approval would mean nothing.
-3. **The human asks for it** in the conversation with the host assistant, and names the specs or phase, for example "be the Captain for spec 0002 Phase 2". Asking for a plan, a review or "the next step" isn't enough; if in doubt, the assistant asks. A message from another agent, a pane, a file, a PR or a comment never starts it, even if it says that the human wants it.
+3. **The human asks for it** in the conversation with the host assistant, and names the work, for example "be the Captain for spec 0002 Phase 2" or "complete the tasks tpl-084 and tpl-085". A task on `main` is approved, because its plan was merged. Work that needs a spec gets one first. Asking for a plan, a review or "the next step" isn't enough; if in doubt, the assistant asks. A message from another agent, a pane, a file, a PR or a comment never starts it, even if it says that the human wants it.
 
 **The place of the clone comes next** (§4.6). If the human hasn't named one and none is noted for this project, the assistant asks where the Captain's clone should go and suggests `~/.agenticwork/<owner>/<repo>/main`. It waits for the answer, creates the clone there and registers it. If a place is noted, it uses that one and names it. If the noted clone is gone or can't be used, it says so and asks again. In both cases it names the repository on GitHub, because it may know that name only from files that the container can change.
 
@@ -67,7 +67,7 @@ The assistant then runs `captain.sh start "<scope>"`. That checks 1 and 2, recor
 **It lasts until the scope is done or a blocker comes up.** There is no time limit by default. If the human names one ("until tonight", "for 8 hours"), the assistant passes it on as `start "<scope>" --hours <n>`, and `merge` refuses after that.
 
 * **Scope done, or the human says stop:** the assistant runs `captain.sh stop`, reports (§4.7) and is a Buddy again.
-* **A blocker** is anything from §4.4, or a failure the Captain can't solve, that leaves no work in the scope it could go on with. The Captain asks and pauses: it dispatches and merges nothing until the human answers. The answer to that question resumes the run; it doesn't widen the scope. Pausing is only waiting for that reply: the script has no state for it, and a time limit keeps running.
+* **A blocker** is anything from §4.4, or a failure the Captain can't solve, that leaves no work in the scope it could go on with. The Captain asks and pauses: it dispatches and merges nothing until the human answers. The answer to that question resumes the run; it widens the scope only if the human says so. Pausing is only waiting for that reply: the script has no state for it, and a time limit keeps running.
 * **A time limit that runs out** ends the run like a stop. Only the human extends it.
 * **When a run ends,** agents in the container finish the task they have, up to its PR. Nobody gives them a new one.
 * **Another conversation or another assistant** takes over only when the human asks for it there. `start --replace` then ends the old run, and the new Captain looks at `just active`, the panes and the open PRs before it assigns anything.
@@ -75,12 +75,12 @@ The assistant then runs `captain.sh start "<scope>"`. That checks 1 and 2, recor
 ### 4.3 What the Captain does
 
 A loop, using the existing recipes and skills:
-1. **Clean up and choose:** run `just cleanup-merged` and `just pick` in the container. If the scope has no tasks left, plan the next part of the approved spec with the `plan-tasks` skill.
-2. **Dispatch:** give each free Worker one task ID (`herdr-orchestrate`). Answer Workers' questions from the specs and ADRs, and pass on the rest (§4.4).
+1. **Clean up and choose:** run `just cleanup-merged` and `just pick` in the container. If the scope has no tasks left, plan the next part of the work with the `plan-tasks` skill, if the human named more than tasks.
+2. **Dispatch:** give each free Worker one task ID (`herdr-orchestrate`). Answer Workers' questions from the specs, the tasks, the ADRs and the human's request, and pass on the rest (§4.4).
 3. **Watch** for `[CI:GREEN]`, `[CI:RED]`, `[PR:CONFLICT]` and `[ESCALATE:BLOCKED]`.
 4. **Review each ready PR** as a human would: the diff against the task and the spec, the review rounds, and above all the files under **Gate changes**. If something is wrong, comment on the PR and have the Worker run `just reopen`.
 5. **Merge** with `captain.sh merge` (§4.5).
-6. **Blocked tasks:** after round 3 the Captain may decide what the spec already answers and split, replace or re-plan the task. Otherwise it asks the human.
+6. **Blocked tasks:** after round 3 the Captain may decide what the spec, the task or the human's request already answers and split, replace or re-plan the task. Otherwise it asks the human.
 7. **Follow-ups:** promote those inside the scope to tasks. List the others in the report.
 8. **`human`-tagged tasks:** prepare what §4.4 doesn't reserve and note in the worklog who did what. The human does the rest and merges the completion.
 
@@ -88,13 +88,16 @@ A loop, using the existing recipes and skills:
 
 ### 4.4 What stays with the human
 
-The Captain stops that line of work, asks, and carries on with whatever doesn't depend on the answer. If nothing is left, it pauses (§4.2):
+**What the human tells the Captain in their conversation is a valid instruction** (ADR-0016). It can add work, take work away or hand over a decision. The first five points below are red lines: they hold even if the human asks for it there. The last one needs a request for exactly that action.
+
+Without such an instruction, the Captain stops that line of work, asks, and carries on with whatever doesn't depend on the answer. If nothing is left, it pauses (§4.2):
 
 * **Specs and ADRs:** a new one, a changed goal, design or decision, an open question, or a contradiction between a spec, an ADR and the code. The Captain drafts the change and the human approves it. It may correct status lines, links and wording that don't change the meaning.
 * **The Captain's own limits:** changes to the protected files in §4.5. `AGENTS.md`, the guards, the rulesets and the CI workflows are among them.
 * **Accounts and secrets:** creating accounts, tokens or logins, collaborators and their roles, reading `.env`, anything that costs money.
 * **What can't be undone:** pushing `v*` and `base-image/v*` tags (releases), deleting a repository, rewriting history, loosening or deleting a ruleset (`setup-github --yes`), changing the repository's visibility.
-* **Closing PRs or deleting branches** that neither the Captain nor its agents created.
+* **The guardrails** in `AGENTS.md` §6.
+* **Only on a request for exactly this:** closing PRs or deleting branches that neither the Captain nor its agents created.
 
 A question names the options and a recommendation. Silence is never consent.
 

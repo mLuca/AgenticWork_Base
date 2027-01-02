@@ -18,7 +18,7 @@ Turn an approved spec (`docs/specs/NNNN-<slug>.md`) into atomic, testable Markdo
 </HARD-GATE>
 
 **In Captain mode** (an assistant on the host, `AGENTS.md` §3; `captain` skill) these steps differ:
-* **Scope:** plan only the approved specs that the human named for the run. An open question about a spec goes to the human.
+* **Scope:** plan only the work that the human named for the run: approved specs, or a fix or chore that needs no spec. An open question about a spec goes to the human.
 * **Steps 1 and 6:** the branch is made in a linked worktree of the host Captain's own clone, pushed with the human's login (`captain` skill, "PRs That You Write"). Never use the shared checkout for it.
 * **`just` and `taskmd`** may be missing on the host. `just active` runs through `captain.sh exec`. Without `taskmd`, take the next ID from `tasks/` on `origin/main` and the open `plan/*` PRs, and edit the files by hand. The Reviewer's gate and CI validate them.
 * **Step 7:** instead of the human, another agent reviews the plan, and the host Captain approves the task list by merging the PR.

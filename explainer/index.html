@@ -476,7 +476,8 @@ footer{margin:60px 0 0;padding:20px 0;border-top:1px solid var(--border);color:v
         <li><code>0012</code> Agents publish draft PRs, you merge — <i>merge rule amended by 0013, 0014, 0015</i></li>
         <li><code>0013</code> Agent-agnostic guards — <i>partly implemented; amended by 0014, 0015</i></li>
         <li><code>0014</code> Project configuration — <i>partly implemented; amended by 0015</i></li>
-        <li><code>0015</code> Host assistant modes — <i>implemented</i></li>
+        <li><code>0015</code> Host assistant modes — <i>implemented; amended by 0016</i></li>
+        <li><code>0016</code> Your request defines a Captain run</li>
       </ul></div>
   </div>
 </section>
@@ -613,22 +614,22 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
 <section id="host-modes" class="sub-sec">
   <div class="crumb reveal"><span>Project files</span><span class="sep">›</span><span>Agent GitHub layer</span><span class="sep">›</span><b>Buddy &amp; Captain mode</b></div>
   <h3 class="reveal">2.8 · Buddy and Captain mode — an assistant on your machine</h3>
-  <p class="lede reveal">You can also work with an assistant <b>on the host</b>, outside the container. It uses your own <code>gh</code> login, in one of two modes (ADR-0015). Agents <b>in the container</b> never approve or merge, whatever mode that assistant is in.</p>
+  <p class="lede reveal">You can also work with an assistant <b>on the host</b>, outside the container. It uses your own <code>gh</code> login, in one of two modes (ADR-0015, ADR-0016). Agents <b>in the container</b> never approve or merge, whatever mode that assistant is in.</p>
   <div class="tablewrap reveal"><table>
     <thead><tr><th></th><th>Buddy (default)</th><th>Captain mode</th></tr></thead>
     <tbody>
       <tr><td><b>When</b></td><td>In every session</td><td>Only if the project allows it <b>and</b> you ask for it in the chat</td></tr>
-      <tr><td><b>Works on</b></td><td>What you ask for</td><td>Approved specs that you name. It plans the tasks, gives them to the Workers and reviews the PRs on its own</td></tr>
+      <tr><td><b>Works on</b></td><td>What you ask for</td><td>The work that you name: approved specs, tasks or something else. It plans the tasks, gives them to the Workers and reviews the PRs on its own</td></tr>
       <tr><td><b>Approves and merges PRs</b></td><td>Never. It gives you a recommendation</td><td>Yes, through <code>scripts/captain.sh merge</code></td></tr>
       <tr><td><b>You</b></td><td>Approve specs and task lists, and merge every PR</td><td>Approve specs and ADRs, answer questions, and merge the PRs that still wait for you (fact 4)</td></tr>
     </tbody></table></div>
-  <p class="reveal"><b>How to choose:</b> stay with the Buddy if you want to see every change before it reaches <code>main</code>. Captain mode is for approved specs that already answer most questions, if you accept the four facts below. <b>State on 2027-01-01:</b> it is allowed in this repository, and there has been one supervised run, with Claude Code on Windows, for three small tasks. Other CLIs as Captain and macOS haven’t been tried.</p>
+  <p class="reveal"><b>How to choose:</b> stay with the Buddy if you want to see every change before it reaches <code>main</code>. Captain mode is for work whose specs or tasks already answer most questions, if you accept the four facts below. <b>State on 2027-01-02:</b> it is allowed in this repository, and there have been two runs, with Claude Code on Windows, for five small tasks. Other CLIs as Captain and macOS haven’t been tried.</p>
 
   <h4 class="reveal" id="captain-facts" style="margin-top:26px">Four facts before you allow it</h4>
   <div class="grid g2">
     <div class="callout warn reveal"><b class="t">1 · GitHub can’t tell a Captain from you</b>It works with your login and your admin rights. Its approvals and merges appear under your name. Only the text of the review says that a Captain wrote it.</div>
-    <div class="callout warn reveal"><b class="t">2 · A change can reach <code>main</code> without any human having seen it</b>Your approved spec, the review by another agent, CI and the Captain’s own review are all that is left. A mistake that all four miss lands on <code>main</code>, and can only be reverted afterwards. This includes changes to most scripts and tests, which decide what the checks prove.</div>
-    <div class="callout warn reveal"><b class="t">3 · A run has no time limit unless you name one</b>It can go on for days. It ends when the named specs are done, when you say stop, or when your time limit is over.</div>
+    <div class="callout warn reveal"><b class="t">2 · A change can reach <code>main</code> without any human having seen it</b>Your approved spec or task, the review by another agent, CI and the Captain’s own review are all that is left. A mistake that all four miss lands on <code>main</code>, and can only be reverted afterwards. This includes changes to most scripts and tests, which decide what the checks prove.</div>
+    <div class="callout warn reveal"><b class="t">3 · A run has no time limit unless you name one</b>It can go on for days. It ends when the named work is done, when you say stop, or when your time limit is over.</div>
     <div class="callout warn reveal"><b class="t">4 · Some PRs still wait for you</b><code>captain.sh</code> refuses a PR that changes a <b>protected file</b> (for example <code>AGENTS.md</code>, <code>.agenticwork.json</code>, the CI workflows, the rulesets or <code>captain.sh</code> itself; the full list is in the script), that completes a task with the tag <code>human</code>, or that comes from a fork or from Dependabot. With <code>pr.ready_on_green: false</code>, every green PR by the agents also stays a draft, and the Captain can merge it only after you have marked it ready.</div>
   </div>
 
@@ -638,7 +639,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
     <tbody>
       <tr><td><b>GitHub</b></td><td>Every change to <code>main</code> needs a PR with green required checks. No force push to <code>main</code>, and nobody deletes it</td><td>It holds for a Captain too, while the rulesets are in place. But your admin login could change them. The required approval stops the agents’ account, <b>not</b> a Captain: your login can give it, and can bypass it</td></tr>
       <tr><td><b>Only <code>scripts/captain.sh</code></b></td><td>It merges only during an active run, and only the exact commit that was reviewed. Fact 4 applies. A task needs the Reviewer’s <code>approved</code> tag. Other PRs, and every PR from your account, need the name of a second reviewer</td><td>It holds only while the assistant uses the script. With your login it could merge without it. The script also can’t check whether the named reviewer really did the review</td></tr>
-      <tr><td><b>Only instructions</b></td><td>The assistant uses the script at all, and starts a run only when you ask. It keeps to the named specs. It asks you about specs, ADRs, accounts, secrets, costs and release tags. What it writes in a review is true</td><td>An assistant can misunderstand or ignore instructions. It also reads text from the container, which can try to mislead it</td></tr>
+      <tr><td><b>Only instructions</b></td><td>The assistant uses the script at all, and starts a run only when you ask. It keeps to the work you named. It leaves specs, ADRs, accounts, secrets, costs and release tags to you. What it writes in a review is true</td><td>An assistant can misunderstand or ignore instructions. It also reads text from the container, which can try to mislead it</td></tr>
     </tbody></table></div>
 
   <h4 class="reveal" style="margin-top:26px">Allow it, start it, stop it</h4>
@@ -686,7 +687,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
     <div class="grid g3" style="margin-top:6px">
       <div class="card tone t-task reveal"><h4>Commit before you hand off</h4><p>The Reviewer works from a clone, which sees only <b>commits</b>. So the Worker sets <code>in-review</code>, logs the handoff <i>and commits <code>tasks/</code></i> before sending the message — and commits each verdict the moment it arrives.</p></div>
       <div class="card tone t-agent reveal"><h4>Task state has one home</h4><p>Status, tags and worklog live in the <b>Worker tree</b>. The Reviewer reaches them through <code>taskmd -d</code> — also to read the round number, so the 3-round breaker can’t miscount.</p></div>
-      <div class="card tone t-safe reveal"><h4>A circuit breaker, not a loop</h4><p>Round 3 with blocking issues ⇒ <code>blocked</code>, <code>[ESCALATE:BLOCKED]</code> to the Worker <i>and</i> you, and everybody stops. You decide what to change. A host Captain may decide only what the approved spec already answers.</p></div>
+      <div class="card tone t-safe reveal"><h4>A circuit breaker, not a loop</h4><p>Round 3 with blocking issues ⇒ <code>blocked</code>, <code>[ESCALATE:BLOCKED]</code> to the Worker <i>and</i> you, and everybody stops. You decide what to change. A host Captain may decide only what the approved spec, the task or your request already answers.</p></div>
     </div>
   </div>
 
@@ -710,7 +711,7 @@ herdr                           <span class="c"># attach (detach: ctrl+b q)</spa
           <tr><td>CI is red or the PR conflicts</td><td>The Worker runs <code>just reopen</code> and fixes it in the next review round</td></tr>
           <tr><td><code>herdr-start.sh</code> refuses to run</td><td>Not inside the container (<code>AGENTIC_WORK_CONTAINER</code> unset)</td></tr>
           <tr><td><code>herdr-add-worker</code>: the Reviewer “was not started by <code>just herdr-start</code>”</td><td>Herdr restored the workspace after a restart and resumed its agents without their setup → <code>just herdr-stop</code>, then <code>just herdr-start</code>, in a terminal outside Herdr. If other projects use the same server: <code>herdr workspace close &lt;id&gt;</code> instead of <code>herdr-stop</code></td></tr>
-          <tr><td>Task <code>blocked</code> after round 3</td><td>Deadlock summary is in the worklog → you decide: change the spec, split the task, or overrule. A host Captain may do so only if the approved spec already gives the answer</td></tr>
+          <tr><td>Task <code>blocked</code> after round 3</td><td>Deadlock summary is in the worklog → you decide: change the spec, split the task, or overrule. A host Captain may do so only if the approved spec, the task or your request already gives the answer</td></tr>
         </tbody></table></div>
     </div>
   </div>
@@ -1008,7 +1009,7 @@ const GLOSSARY=[
 ['Base image','<code>agentic-work-base:&lt;version&gt;</code>: the shared Docker image with all agent tooling.'],
 ['Buddy','The default mode of an assistant on the host: it helps when you ask, and never approves or merges.'],
 ['Captain','The dispatcher, who plans tasks and hands them to the Workers: you, a dedicated pane, or a host Captain during its run. The role includes no right to merge.'],
-['Captain mode','A mode of an assistant on the host, then called a <b>host Captain</b>. It works through approved specs that you name, and approves and merges PRs through <code>scripts/captain.sh</code>. It needs <code>captain.allowed</code> and your request in the chat.'],
+['Captain mode','A mode of an assistant on the host, then called a <b>host Captain</b>. It completes the work that you name, such as specs or tasks, and approves and merges PRs through <code>scripts/captain.sh</code>. It needs <code>captain.allowed</code> and your request in the chat.'],
 ['Dev container','The per-project Docker container your IDE opens; the agents’ sandbox.'],
 ['Gate','A point where a human must approve (spec, task list, merge; in Captain mode a host Captain takes over the last two) — or a check that must pass (<code>just check</code>).'],
 ['Herdr','Terminal multiplexer for agents: persistent server, panes, and <code>agent prompt/wait</code> messaging.'],
@@ -1176,7 +1177,7 @@ DIAGRAMS.tasklife={id:'tasklife',label:'Task status lifecycle',title:'Task statu
   N('rev','human',{c:2,r:0},'in-review','handed off','`just handoff <id> <round>` ran the gate, logged the round and committed `tasks/`. The Reviewer works from that commit.'),
   N('appr','repo',{c:3,r:0},'in-review + approved','Worker completes & publishes','`just verdict <id> approve` added the `approved` tag; the Worker sets `completed` on the branch, runs `just publish` and waits for green CI. Dependent tasks are still blocked.'),
   N('done','repo',{c:4,r:0},'completed','merged to main','`just record-verdict <id> complete` commits it as the branch’s final commit; it reaches main when the PR is merged, by you or a host Captain (CI refuses `completed` without `approved`). Only then do dependent tasks unblock.',{icon:'✅'}),
-  N('blocked','safe',{c:2,r:1},'blocked','3-round circuit breaker','Round 3 still had blocking issues. Everyone stops until you decide. A host Captain may decide only what the approved spec already answers.',{icon:'⛔'})],
+  N('blocked','safe',{c:2,r:1},'blocked','3-round circuit breaker','Round 3 still had blocking issues. Everyone stops until you decide. A host Captain may decide only what the approved spec, the task or your request already answers.',{icon:'⛔'})],
  edges:[E('pending','prog','Worker\nclaims'),E('prog','rev','check ✓ +\nhandoff',{af:.3,bf:.3}),E('rev','prog','changes\nrequested',{af:.72,bf:.72,dashed:true}),E('rev','appr','Reviewer\napproves'),E('appr','done','PR is\nmerged'),E('rev','blocked','round 3\nfails'),E('blocked','prog','you decide',{dashed:true})]};
 
 DIAGRAMS.tracks={id:'tracks',label:'Parallel tracks computed by taskmd',title:'Parallel tracks',cols:4,rows:3,cw:190,ch:84,gx:80,gy:76,
@@ -1435,7 +1436,7 @@ const reviewSteps=(n,verdict,brief)=>{
  }else{
   out.push({from:'R',to:'T',label:'status blocked + summary',title:'The circuit breaker trips',text:'Blocking issues remain after round 3. The single Round 3 worklog entry carries the deadlock summary, and the task becomes <code>blocked</code>.',cmds:['WORKER_TREE="$WORKER_REPO_ROOT/.worktrees/task-002" just verdict 002 block 3 "unresolved — spec §5 and implementation disagree on the error format"'],s:{status:'blocked',log:'Reviewer (Round 3/3): unresolved — deadlock',unc:true,verdict:'bad'}});
   out.push({from:'R',to:'W',via:'B',label:'[ESCALATE:BLOCKED]',title:'Escalate to the Worker …',text:'The Worker commits the <code>blocked</code> status and worklog, then stops — it does not keep iterating without you.',cmds:['herdr agent prompt "$WORKER_PANE_ID" "[ESCALATE:BLOCKED] '+ST_ENV+' round=3/3 — Max review rounds reached. Worker: run just record-verdict 002 and stop. Human decision required."']});
-  out.push({from:'R',to:'H',label:'[ESCALATE:BLOCKED] → you',title:'… and to you',text:'The same message goes to the Captain/User pane. You decide what happens next. A host Captain may decide only what the approved spec already answers.',cmds:['# same message to the Captain/User pane']});
+  out.push({from:'R',to:'H',label:'[ESCALATE:BLOCKED] → you',title:'… and to you',text:'The same message goes to the Captain/User pane. You decide what happens next. A host Captain may decide only what the approved spec, the task or your request already answers.',cmds:['# same message to the Captain/User pane']});
  }
  return out;
 };
@@ -1453,7 +1454,7 @@ const SCEN=[
  {id:'a',t:'Changes requested, then approved',steps:[...claim(),tdd(1),gateStep(),...handoff(1),...reviewSteps(1,'B'),commitVerdict(1),tdd(2),gateStep(),...handoff(2),...reviewSteps(2,'A'),complete(2),publish(),ciGreen(),...mergeSteps()]},
  {id:'b',t:'Approved first time',steps:[...claim(),tdd(1),gateStep(),...handoff(1),...reviewSteps(1,'A'),complete(1),publish(),ciGreen(),...mergeSteps()]},
  {id:'d',t:'CI turns red after publishing',steps:[...claim(),tdd(1),gateStep(),...handoff(1),...reviewSteps(1,'A',true),complete(1),publish(),ciRed(),reopen(),ciFix(),gateStep(),...handoff(2),...reviewSteps(2,'A',true),complete(2),publish(true),ciGreen(),...mergeSteps()]},
- {id:'c',t:'Circuit breaker (3 rounds)',steps:[...claim(),tdd(1),gateStep(),...handoff(1),...reviewSteps(1,'B'),commitVerdict(1),tdd(2),gateStep(),...handoff(2),...reviewSteps(2,'B',true),commitVerdict(2),tdd(3),gateStep(),...handoff(3),...reviewSteps(3,'C',true),commitVerdict(3,true),{on:'H',label:'you decide what to change',title:'A human takes over',text:'The deadlock summary is in the worklog. You can change the spec, split the task, or overrule the Reviewer — the loop never decides this for you. A host Captain may do so only if the approved spec already gives the answer.',cmds:['taskmd worklog 002','# edit the spec / split the task / overrule — then set the task back to pending']}]}
+ {id:'c',t:'Circuit breaker (3 rounds)',steps:[...claim(),tdd(1),gateStep(),...handoff(1),...reviewSteps(1,'B'),commitVerdict(1),tdd(2),gateStep(),...handoff(2),...reviewSteps(2,'B',true),commitVerdict(2),tdd(3),gateStep(),...handoff(3),...reviewSteps(3,'C',true),commitVerdict(3,true),{on:'H',label:'you decide what to change',title:'A human takes over',text:'The deadlock summary is in the worklog. You can change the spec, split the task, or overrule the Reviewer — the loop never decides this for you. A host Captain may do so only if the approved spec, the task or your request already gives the answer.',cmds:['taskmd worklog 002','# edit the spec / split the task / overrule — then set the task back to pending']}]}
 ];
 function buildSeq(host){
   host.innerHTML='';

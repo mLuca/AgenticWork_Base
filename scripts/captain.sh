@@ -95,7 +95,7 @@ Usage: bash scripts/captain.sh <command>
             nothing. Refused while a run is active.
             --workspace  the project's folder on the host, as an absolute path
   start "<scope>" --workspace <path> [--hours <n>] [--replace]
-            Start a run and print its key. Only when the human asks for it, for named approved specs.
+            Start a run and print its key. Only when the human asks for it, for the specs, tasks or other work they name.
             --workspace  the project's folder on the host, as an absolute path
             --hours      end the run after <n> hours; without it, the run has no time limit
             --replace    end a run that is still active
@@ -734,7 +734,7 @@ key_fits() { [ -n "$1" ] && [ -n "${RUN_KEY}" ] && [ "$1" = "${RUN_KEY}" ]; }
 scope_problem() {
     case "$1" in
         *[![:space:]]*) ;;
-        *) echo "the scope is empty: name the approved specs"; return ;;
+        *) echo "the scope is empty: name the specs, tasks or other work of the run"; return ;;
     esac
     case "$1" in
         *[[:cntrl:]]*) echo "the scope must be one line without control characters" ;;
@@ -1360,7 +1360,7 @@ as_code() {
 # can't hide the rest.
 review_text() {
     local file
-    printf '%s A Captain is a host assistant that the human has asked to work through approved specs (ADR-0015).\n\n' "${CAPTAIN_MARK}"
+    printf '%s A Captain is a host assistant that the human has asked to do the work named as the scope below (ADR-0015, ADR-0016).\n\n' "${CAPTAIN_MARK}"
     printf -- '- Reviewed commit: %s\n' "${PR_SHA}"
     if [ -n "${PR_REVIEWER}" ]; then
         printf -- '- Also reviewed by: %s, as the Captain states\n' "$(as_code "${PR_REVIEWER}")"

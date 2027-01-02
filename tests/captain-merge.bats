@@ -261,7 +261,7 @@ merge -R acme/widgets --squash --match-head-commit ${SHA}"
     text=$'It\'s "fine": $HOME `id` $(id) \\n \\ %s @file\n\n```\n<!-- open\n'
     captain merge 5 "${SHA}" --key "${KEY}" --reviewer 'agy @x' --repairs-main --review "${text}" 2>"${HUB}/err" || fail "$(cat "${HUB}/err")"
     # shellcheck disable=SC2016 # the backticks are Markdown
-    printf '%s' '**A Captain wrote this review, not the human whose account it is shown under.** A Captain is a host assistant that the human has asked to work through approved specs (ADR-0015).
+    printf '%s' '**A Captain wrote this review, not the human whose account it is shown under.** A Captain is a host assistant that the human has asked to do the work named as the scope below (ADR-0015, ADR-0016).
 
 - Reviewed commit: '"${SHA}"'
 - Also reviewed by: `agy @x`, as the Captain states
