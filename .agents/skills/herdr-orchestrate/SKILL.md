@@ -114,7 +114,7 @@ Send the same message to the Worker pane (so it commits the `blocked` status wit
 ```text
 [ESCALATE:BLOCKED] task=<id> branch=task/<id>-<slug> round=3/3 — Task marked blocked; the deadlock summary is in the worklog for task <id> in your tree. Worker: run `just record-verdict <id>` and stop. Human decision required.
 ```
-In Captain mode the host Captain may decide what the approved spec already answers. Everything else goes to the human.
+In Captain mode the host Captain may decide what the approved spec, the task or the human's request already answers. Everything else goes to the human.
 
 ### After Publication (Worker → Captain / Human)
 `just publish`, `just pr-status` and `just reopen` print one envelope line each. With a captain pane, the Worker forwards the ones marked with a star; without one, it reports them in its own pane, where the human or a host Captain reads them.

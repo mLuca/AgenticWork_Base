@@ -35,7 +35,7 @@ A reusable, agent-agnostic project template and DevContainer base for structured
   * **`human` (default): a rule, not a wall.** The Tier 2 token belongs to your own account, so it could merge a PR whose checks pass.
   * **`approval`: a wall.** The token belongs to a separate machine user, and GitHub refuses to merge an agent's PR until its last push is approved from your account.
 
-See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0015`) for the full design rationale and security boundaries.
+See [docs/adr/](./docs/adr/README.md) (`ADR-0001` … `ADR-0016`) for the full design rationale and security boundaries.
 
 > **New here?** Open [explainer/index.html](./explainer/index.html) in a browser for an interactive, self-contained tour: every part and how they connect, how to create a project, the Worker ↔ Reviewer workflow as an animation, and how to maintain and upgrade it. It needs no server or internet connection, and can be deleted from projects created from the template.
 
@@ -234,26 +234,26 @@ The workflow recipes take their settings from `.agenticwork.json` in the reposit
 
 ## Buddy and Captain Mode
 
-You can also work with an assistant **on the host**, outside the container: Claude Code, Codex, `agy` or another CLI. It uses your own `gh` login, in one of two modes ([ADR-0015](./docs/adr/0015-host-assistant-modes.md)). The rules are in [AGENTS.md](./AGENTS.md) §3, and the assistant's instructions for Captain mode are in the [captain skill](./.agents/skills/captain/SKILL.md). Agents **in the container** never approve or merge, whatever mode the assistant on the host is in.
+You can also work with an assistant **on the host**, outside the container: Claude Code, Codex, `agy` or another CLI. It uses your own `gh` login, in one of two modes ([ADR-0015](./docs/adr/0015-host-assistant-modes.md), [ADR-0016](./docs/adr/0016-scope-of-a-captain-run.md)). The rules are in [AGENTS.md](./AGENTS.md) §3, and the assistant's instructions for Captain mode are in the [captain skill](./.agents/skills/captain/SKILL.md). Agents **in the container** never approve or merge, whatever mode the assistant on the host is in.
 
 | | **Buddy** (default) | **Captain mode** |
 | :--- | :--- | :--- |
 | **When** | In every session | Only if the project allows it **and** you ask for it in the chat |
-| **Works on** | What you ask for | Approved specs that you name. It plans the tasks, gives them to the Workers and reviews the PRs on its own |
+| **Works on** | What you ask for | The work that you name: approved specs, tasks or something else. It plans the tasks, gives them to the Workers and reviews the PRs on its own |
 | **Approves and merges PRs** | Never. It reviews a PR and gives you a recommendation | Yes, through `scripts/captain.sh merge` |
 | **You** | Approve specs and task lists, and merge every PR | Approve specs and ADRs, answer questions, and merge the PRs that still wait for you (fact 4 below) |
 
-**How to choose:** stay with the Buddy if you want to see every change before it reaches `main`. Captain mode is for approved specs that already answer most questions, if you accept the four facts below. Allowing it starts nothing: every session still begins as a Buddy.
+**How to choose:** stay with the Buddy if you want to see every change before it reaches `main`. Captain mode is for work whose specs or tasks already answer most questions, if you accept the four facts below. Allowing it starts nothing: every session still begins as a Buddy.
 
 **Two meanings of "Captain":** "Captain" alone is the dispatcher, the role that creates tasks and assigns them. You, a pane in the container or a host Captain can have it, and it includes no right to merge. An assistant in Captain mode is called a "host Captain".
 
-> **State on 2027-01-01:** Captain mode is allowed in this repository, and there has been one supervised run: Claude Code on Windows with Git Bash, for three small tasks. The Captain merged two of them and its own two plans. The third changed a protected file, so the human merged it. Other CLIs as Captain and macOS haven't been tried. The automated tests of `scripts/captain.sh` run on Linux, with a simulated GitHub and Docker.
+> **State on 2027-01-02:** Captain mode is allowed in this repository, and there have been two runs: Claude Code on Windows with Git Bash, for five small tasks. The Captain merged three of them and its own two plans. The other two changed a protected file, so the human merged them. Other CLIs as Captain and macOS haven't been tried. The automated tests of `scripts/captain.sh` run on Linux, with a simulated GitHub and Docker.
 
 ### Four Facts Before You Allow It
 
 1. **GitHub can't tell a Captain from you.** It works with your login and your admin rights. Its approvals and merges appear under your name. Only the text of the review says that a Captain wrote it.
-2. **A change can reach `main` without any human having seen it.** Your approved spec, the review by another agent, CI and the Captain's own review are all that is left. A mistake that all four miss lands on `main`, and can only be reverted afterwards. This includes changes to most files in `scripts/` and `tests/` and to the `justfile`, which decide what the checks prove.
-3. **A run has no time limit unless you name one.** It can go on for days. It ends when the named specs are done, when you say stop, or when your time limit is over.
+2. **A change can reach `main` without any human having seen it.** Your approved spec or task, the review by another agent, CI and the Captain's own review are all that is left. A mistake that all four miss lands on `main`, and can only be reverted afterwards. This includes changes to most files in `scripts/` and `tests/` and to the `justfile`, which decide what the checks prove.
+3. **A run has no time limit unless you name one.** It can go on for days. It ends when the named work is done, when you say stop, or when your time limit is over.
 4. **Some PRs still wait for you.** `captain.sh` refuses to merge a PR that
    * changes a **protected file**, for example `AGENTS.md`, `.agenticwork.json`, the CI workflows, the rulesets, `.devcontainer/`, the settings of the agent CLIs, or `captain.sh` itself. One such file is enough, and the whole PR is yours. The full list is `PROTECTED_PATHS` and `AGENT_FILES` in [scripts/captain.sh](./scripts/captain.sh);
    * completes a task with the tag `human`;
@@ -267,7 +267,7 @@ You can also work with an assistant **on the host**, outside the container: Clau
 | :--- | :--- | :--- |
 | **GitHub** | Every change to `main` needs a PR with green required checks. No force push to `main`, and nobody deletes it | It holds for a Captain too, while the rulesets are in place. But your admin login could change the rulesets. The required approval stops the agents' account, **not** a Captain: your login can give it, and can bypass it |
 | **Only `scripts/captain.sh`** | It merges only during an active run, only the exact commit that was reviewed, and only if no required check has failed on `main` (a PR that repairs `main` is the exception). Fact 4 applies. A task needs the Reviewer's `approved` tag. Other PRs, and every PR from your account, need the name of a second reviewer | It holds only while the assistant uses the script. With your login it could merge without it. The script also can't check whether the named reviewer really did the review |
-| **Only instructions** | The assistant uses the script at all, and starts a run only when you ask. It keeps to the specs you named. It asks you about new or changed specs and ADRs, accounts, secrets, costs, and what can't be undone, such as release tags. What it writes in a review is true | An assistant can misunderstand or ignore instructions. It also reads text from the container, which can try to mislead it |
+| **Only instructions** | The assistant uses the script at all, and starts a run only when you ask. It keeps to the work you named. It leaves new or changed specs and ADRs, accounts, secrets, costs, and what can't be undone, such as release tags, to you. What it writes in a review is true | An assistant can misunderstand or ignore instructions. It also reads text from the container, which can try to mislead it |
 
 ### Allow Captain Mode in a Project
 
@@ -289,17 +289,19 @@ You can also work with an assistant **on the host**, outside the container: Clau
 
 You only talk to the assistant. It runs `captain.sh` for you.
 
-1. **Ask for it in the chat with the assistant on the host,** and name the approved specs:
+1. **Ask for it in the chat with the assistant on the host,** and name the work, for example approved specs or tasks:
 
    > Be the Captain for spec 0007. Stop after 8 hours.
 
-   The time limit is optional. The assistant tells you the full name of the repository on GitHub. Check it, because the assistant knows it from a file that the container can change.
+   > Be the Captain and complete the tasks 012 and 014.
+
+   What you tell it in the chat counts, also later in the run: you can add work or leave a decision to it. Only the red lines stay, such as the PRs of fact 4 and release tags, which you take care of yourself. The time limit is optional. The assistant tells you the full name of the repository on GitHub. Check it, because the assistant knows it from a file that the container can change.
 2. **Say where the Captain's clone goes.** A Captain doesn't work in your project folder, because the container can write there. It has its own clone of GitHub's `main`. The first time, the assistant asks you for a folder, suggests `~/.agenticwork/<owner>/<repo>/main` and waits for your answer. You can also name the folder in your request. No container may mount it, and it can't be the project's folder, a folder in it or a folder around it. The assistant creates the clone and notes the place. Later runs use it again, and the assistant tells you which one it is.
    * **If you use more than one Docker, or a remote one,** check the containers yourself. `captain.sh` asks only the Docker that the `docker` command uses at that moment (its context, or `DOCKER_HOST`). It doesn't see the containers of a second Docker on your computer. If a remote Docker is selected, it sees none of your computer's containers. Make sure that no container it can't see mounts the clone, the folder `~/.agenticwork/<owner>/<repo>` with the record of the run, or a folder in or around them.
    * **To change the place,** name the new folder while no run is active. The old clone stays on the disk. The assistant deletes it only if you agree, because it can hold work that was never pushed.
 3. **Open the session in the clone.** If the assistant was started in the project folder, it asks you to start a new session in the clone and to ask for Captain mode again there. The reason: a CLI loads settings from the folder it starts in, and the container can change those in the project folder. Nothing enforces this step.
 4. **Follow the run:**
-   * The assistant reports when the specs are done, when the run ends and when it has a question. You can ask it at any time.
+   * The assistant reports when the work is done, when the run ends and when it has a question. You can ask it at any time.
    * If a question is open, it goes on with other work. If there is none, it waits. Your silence never counts as a yes.
    * Every PR that it merged has a review on GitHub that begins with "A Captain wrote this review". It names the commit, the other reviewer and the gate changes.
    * `bash <clone>/scripts/captain.sh status` shows the run, its time limit and the open agent PRs. You can run it yourself.
