@@ -283,7 +283,7 @@ You can also work with an assistant **on the host**, outside the container: Clau
    * `gh` is logged in with the account that has admin rights on the repository (`gh auth status` shows the account).
    * The project's dev container is running, with the agents in it (`just herdr-start`).
    * There is a `bash`. **On Windows that is Git Bash.** In PowerShell, the word `bash` can start the bash of WSL instead. WSL has another home folder and writes paths differently (`/mnt/c/…`, not `/c/…`), so the noted place of the clone doesn't fit there. To check it, run `bash -c "uname -s"` in PowerShell, and ask the assistant to run it too: a name that begins with `MINGW` or `MSYS` is Git Bash, `Linux` is WSL. `Linux` is right only if the assistant itself was started inside WSL. Otherwise tell the assistant to use Git Bash by its full path, usually `C:\Program Files\Git\bin\bash.exe`. On our PC, `bash` in PowerShell did start WSL. **We haven't tested a run by an assistant that works through PowerShell.**
-   * **macOS hasn't been tested either.** The script is written for the old bash 3.2 that macOS has.
+   * **macOS hasn't been tested either.** The script is written for the old bash 3.2 that macOS has, and its tests pass under bash 3.2 on Linux. macOS itself, with its BSD tools, remains untested.
 
 ### Start, Follow and Stop a Run
 

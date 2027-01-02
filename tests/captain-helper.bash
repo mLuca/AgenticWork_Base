@@ -118,6 +118,17 @@ all="$*"
 echo "${all//$'\n'/ }" >> "${HUB}/docker-calls"
 [ "${MSYS_NO_PATHCONV:-}" = 1 ] || { echo "fake docker: Git Bash would rewrite paths in: ${all}" >&2; exit 99; }
 [ ! -e "${HUB}/docker-fails" ] || { cat "${HUB}/docker-fails" >&2; exit 1; }
+# fill <old> <new>: replace <old> in $out. ${out//old/"${new}"} would keep the quotes in bash 3.2, and without them
+# bash 5.2 and later put <old> in the place of each & in the new text.
+fill() {
+    local rest="${out}"
+    out=""
+    while [ "${rest#*"$1"}" != "${rest}" ]; do
+        out+="${rest%%"$1"*}$2"
+        rest="${rest#*"$1"}"
+    done
+    out+="${rest}"
+}
 cat > "${HUB}/stdin" # like a program that takes all it can get
 case "${all}" in
     "ps --all --quiet --no-trunc")
@@ -135,9 +146,10 @@ case "${all}" in
                 if [ "${type}" = volume ]; then volume="${source%/_data}"; volume="${volume##*/}"; fi
                 mounts+="type ${type}"$'\n'"source ${source}"$'\n'"volume ${volume}"$'\n'
             done < "${c}/mounts"
-            out="${format//"${block}"/"${mounts}"}"
-            out="${out//'{{println "container" .Name}}'/"container /$(cat "${c}/name")"$'\n'}"
-            out="${out//'{{println "end"}}'/"end"$'\n'}"
+            out="${format}"
+            fill "${block}" "${mounts}"
+            fill '{{println "container" .Name}}' "container /$(cat "${c}/name")"$'\n'
+            fill '{{println "end"}}' $'end\n'
             case "${out}" in *'{{'*) echo "fake docker: unknown template: ${out}" >&2; exit 99 ;; esac
             printf '%s\n' "${out}"
         done
@@ -161,11 +173,11 @@ case "${all}" in
         while IFS=$'\t' read -r type source destination; do
             mounts+="${type}"$'\n'"${source}"$'\n'"${destination}"$'\n'
         done < "${c}/mounts"
-        out="${out//'{{range .Mounts}}{{println .Type}}{{println .Source}}{{println .Destination}}{{end}}'/"${mounts}"}"
-        out="${out//'{{println .State.Status}}'/"$(cat "${c}/status")"$'\n'}"
-        out="${out//'{{println .Name}}'/"/$(cat "${c}/name")"$'\n'}"
+        fill '{{range .Mounts}}{{println .Type}}{{println .Source}}{{println .Destination}}{{end}}' "${mounts}"
+        fill '{{println .State.Status}}' "$(cat "${c}/status")"$'\n'
+        fill '{{println .Name}}' "/$(cat "${c}/name")"$'\n'
         label="$(cat "${c}/label"; echo .)" # keeps line breaks at the end, as docker does
-        out="${out//'{{index .Config.Labels "devcontainer.local_folder"}}'/"${label%.}"}"
+        fill '{{index .Config.Labels "devcontainer.local_folder"}}' "${label%.}"
         case "${out}" in *'{{'*) echo "fake docker: unknown template: ${out}" >&2; exit 99 ;; esac
         printf '%s\n' "${out}"
         ;;

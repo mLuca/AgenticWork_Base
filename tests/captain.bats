@@ -142,16 +142,18 @@ setup() {
 
 @test "every protected file is a gate change in captain.sh" {
     # check-pr refuses such a PR before it lists gate changes, so this runs the functions themselves.
+    sed -n '/^NEWLINE=/p; /^\(PROTECTED_PATHS\|GATE_PATHS\|AGENT_FILES\)="/,/"$/p
+        /^\(matching_files\|require_unprotected\|find_gate_changes\)() {$/,/^}$/p' "${REPO_ROOT}/scripts/captain.sh" > "${BATS_TEST_TMPDIR}/functions"
     # shellcheck source=/dev/null
-    . <(sed -n '/^NEWLINE=/p; /^\(PROTECTED_PATHS\|GATE_PATHS\|AGENT_FILES\)="/,/"$/p
-        /^\(matching_files\|require_unprotected\|find_gate_changes\)() {$/,/^}$/p' "${REPO_ROOT}/scripts/captain.sh")
+    . "${BATS_TEST_TMPDIR}/functions"
+    upper() { tr '[:lower:]' '[:upper:]' <<<"$1"; }
     refuse() { REFUSED="$2"; }
     project_gate_paths() { :; }
     indented() { sed 's/^/  /'; }
     die() { fail "$*"; }
     # The files come from the lists themselves, so a new entry is covered at once.
-    CHANGED="$(while IFS= read -r entry; do printf '%s\n' "${entry}/x" "${entry^^}"; done <<<"${PROTECTED_PATHS}"
-        while IFS= read -r entry; do printf '%s\n' "${entry}/x" "sub/${entry}" "sub/dir/${entry^^}/y"; done <<<"${AGENT_FILES}")"
+    CHANGED="$(while IFS= read -r entry; do printf '%s\n' "${entry}/x" "$(upper "${entry}")"; done <<<"${PROTECTED_PATHS}"
+        while IFS= read -r entry; do printf '%s\n' "${entry}/x" "sub/${entry}" "sub/dir/$(upper "${entry}")/y"; done <<<"${AGENT_FILES}")"
     [ "$(wc -l <<<"${CHANGED}")" -gt 50 ] || fail "${CHANGED}"
     require_unprotected
     [ "$(grep '^  ' <<<"${REFUSED}")" = "$(indented <<<"${CHANGED}")" ] || fail "not all are protected:" "${REFUSED}"
@@ -182,10 +184,20 @@ setup() {
 
 # --- bash 3.2 ------------------------------------------------------------------------
 
-# newer_bash <file>: print the lines that bash 3.2, the bash of macOS, can't run. CI has only a newer one.
+# newer_bash <file>: print the lines that bash 3.2, the bash of macOS, can't run or runs with another result: it keeps
+# the quotes of a quoted replacement, and reads nothing from `. <(...)`. CI has only a newer one.
 # This finds the usual constructs, not everything. A list of its own may be empty, which is an error there with
 # `set -u`, so arrays aren't used at all.
+#
+# To run the captain*.bats files under the real bash 3.2, take a host with Docker; the dev container has none. In the
+# root folder of a checkout, in bash (on Windows in Git Bash), this line runs them as they are in the last commit:
+#
+# git archive HEAD | MSYS_NO_PATHCONV=1 docker run --rm -i bash:3.2 sh -c 'mkdir repo && cd repo && tar -xf - && apk add --no-cache bats coreutils diffutils findutils gawk git grep jq sed && bash --version && bats tests/captain*.bats'
+#
+# It names the version of bash, then the tests, and its exit code is 0 if all of them pass. The image is Alpine with
+# bash 3.2 first in PATH. The packages are bats, git, jq and the GNU tools, so this doesn't show how macOS's tools behave.
 newer_bash() {
+    # In the last pattern: ${name/, what is replaced (quoted or not), a slash, and a quote before the closing brace.
     grep -nE \
         -e '(^|[^[:alnum:]_])(mapfile|readarray|coproc)([^[:alnum:]_]|$)' \
         -e '(declare|local|typeset|readonly)[[:space:]]+-[[:alpha:]]*[aAnglu]' \
@@ -195,7 +207,9 @@ newer_bash() {
         -e '&>>|\|&|;;&|;&' \
         -e '%\([^)]*\)T' \
         -e '(\[\[|\[|test)[[:space:]]+(-v|-R)[[:space:]]' \
-        -e 'wait[[:space:]]+-n|shopt|BASHPID|EPOCH(SECONDS|REALTIME)|\{[[:alnum:]_]+\}[<>]' "$1"
+        -e 'wait[[:space:]]+-n|shopt|BASHPID|EPOCH(SECONDS|REALTIME)|\{[[:alnum:]_]+\}[<>]' \
+        -e '(^|[[:space:];&|(!])(\.|source)[[:space:]]+<\(' \
+        -e '\$\{[[:alnum:]_]+//?("([^"\]|\\.)*"|'\''[^'\'']*'\''|\\.|\$\{[^}]*\}|[^]["'\''\/}]|\[(\[:[a-z]+:\]|[^]])+\])+/([^}"'\''\]|\\.|\$\{[^}]*\})*["'\'']' "$1"
 }
 
 @test "captain.sh has none of the constructs that bash 3.2 lacks" {
@@ -215,7 +229,38 @@ make |& tee log
 printf '%(%s)T\n' -1
 [[ -v name ]]
 wait -n
+echo "${text//old/"${new}"}"
+echo "${text/#old/"new"}"
+echo "${text//"${old}"/"${new}"}"
+echo "${text//'old'/'new'}"
+out="${out//'{{println "end"}}'/"end"$'\n'}"
+. <(echo 'name=x')
+if source <(echo 'name=x'); then echo; fi
+LINES
+    # These are fine in bash 3.2.
+    while IFS= read -r line; do
+        ! newer_bash <(printf '%s\n' "${line}") >/dev/null || fail "newer_bash finds: ${line}"
+    done <<'LINES'
+echo "${text//old/${new}}" "${text//"${old}"/ }"
+echo "${text//$'\n'/ }" "${file/\//-}" "${name#"${prefix}/"}"
+echo "${name:-"a/b"}" "${url%/*}/"
+. "${HUB}/hook"
+diff <(echo a) <(echo b)
 LINES
     run newer_bash "${REPO_ROOT}/scripts/captain.sh"
     [ "${status}" -eq 1 ] || fail "${output}"
+}
+
+@test "the fake docker prints a label, a name and mounts with an & unchanged" {
+    container c1 '/e/R&D "x"/widgets' running '/e/R&D/a\&b' '/workspaces/R&D'
+    echo 'name&of&c1' > "${HUB}/docker/c1/name"
+    export MSYS_NO_PATHCONV=1
+    run docker container inspect --format '{{index .Config.Labels "devcontainer.local_folder"}}|{{println .Name}}{{println .State.Status}}{{range .Mounts}}{{println .Type}}{{println .Source}}{{println .Destination}}{{end}}' c1 < /dev/null
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "${output%%$'\n'volume*}" = $'/e/R&D "x"/widgets|/name&of&c1\nrunning' ] || fail "${output}"
+    assert_output_contains $'\nbind\n/e/R&D/a\\&b\n/workspaces/R&D\n'
+    run docker container inspect --format '{{println "container" .Name}}{{range .Mounts}}{{println "type" .Type}}{{println "source" .Source}}{{println "volume" .Name}}{{end}}{{println "end"}}' c1 < /dev/null
+    [ "${status}" -eq 0 ] || fail "${output}"
+    [ "${output%%$'\n'type*}" = 'container /name&of&c1' ] || fail "${output}"
+    assert_output_contains $'\ntype bind\nsource /e/R&D/a\\&b\nvolume \n'
 }

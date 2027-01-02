@@ -43,6 +43,13 @@ protected_project() {
     project
 }
 
+# list_paths: set the array $paths to the files of the list, without mapfile, which bash 3.2 lacks
+list_paths() {
+    local path
+    paths=()
+    while IFS= read -r path; do paths+=("${path}"); done <<<"${PROTECTED}"
+}
+
 # protected_are <file>...: check-pr refuses the PR and names exactly these files, in any order
 protected_are() {
     local want
@@ -62,7 +69,7 @@ add() {
 
 @test "each protected path is refused if it is changed" {
     protected_project
-    mapfile -t paths <<<"${PROTECTED}"
+    list_paths
     branch plan/x
     for path in "${paths[@]}"; do echo more >> "${SEED}/${path}"; done
     open_pr
@@ -71,7 +78,7 @@ add() {
 
 @test "each protected path is refused if it is deleted" {
     protected_project
-    mapfile -t paths <<<"${PROTECTED}"
+    list_paths
     branch plan/x
     in_seed rm -q -- "${paths[@]}"
     open_pr
@@ -80,7 +87,7 @@ add() {
 
 @test "each protected path is refused if it is renamed, under the old and the new path" {
     protected_project
-    mapfile -t paths <<<"${PROTECTED}"
+    list_paths
     branch plan/x
     for i in "${!paths[@]}"; do in_seed mv -- "${paths[i]}" "src/elsewhere-${i}"; done
     open_pr
