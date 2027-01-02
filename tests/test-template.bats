@@ -537,3 +537,15 @@ alone_at_the_end() {
     broken "passes with TESTS='skipped'" 's/= success \]/!= failure ]/'
     broken "no job is named" "s/name: ${REQUIRED_CHECK}/name: Other/"
 }
+
+# The values are invalid on purpose: a gate that doesn't refuse them at the start ends in an error of the
+# runner, and not in a second run of the whole suite.
+@test "the gate refuses TEST_SHARD, because a part of the tests must not count as a pass" {
+    local value
+    for value in 9/3 ""; do
+        TEST_SHARD="${value}" run just --justfile "${REPO_ROOT}/justfile" --working-directory "${REPO_ROOT}" check-template
+        [ "${status}" -ne 0 ] || fail "TEST_SHARD='${value}' passed"
+        assert_output_contains "TEST_SHARD is set"
+        assert_output_lacks "==>"   # no check ran before
+    done
+}
