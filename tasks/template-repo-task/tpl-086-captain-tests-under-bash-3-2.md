@@ -1,7 +1,7 @@
 ---
 id: "tpl-086"
 title: "Let the Captain tests run under bash 3.2, the bash of macOS"
-status: in-progress
+status: in-review
 priority: low
 dependencies: []
 touches:
@@ -39,9 +39,9 @@ Out of scope:
 
 Before the approval, by the Worker and the Reviewer:
 
-* [ ] The 169 Captain tests of today are still there with the same names, and the gate passes. New tests go into `tests/captain.bats`.
-* [ ] The fake `docker` prints a label, a name and a mount that contain `&` unchanged. A test shows it.
-* [ ] `newer_bash` names a quoted replacement and both forms of reading from `<(...)`, and still finds nothing in `captain.sh`.
+* [x] The 169 Captain tests of today are still there with the same names, and the gate passes. New tests go into `tests/captain.bats`.
+* [x] The fake `docker` prints a label, a name and a mount that contain `&` unchanged. A test shows it.
+* [x] `newer_bash` names a quoted replacement and both forms of reading from `<(...)`, and still finds nothing in `captain.sh`.
 
 Before the merge, by the human or an assistant on the host, because the dev container has no Docker. This doesn't block the Reviewer's approval:
 
