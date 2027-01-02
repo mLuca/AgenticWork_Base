@@ -1,7 +1,7 @@
 ---
 id: "tpl-084"
 title: "Run the template tests in three CI jobs at a time"
-status: in-review
+status: completed
 priority: medium
 dependencies: ["tpl-083"]
 touches:
@@ -10,7 +10,8 @@ touches:
   - "tests/test-template.bats"
   - "template.just"
   - "explainer/index.html"
-tags: ["template-maintenance", "workflow", "tests", "ci"]
+tags: ["template-maintenance", "workflow", "tests", "ci", "approved"]
+completed_at: 2027-01-02
 ---
 
 # A Faster Template CI
