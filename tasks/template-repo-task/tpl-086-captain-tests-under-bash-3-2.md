@@ -1,7 +1,7 @@
 ---
 id: "tpl-086"
 title: "Let the Captain tests run under bash 3.2, the bash of macOS"
-status: in-review
+status: completed
 priority: low
 dependencies: []
 touches:
@@ -9,7 +9,8 @@ touches:
   - "tests/captain-helper.bash"
   - "tests/captain-protected.bats"
   - "README.md"
-tags: ["template-maintenance", "tests", "captain"]
+tags: ["template-maintenance", "tests", "captain", "approved"]
+completed_at: 2027-01-02
 ---
 
 # The Captain Tests Under bash 3.2
