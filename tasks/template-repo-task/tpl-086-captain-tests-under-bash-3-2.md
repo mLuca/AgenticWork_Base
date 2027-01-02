@@ -1,7 +1,7 @@
 ---
 id: "tpl-086"
 title: "Let the Captain tests run under bash 3.2, the bash of macOS"
-status: pending
+status: in-progress
 priority: low
 dependencies: []
 touches:
