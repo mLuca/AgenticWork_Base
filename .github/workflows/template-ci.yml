@@ -17,23 +17,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  template-checks:
-    name: Base Image Pin & Version Checks
+  # The bats suite in three parts (tpl-084). Without an `if:` or `continue-on-error`: a part that was skipped
+  # or failed could then count as a success. tests/test-template.bats checks the jobs of this file.
+  # With `fail-fast: false`, a failed part doesn't hide the others.
+  tests:
+    name: Template Tests (part ${{ matrix.part }} of 3)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
-      - name: Checkout repository (full history for the version-bump diff)
+      - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Lint base-image/Dockerfile (hadolint)
-        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
-        with:
-          dockerfile: base-image/Dockerfile
 
       # Single source of truth: version and SHA256 come from the ARG lines in base-image/Dockerfile.
-      - name: Install pinned just (read from base-image/Dockerfile)
+      - &install-just
+        name: Install pinned just (read from base-image/Dockerfile)
         run: |
           set -euo pipefail
           arg() { sed -n "s/^ARG $1=//p" base-image/Dockerfile | head -n 1; }
@@ -74,8 +75,27 @@ jobs:
           taskmd --version
           bats --version
 
-      - name: Run the bats suite for template scripts and guardrails
+      - name: Run this part of the bats suite for template scripts and guardrails
+        env:
+          TEST_SHARD: ${{ matrix.part }}/3
         run: just test-template
+
+  quick-checks:
+    name: Image Lint, Pins & Version Bump
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository (full history for the version-bump diff)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Lint base-image/Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: base-image/Dockerfile
+
+      - *install-just
 
       - name: Check .devcontainer/Dockerfile pins base-image/VERSION
         run: just check-image-pin
@@ -99,3 +119,20 @@ jobs:
             exit 0
           fi
           just check-image-version-bump "${BEFORE_SHA}"
+
+  # The required check of .github/rulesets/template-main.json. GitHub counts a skipped required job as passed,
+  # and skips a job if one that it needs fails. So this one always runs, and compares every result itself.
+  template-checks:
+    name: Base Image Pin & Version Checks
+    needs: [tests, quick-checks]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require that all tests and quick checks have passed
+        env:
+          TESTS: ${{ needs.tests.result }}
+          QUICK_CHECKS: ${{ needs.quick-checks.result }}
+        run: |
+          echo "tests: ${TESTS}, quick checks: ${QUICK_CHECKS}"
+          [ "${TESTS}" = success ] && [ "${QUICK_CHECKS}" = success ]

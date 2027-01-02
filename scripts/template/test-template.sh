@@ -5,6 +5,8 @@
 #   bash scripts/template/test-template.sh <folder>      (also `just test-template`, for tests/)
 #
 #   TEST_JOBS   files at a time; by default as many as there are cores, at most 12
+#   TEST_SHARD  <k>/<n>, for example 2/3: only part k of n of the files, as in CI (tpl-084). Parts 1 to n
+#               together have every file exactly once
 #   TEST_ALONE_SECONDS   from how many seconds on the note below appears; 30 by default, shorter in the tests
 #
 # Every file is a bats run of its own, so files must not share anything outside their temporary folders.
@@ -28,18 +30,32 @@ fi
 [[ "${JOBS}" =~ ^[1-9][0-9]*$ ]] || die "TEST_JOBS must be a whole number from 1, not '${JOBS}'."
 ALONE_SECONDS="${TEST_ALONE_SECONDS:-30}"
 [[ "${ALONE_SECONDS}" =~ ^(0|[1-9][0-9]*)$ ]] || die "TEST_ALONE_SECONDS must be a whole number, not '${ALONE_SECONDS}'."
+part=""
+if [ -n "${TEST_SHARD+set}" ]; then   # an empty value is an error: it would silently run everything
+    [[ "${TEST_SHARD}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ] \
+        || die "TEST_SHARD must be <k>/<n> with k from 1 to n, for example 2/3, not '${TEST_SHARD}'."
+    part_number="${BASH_REMATCH[1]}" parts="${BASH_REMATCH[2]}" part="part ${TEST_SHARD}: "
+fi
 
 shopt -s nullglob
 files=("$1"/*.bats)
 [ "${#files[@]}" -gt 0 ] || die "no bats files in $1."
 # The long files first, because one that starts last would run alone at the end: those with bats' tag `slow`
 # (`# bats file_tags=slow`), then the others by size.
-mapfile -t files < <(ls -S -- "${files[@]}")
+mapfile -t files < <(LC_ALL=C ls -S -- "${files[@]}")
 slow=() others=()
 for file in "${files[@]}"; do
     if grep -qE '^# bats file_tags=(.*[, ])?slow *(,|$)' "${file}"; then slow+=("${file}"); else others+=("${file}"); fi
 done
 files=("${slow[@]}" "${others[@]}")
+total="${#files[@]}"
+# The files go to the parts in turn, in this order, so every part gets its share of the long ones.
+if [ -n "${part}" ]; then
+    mine=()
+    for ((i = part_number - 1; i < total; i += parts)); do mine+=("${files[i]}"); done
+    [ "${#mine[@]}" -gt 0 ] || die "part ${TEST_SHARD} has no files: $1 has only ${total}."
+    files=("${mine[@]}")
+fi
 
 LOGS="$(mktemp -d)"
 declare -A running=() started=()   # by process ID: the file, and when it started
@@ -97,7 +113,7 @@ finished() {
     fi
 }
 
-echo "==> ${#files[@]} bats files, ${JOBS} at a time (TEST_JOBS)"
+echo "==> ${part}${#files[@]}${part:+ of ${total}} bats files, ${JOBS} at a time (TEST_JOBS)"
 next=0
 while [ "${next}" -lt "${#files[@]}" ] || [ "${#running[@]}" -gt 0 ]; do
     if [ "${next}" -lt "${#files[@]}" ] && [ "${#running[@]}" -lt "${JOBS}" ]; then
@@ -129,5 +145,5 @@ echo "==> Slowest files: ${slowest}"
 if [ -n "${alone_since}" ] && [ "$((now - alone_since))" -ge "${ALONE_SECONDS}" ]; then
     echo "==> Note: ${last} ran alone for the last $((now - alone_since)) s, after all others had finished. Splitting it by topic would make the run shorter."
 fi
-echo "==> ${tests} tests in ${#files[@]} files, ${skipped} skipped, ${SECONDS} s; ${#failed[@]} failed files${failed[*]:+: ${failed[*]}}"
+echo "==> ${part}${tests} tests in ${#files[@]} files, ${skipped} skipped, ${SECONDS} s; ${#failed[@]} failed files${failed[*]:+: ${failed[*]}}"
 [ "${#failed[@]}" -eq 0 ]

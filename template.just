@@ -159,7 +159,8 @@ check-docs-drift:
     [ "${status}" -eq 0 ] && echo "==> ADR index, statuses and the README range match docs/adr/ (newest: ADR-${newest}), and the settings table matches ${reader}."
     exit "${status}"
 
-# TEST_JOBS sets how many files run at a time (default: the number of cores, at most 12).
+# TEST_JOBS sets how many files run at a time (default: the number of cores, at most 12),
+# TEST_SHARD=<k>/<n> runs only part k of n of the files, as the jobs of template-ci.yml do.
 # Run the bats suite for the template's scripts and guardrails (tests/ is removed by init-project)
 test-template:
     @bash ./scripts/template/test-template.sh tests
