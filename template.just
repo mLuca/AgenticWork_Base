@@ -5,8 +5,13 @@
 # derived project, which turns the import into a silent no-op.
 
 # Run checks on the template infrastructure itself (the verification gate of AgenticWork_Base)
-check-template: validate-tasks lint-shell validate-json hadolint check-image-pin check-ci-pins check-explainer-drift check-docs-drift test-template
+check-template: refuse-test-shard validate-tasks lint-shell validate-json hadolint check-image-pin check-ci-pins check-explainer-drift check-docs-drift test-template
     @echo "==> [just check-template] All template checks passed."
+
+# The gate's pass stands for every test, and `just handoff` records it. `just test-template` may run a part.
+[private]
+refuse-test-shard:
+    @[ -z "${TEST_SHARD+set}" ] || { echo "ERROR: TEST_SHARD is set, so the gate would run only a part of the tests. Run: unset TEST_SHARD" >&2; exit 1; }
 
 # The explainer must name the Ubuntu release of base-image/Dockerfile and the image version of
 # base-image/VERSION (its next patch is allowed in upgrade examples), and no stale ones (tpl-006).
