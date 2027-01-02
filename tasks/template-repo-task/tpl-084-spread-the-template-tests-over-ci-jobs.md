@@ -1,7 +1,7 @@
 ---
 id: "tpl-084"
 title: "Run the template tests in three CI jobs at a time"
-status: in-progress
+status: in-review
 priority: medium
 dependencies: ["tpl-083"]
 touches:
